@@ -112,7 +112,7 @@ public struct PhoneAccess: Sendable {
         </head>
         <body><main>
         <h1><img src="/brand/wordmark.png" alt="Highlighter"></h1>
-        <p>Get the access code from Phone Access in the Highlighter menu on your Mac.</p>
+        <p>Get the access code from Network Access in the Highlighter menu on your Mac.</p>
         \(message.isEmpty ? "" : "<p role=\"alert\">\(message)</p>")
         <form action="/phone/sign-in" method="post">
         <label>Access code

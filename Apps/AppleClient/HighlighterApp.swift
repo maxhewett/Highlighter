@@ -1,4 +1,6 @@
 import AppKit
+import Darwin
+import SystemConfiguration
 import SharedModels
 import SwiftUI
 
@@ -36,11 +38,16 @@ private struct ServerMenu: View {
         }
         Button("Open WebUI") { controller.openWebUI() }
             .disabled(!controller.isReady)
-        if let settings = controller.phoneSettings {
-            Menu("Phone Access") {
+        Menu("Network Access") {
+            Toggle("Enable Network Access", isOn: Binding(
+                get: { controller.phoneSettings?.accessEnabled ?? false },
+                set: { controller.setNetworkAccess($0) }
+            ))
+            .disabled(controller.configurationURL == nil || controller.state == .starting || controller.state == .stopping)
+            if let settings = controller.phoneSettings, settings.accessEnabled {
                 if let address = controller.phoneAddress {
                     Text(address)
-                    Button("Copy Phone Link") { controller.copyPhoneLink() }
+                    Button("Copy Network Link") { controller.copyPhoneLink() }
                     if settings.authenticationRequired {
                         Button("Copy Access Code") { controller.copyPhoneCode() }
                         if settings.trustProfilePath != nil {
@@ -48,15 +55,21 @@ private struct ServerMenu: View {
                         }
                     }
                 } else if controller.isReady {
-                    Text("Phone access unavailable. See server log.")
+                    Text("Network access unavailable. See server log.")
                 }
-                Toggle("Require Access Code", isOn: Binding(
-                    get: { controller.phoneSettings?.authenticationRequired ?? false },
-                    set: { controller.setPhoneAuthentication($0) }
-                ))
-                .disabled(!controller.isReady)
-                if let message = controller.phoneSettingMessage { Text(message) }
+                if !settings.authenticationRequired {
+                    Button("Use Current Network Address") { controller.refreshNetworkAddress() }
+                        .disabled(!controller.isReady)
+                }
+                if settings.certificatePath != nil && settings.privateKeyPath != nil && settings.passwordPath != nil {
+                    Toggle("Require Access Code", isOn: Binding(
+                        get: { controller.phoneSettings?.authenticationRequired ?? false },
+                        set: { controller.setPhoneAuthentication($0) }
+                    ))
+                    .disabled(!controller.isReady)
+                }
             }
+            if let message = controller.phoneSettingMessage { Text(message) }
         }
         Divider()
         if controller.ownsServer {
@@ -268,31 +281,90 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
         if let phoneAddress { copy(phoneAddress) }
     }
 
+    func setNetworkAccess(_ enabled: Bool) {
+        guard (phoneSettings?.accessEnabled ?? false) != enabled else { return }
+        updateNetworkSettings { phone, localPort in
+            if enabled && phone["address"] == nil {
+                phone["address"] = try Self.currentNetworkAddress()
+                phone["port"] = localPort == 8798 ? 8799 : 8798
+                phone["requireAuthentication"] = false
+            }
+            phone["enabled"] = enabled
+        }
+    }
+
+    func refreshNetworkAddress() {
+        guard let phoneSettings, phoneSettings.accessEnabled, !phoneSettings.authenticationRequired else { return }
+        updateNetworkSettings { phone, _ in phone["address"] = try Self.currentNetworkAddress() }
+    }
+
     func setPhoneAuthentication(_ required: Bool) {
-        guard isReady, let configurationURL, phoneSettings?.authenticationRequired != required else { return }
+        guard isReady, let phoneSettings, phoneSettings.authenticationRequired != required else { return }
+        updateNetworkSettings { phone, _ in phone["requireAuthentication"] = required }
+    }
+
+    private func updateNetworkSettings(_ update: (inout [String: Any], Int) throws -> Void) {
+        guard let configurationURL, state != .starting, state != .stopping else { return }
         do {
             let original = try Data(contentsOf: configurationURL)
             guard var config = try JSONSerialization.jsonObject(with: original) as? [String: Any],
-                  var phone = config["phoneAccess"] as? [String: Any] else {
-                throw PlatformError.invalid("Phone access must be configured first.")
+                  let localPort = config["port"] as? Int else {
+                throw PlatformError.invalid("The server configuration is unavailable.")
             }
-            phone["requireAuthentication"] = required
+            var phone = config["phoneAccess"] as? [String: Any] ?? [:]
+            try update(&phone, localPort)
+            guard !NSDictionary(dictionary: phone).isEqual(to: config["phoneAccess"] as? [String: Any] ?? [:]) else {
+                phoneSettingMessage = nil
+                return
+            }
             config["phoneAccess"] = phone
             let data = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             let settings = try JSONCoding.decoder().decode(ServerConfiguration.self, from: data)
             try settings.validate()
             try (data + Data([10])).write(to: configurationURL, options: .atomic)
             phoneSettings = settings.phoneAccess
+            phoneAddress = nil
             if ownsServer {
                 phoneSettingMessage = nil
                 restartAfterStop = true
                 stopServer()
-            } else {
+            } else if isReady {
                 phoneSettingMessage = "Restart the independently running server to apply."
+            } else {
+                phoneSettingMessage = "Start the server to apply."
             }
         } catch {
             phoneSettingMessage = error.localizedDescription
         }
+    }
+
+    private static func currentNetworkAddress() throws -> String {
+        let route = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        let primary = route?[kSCDynamicStorePropNetPrimaryInterface as String] as? String
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else {
+            throw PlatformError.invalid("Could not read the Mac's network interfaces.")
+        }
+        defer { freeifaddrs(first) }
+        var candidate: String?
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let interface = entry.pointee
+            guard let address = interface.ifa_addr, address.pointee.sa_family == AF_INET,
+                  interface.ifa_flags & UInt32(IFF_UP) != 0,
+                  interface.ifa_flags & UInt32(IFF_LOOPBACK) == 0 else { continue }
+            let name = String(cString: interface.ifa_name)
+            var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &buffer, socklen_t(buffer.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+            guard PhoneAccessConfiguration.isPrivateIPv4(ip) else { continue }
+            if name == primary { return ip }
+            if candidate == nil && name.hasPrefix("en") { candidate = ip }
+        }
+        guard let candidate else {
+            throw PlatformError.invalid("Connect the Mac to a private IPv4 network and try again.")
+        }
+        return candidate
     }
 
     func copyPhoneCode() {

@@ -33,6 +33,27 @@ const sections = [...primary, ...secondary];
 const emptyLibrary: Library = {recordings: [], jobs: [], folders: [], scanErrors: []};
 const highlightLink = (id: string) => `#highlights?${new URLSearchParams({recording: id})}`;
 
+function NetworkSettings() {
+  const [status, setStatus] = useState<{localOnly: boolean; phoneURL?: string}>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    request<typeof status>('status', 'GET', undefined, abort.signal).then(setStatus).catch(() => {
+      if (!abort.signal.aborted) setFailed(true);
+    });
+    return () => abort.abort();
+  }, []);
+  const address = status?.phoneURL ?? (status?.localOnly === false ? location.origin : undefined);
+  return <section className="settings-panel">
+    <h2>Network access</h2>
+    {address ? <><p>Open this address from another device on the same network.</p>
+      <a className="secondary-button" href={address}>{address}</a></>
+      : failed ? <p>Could not read the network status.</p>
+      : status ? <p>The server is available on this Mac. In the Mac menu bar, open Highlighter → Network Access and turn on Enable Network Access.</p>
+      : <p>Checking network status…</p>}
+  </section>;
+}
+
 function App() {
   const [hash, setHash] = useState(location.hash);
   const [path, query] = hash.slice(1).split('?');
@@ -164,6 +185,7 @@ function App() {
           {page.id === 'calibration' && <Calibration key={hash} location={hash} recordings={library.recordings}/>}
           {page.id === 'settings' && <div className="settings-grid">
             <ClipDestinationSettings/>
+            <NetworkSettings/>
             <section className="settings-panel"><h2>Server configuration</h2>
               <p>Use <strong>Open Configuration</strong> in the Highlighter menu bar to change host or storage settings. Restart the server to apply them.</p>
               <a className="secondary-button" href="#folders">Manage watch folders</a>

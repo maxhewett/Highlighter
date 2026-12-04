@@ -22,6 +22,8 @@ def main():
     parser.add_argument("--ca-file", type=Path, help="Trusted CA PEM for a custom server certificate")
     args = parser.parse_args()
     settings = json.loads(args.config.read_text())["phoneAccess"]
+    if not settings.get("enabled", True):
+        parser.error("Network access is disabled in this configuration.")
     auth_required = settings.get("requireAuthentication", False)
     scheme = "https" if auth_required else "http"
     base = f"{scheme}://{settings['address']}:{settings['port']}"

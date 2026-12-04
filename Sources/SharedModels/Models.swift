@@ -49,6 +49,7 @@ public struct FolderMonitor: Codable, Sendable {
     }
 }
 public struct PhoneAccessConfiguration: Codable, Sendable {
+    public var enabled: Bool?
     public let address: String
     public let port: Int
     public var requireAuthentication: Bool?
@@ -57,6 +58,7 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
     public let passwordPath: String?
     public let trustProfilePath: String?
 
+    public var accessEnabled: Bool { enabled != false }
     public var authenticationRequired: Bool { requireAuthentication ?? false }
     public var url: String { "\(authenticationRequired ? "https" : "http")://\(address):\(port)" }
 
@@ -100,7 +102,7 @@ public struct ServerConfiguration: Codable, Sendable {
         guard (1024...65535).contains(port), stabilitySeconds >= 1, scanIntervalSeconds >= 1 else { throw PlatformError.invalid("Invalid port or scan/stability interval") }
         guard Set(watchedFolders.map(\.id)).count == watchedFolders.count else { throw PlatformError.invalid("Watched-folder IDs must be unique") }
         for folder in watchedFolders { guard !folder.id.isEmpty, folder.path.hasPrefix("/"), folder.path != "/" else { throw PlatformError.invalid("Watched roots must be explicit absolute directories, excluding /") } }
-        try phoneAccess?.validate(localPort: port)
+        if let phoneAccess, phoneAccess.accessEnabled { try phoneAccess.validate(localPort: port) }
     }
 }
 public enum PlatformError: Error, LocalizedError, Sendable {
@@ -143,6 +145,8 @@ public struct PersistentJob: Codable, Sendable, Identifiable, Equatable {
     public var reelTitle: String?
     public var highlightCounts: HighlightCounts?
     public var montageRequest: DailyMontageRequest?
+    public var reelProgress: ReelProcessingProgress?
+    public var renderReady: Bool?
     public init(recordingID: UUID?, priority: Int = 0, type: JobType = .mediaImport, scanRange: ScanRange? = nil) {
         id = UUID(); self.recordingID = recordingID; self.type = type; state = .queued; progress = 0
         self.priority = priority; createdAt = Date(); retryCount = 0; self.scanRange = scanRange

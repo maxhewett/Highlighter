@@ -32,7 +32,7 @@ import GamePluginKit
 @Test func namedDailyRosterKeepsOnlyMatchingCues() throws {
     let folder = WatchedFolder(id: "capture", path: "/tmp")
     let recording = Recording(path: "/tmp/fixture.mp4", folder: folder, fingerprint: "fixture", fileSize: 1, modified: 1)
-    var teammate = HUDCue(kind: .teamWipe, timestamp: 4, evidence: "Fixture", ocrConfidence: 1, player: "ONE")
+    var teammate = HUDCue(kind: .elimination, timestamp: 4, evidence: "Fixture", ocrConfidence: 1, player: "ONE")
     teammate.samples = 2
     var other = HUDCue(kind: .cashoutComplete, timestamp: 16, evidence: "Fixture", ocrConfidence: 1, player: "TWO")
     other.samples = 2
@@ -418,8 +418,9 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     try await store.retry(first.id)
     let running = try #require(await store.claimNext())
     #expect(running.id == first.id)
-    try await store.setJobProgress(running.id, 0.4)
+    try await store.setReelProgress(running.id, phase: .scanning, fraction: 0.5)
     #expect(try await store.job(running.id)?.progress == 0.4)
+    #expect(try await store.job(running.id)?.reelProgress?.fraction == 0.5)
     let report = ReelReport(
         jobID: running.id, recordingID: imported.id, sourceFingerprint: imported.fingerprint,
         detector: "synthetic-test", detectorVersion: 1, range: ScanRange(start: 0, end: 30),

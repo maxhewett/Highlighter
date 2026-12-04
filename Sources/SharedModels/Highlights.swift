@@ -48,6 +48,29 @@ public enum HUDPerspective: String, Codable, Sendable, Equatable {
     case firstPerson, spectator, unknown
 }
 
+public struct ReelProgressMarker: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let kind: HUDCueKind
+    public let time: Double
+
+    public init(_ cue: HUDCue) { id = cue.id; kind = cue.kind; time = cue.firstSeen }
+}
+
+public struct ReelProcessingProgress: Codable, Sendable, Equatable {
+    public enum Phase: String, Codable, Sendable { case scanning, planning, rendering, saving }
+    public let phase: Phase
+    public let fraction: Double?
+    public let range: ScanRange?
+    public let markers: [ReelProgressMarker]?
+    public let previewTime: Double?
+
+    public init(phase: Phase, fraction: Double? = nil, range: ScanRange? = nil,
+                markers: [ReelProgressMarker]? = nil, previewTime: Double? = nil) {
+        self.phase = phase; self.fraction = fraction; self.range = range
+        self.markers = markers; self.previewTime = previewTime
+    }
+}
+
 public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
     public var id = UUID()
     public let kind: HUDCueKind
@@ -254,6 +277,19 @@ public struct ReelArtifact: Codable, Sendable, Equatable {
     }
 }
 
+public struct ReelRenderCheckpoint: Codable, Sendable {
+    public let artifact: ReelArtifact
+    public let fingerprint: String
+    public let sourceFolders: [String]
+    public let title: String
+    public let reel: ReelReport?
+
+    public init(artifact: ReelArtifact, fingerprint: String, sourceFolders: [String], title: String, reel: ReelReport?) {
+        self.artifact = artifact; self.fingerprint = fingerprint; self.sourceFolders = sourceFolders
+        self.title = title; self.reel = reel
+    }
+}
+
 public struct HighlightCounts: Codable, Sendable, Equatable {
     public var eliminations = 0
     public var teamWipes = 0
@@ -328,7 +364,7 @@ public struct ReelReport: Codable, Sendable {
     public let scanSeconds: Double
     public let cues: [HUDCue]
     public let segments: [ReelSegment]
-    public let artifact: ReelArtifact?
+    public var artifact: ReelArtifact?
     public let posterTime: Double?
     public var identity: ReelIdentity?
     public let graphicsVersion: Int?

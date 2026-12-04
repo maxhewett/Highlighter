@@ -1,3 +1,4 @@
+import { ReelProcessing } from './ReelProcessing';
 import { useEffect, useState } from 'react';
 import { VideoPlayer } from './VideoPlayer';
 import { Download, Film, LoaderCircle, Send } from 'lucide-react';
@@ -206,15 +207,16 @@ export function DailyReels({ recordings, jobs, refresh }: {
             onClick={() => void invoke(`jobs/${active.id}/cancel`)}>Cancel build</button>
             : <button className="primary-button" type="submit" disabled={busy || eligible === 0}><Film size={16}/> Build daily reel</button>}
         </div>
+        {active?.state === 'running' && <ReelProcessing job={active}/>}
         {active && <p className="daily-status" role="status">
           <LoaderCircle size={16} className={active.state === 'running' ? 'spin' : ''}/>
-          {active.state === 'queued' ? 'Daily reel queued' : 'Rendering daily reel'}
+          {active.state === 'queued' ? 'Daily reel queued' : 'Building daily reel'}
         </p>}
       </form>
       {error && <div className="error" role="alert">{error}</div>}
       {(latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
         <p>{latest.error || 'Daily reel cancelled.'}</p>
-        <button className="secondary-button" disabled={busy || Boolean(active)} onClick={() => void invoke(`jobs/${latest.id}/retry`)}>Retry</button>
+        <button className="secondary-button" disabled={busy || Boolean(active)} onClick={() => void invoke(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
       </div>}
     </details>
   </div>;

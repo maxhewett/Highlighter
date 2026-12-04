@@ -32,6 +32,11 @@ public struct DailyMontagePipeline: Sendable {
         guard let plan = try await store.montagePlan(job.id), !plan.clips.isEmpty else {
             throw PlatformError.invalid("The daily reel plan is unavailable.")
         }
+        if let saved = try await store.renderCheckpoint(job.id) {
+            try await finish(saved, jobID: job.id, plan: plan)
+            return
+        }
+        try await store.setReelProgress(job.id, phase: .planning)
         var recordings: [UUID: Recording] = [:]
         var paths: [UUID: URL] = [:]
         var inputs: [MontageInput] = []
@@ -50,19 +55,24 @@ public struct DailyMontagePipeline: Sendable {
             inputs.append(MontageInput(source: url, range: range, caption: clip.caption))
         }
 
-        let file = try await outputs.stage(jobID: job.id, title: plan.request.title ?? "Daily Highlights \(plan.request.day)",
-                                          sources: Array(paths.values))
-        defer { file.discardTemporary() }
-        let artifact: ReelArtifact
-        if let recovered = file.recovered {
-            artifact = recovered
-        } else {
-            try await store.setJobProgress(job.id, 0.85)
-            let rendered = try await MontageExporter.render(inputs: inputs, options: plan.request,
-                                                            destination: file.temporary, theme: theme)
-            for recording in recordings.values { _ = try await validateSource(recording) }
-            artifact = try await file.publish(rendered, jobID: job.id, store: store)
+        let local = try outputs.beginRender(job.id)
+        var retained = false
+        defer { if !retained { outputs.discardRender(job.id) } }
+        try await store.setReelProgress(job.id, phase: .rendering)
+        let rendered = try await MontageExporter.render(inputs: inputs, options: plan.request,
+                                                        destination: local, theme: theme) { fraction in
+            try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
         }
-        try await store.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+        for recording in recordings.values { _ = try await validateSource(recording) }
+        let checkpoint = try await outputs.retainRender(rendered, jobID: job.id,
+            title: plan.request.title ?? "Daily Highlights \(plan.request.day)", sources: Array(paths.values))
+        retained = true
+        try await finish(checkpoint, jobID: job.id, plan: plan)
+    }
+
+    private func finish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID, plan: DailyMontagePlan) async throws {
+        let artifact = try await outputs.publish(checkpoint, jobID: jobID)
+        try await store.completeMontage(MontageReport(jobID: jobID, plan: plan, artifact: artifact))
+        outputs.discardRender(jobID)
     }
 }

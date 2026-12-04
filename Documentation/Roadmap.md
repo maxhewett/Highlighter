@@ -21,6 +21,7 @@
 - [x] F10 Add and pause watch folders in the WebUI, with per-folder scan status and settings that survive a restart.
 - [x] F11 Simplify the playback workspace and provide phone navigation without a fixed sidebar.
 - [x] F12 Persist per-folder controls for including subfolders and skip Highlighter exports during discovery.
+- [x] F13 Enable, disable, and discover local network access from the Highlighter menu.
 
 ## M2 — Calibrated detection proof of concept
 - [x] D01 Standalone sequential frame sampler with configurable OCR regions and JSON metrics.
@@ -46,9 +47,11 @@
 - [x] H12 Title reels from included events, the recording date, and available mode evidence.
 - [x] H13 Share a themed playback interface between original recordings, highlights, and daily reels.
 - [x] H14 Open recordings by link and jump from a detected play to its point in the reel or original.
+- [x] H15 Show live analysis progress, event markers and periodic frames in the WebUI.
+- [x] H16 Group consecutive eliminations from the same view and require elimination evidence for team-wipe highlights.
 
 ## M4 — Exports and montages
-- [ ] E01 Confirm hardware encoding and add encode-level progress to the validated AVFoundation MP4 export.
+- [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.
 - [ ] E02 Lossless/keyframe-aware export, audio selection, size presets.
 - [ ] E03 Reusable montage templates, ordering and supplied music.
 - [x] E04 On-demand daily reels that combine analyzed highlights across recordings by recorded or imported date.
@@ -65,6 +68,8 @@
 - [ ] E14 Verify finals.id account API access and its player-profile contract for automatic ranked overlays.
 - [x] E15 Animate play introductions at the beginning of the cut, with grouped eliminations, team wipes, team cash gain, and confirmed round clocks.
 - [ ] E16 Validate cashout progress-to-time and steal detection on annotated objective footage.
+- [x] E17 Show AVFoundation render progress and retry a failed save from a retained MP4.
+- [x] E18 Revalidate published MP4s against their saved fingerprints when a share changes their timestamps.
 - [x] E17 Verify webhook destinations and manually publish individual highlights with their detected events.
 - [ ] E18 Coordinate a SwiftBot Highlighter event integration for gameplay notifications.
 

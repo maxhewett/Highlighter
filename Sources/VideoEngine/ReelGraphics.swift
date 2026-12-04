@@ -234,11 +234,11 @@ enum ReelGraphics {
 
     private static func playHeadline(_ caption: ReelCaption) -> String {
         let count = caption.play?.eliminations ?? 0
-        if caption.kind.isObjective || caption.kind == .teamWipe {
+        if caption.kind.isObjective {
             return caption.kind.caption.uppercased()
         }
         if count >= 2 {
-            return caption.player == nil ? "\(count) ELIMINATIONS" : "MULTIKILL"
+            return "MULTIKILL"
         }
         return caption.kind.caption.uppercased()
     }

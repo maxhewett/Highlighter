@@ -1,4 +1,7 @@
 import AVFoundation
+import CoreImage
+import ImageIO
+import UniformTypeIdentifiers
 import Foundation
 import GamePluginKit
 import SharedModels
@@ -35,19 +38,28 @@ public struct GameplayScan: Sendable {
     public let cues: [HUDCue]
 }
 
+public struct GameplayScanUpdate: Sendable {
+    public let range: ScanRange
+    public let time: Double
+    public let markers: [ReelProgressMarker]
+    public let jpeg: Data?
+
+    public var fraction: Double { min(1, max(0, (time - range.start) / range.duration)) }
+}
+
 public enum FrameAnalyzer {
     public static func analyze(
         url: URL, rate: Double, profile: HUDProfile, maxObservations: Int = 100_000
     ) async throws -> AnalysisTimeline {
         try await scan(
             url: url, rate: rate, profile: profile, range: nil, maxObservations: maxObservations,
-            gameplay: false, progress: { _ in }
+            gameplay: false, progress: nil
         ).timeline
     }
 
     public static func analyzeFinals(
         url: URL, range: ScanRange? = nil, rate: Double = 2.5, maxObservations: Int = 0,
-        progress: @escaping @Sendable (Double) async throws -> Void = { _ in }
+        progress: (@Sendable (GameplayScanUpdate) async throws -> Void)? = nil
     ) async throws -> GameplayScan {
         try await scan(
             url: url, rate: rate, profile: TheFinalsHUDTracker.profile, range: range,
@@ -57,7 +69,7 @@ public enum FrameAnalyzer {
 
     private static func scan(
         url: URL, rate: Double, profile: HUDProfile, range: ScanRange?, maxObservations: Int, gameplay: Bool,
-        progress: @escaping @Sendable (Double) async throws -> Void
+        progress: (@Sendable (GameplayScanUpdate) async throws -> Void)?
     ) async throws -> GameplayScan {
         guard rate.isFinite, rate > 0, rate <= 30 else { throw PlatformError.invalid("Sampling rate must be >0 and <=30") }
         try profile.validate()
@@ -109,7 +121,9 @@ public enum FrameAnalyzer {
             var tracker = TheFinalsHUDTracker()
             var lastCenterCue = -Double.infinity
             var truncated = false
-            var lastProgress = started
+            var lastProgress: ContinuousClock.Instant?
+            var lastPreview: ContinuousClock.Instant?
+            let previewContext = progress == nil ? nil : CIContext(options: [.cacheIntermediates: false])
             let regionRequests = profile.regions.map { region in
                 (region, OCRRegionReader(region: region, languages: profile.languages, crop: gameplay))
             }
@@ -117,15 +131,15 @@ public enum FrameAnalyzer {
             while true {
                 try Task.checkCancellation()
                 // Drain decoded sample buffers every iteration so long recordings cannot retain frame memory.
-                let frame = try autoreleasepool { () -> (Double, [String: HUDReading])? in
+                let frame = try autoreleasepool { () -> (Double, [String: HUDReading], Data?)? in
                     guard let sample = video.copyNextSampleBuffer() else { return nil }
                     decoded += 1
                     let timestamp = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                    guard timestamp.isFinite, timestamp + 0.00001 >= nextTime else { return (-1, [:]) }
+                    guard timestamp.isFinite, timestamp + 0.00001 >= nextTime else { return (-1, [:], nil) }
                     sampled += 1
                     let followBanner = gameplay && timestamp - lastCenterCue <= 1.4
                     nextTime = timestamp + 1 / (followBanner ? max(rate, 5) : rate)
-                    guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return (timestamp, [:]) }
+                    guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return (timestamp, [:], nil) }
                     var reading: [String: HUDReading] = [:]
                     let periodicAudit = sampled == 1 || sampled.isMultiple(of: 3)
                     for (region, scanner) in regionRequests {
@@ -152,9 +166,14 @@ public enum FrameAnalyzer {
                         ocrTime += seconds(began.duration(to: clock.now))
                         analyzed += 1
                     }
-                    return (timestamp, reading)
+                    var preview: Data?
+                    if let previewContext, lastPreview.map({ $0.duration(to: clock.now) >= .seconds(8) }) ?? true {
+                        lastPreview = clock.now
+                        preview = progressJPEG(buffer, context: previewContext)
+                    }
+                    return (timestamp, reading, preview)
                 }
-                guard let (timestamp, readings) = frame else { break }
+                guard let (timestamp, readings, preview) = frame else { break }
                 guard timestamp >= 0 else { continue }
                 if gameplay { tracker.observe(at: timestamp, readings: readings) }
                 for (region, _) in regionRequests {
@@ -175,8 +194,11 @@ public enum FrameAnalyzer {
                         lastSeen[key] = timestamp
                     }
                 }
-                if lastProgress.duration(to: clock.now) >= .seconds(1) {
-                    try await progress(min(1, (timestamp - timeRange.start) / timeRange.duration))
+                if let progress, preview != nil || (lastProgress.map({ $0.duration(to: clock.now) >= .seconds(1) }) ?? true) {
+                    let cues = tracker.cues.filter { $0.suitableForReel }
+                    let markers = cues.count <= 100 ? cues : (0..<100).map { cues[$0 * (cues.count - 1) / 99] }
+                    try await progress(GameplayScanUpdate(range: timeRange, time: timestamp,
+                                                          markers: markers.map(ReelProgressMarker.init), jpeg: preview))
                     lastProgress = clock.now
                 }
             }
@@ -206,6 +228,17 @@ public enum FrameAnalyzer {
         } onCancel: {
             task.cancel()
         }
+    }
+
+    private static func progressJPEG(_ buffer: CVPixelBuffer, context: CIContext) -> Data? {
+        let source = CIImage(cvPixelBuffer: buffer)
+        let ratio = min(1, 320 / source.extent.width)
+        let preview = source.transformed(by: CGAffineTransform(scaleX: ratio, y: ratio))
+        guard let image = context.createCGImage(preview, from: preview.extent.integral) else { return nil }
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+        return CGImageDestinationFinalize(writer) ? data as Data : nil
     }
 
     private static func orientation(for transform: CGAffineTransform) -> CGImagePropertyOrientation {

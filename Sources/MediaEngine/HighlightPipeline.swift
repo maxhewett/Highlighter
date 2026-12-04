@@ -11,24 +11,33 @@ public struct HighlightPipeline: Sendable {
     private let store: LibraryStore
     private let outputs: ClipOutputs
     private let posters: URL?
+    private let previews: URL?
     private let theme: ReelTheme
     private let validateSource: @Sendable (Recording) async throws -> URL
 
-    public init(store: LibraryStore, outputs: ClipOutputs, posters: URL? = nil, theme: ReelTheme = .init(),
+    public init(store: LibraryStore, outputs: ClipOutputs, posters: URL? = nil, previews: URL? = nil, theme: ReelTheme = .init(),
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
         self.outputs = outputs
         self.posters = posters
+        self.previews = previews
         self.theme = theme
         self.validateSource = validateSource
     }
 
     public func process(_ job: PersistentJob) async throws {
+        if let saved = try await store.renderCheckpoint(job.id) {
+            try await finish(saved, jobID: job.id)
+            return
+        }
+        let preview = previews?.appendingPathComponent(job.id.uuidString + ".jpg")
+        defer { if let preview { try? FileManager.default.removeItem(at: preview) } }
         guard let recordingID = job.recordingID, let recording = try await store.recording(recordingID), recording.state == .ready else {
             throw PlatformError.invalid("The recording is unavailable for analysis.")
         }
         let source = try await validateSource(recording)
-        let scan = try await cueReport(for: job, recording: recording, source: source)
+        let scan = try await cueReport(for: job, recording: recording, source: source, preview: preview)
+        try await store.setReelProgress(job.id, phase: .planning)
         try Task.checkCancellation()
         _ = try await validateSource(recording)
         let plays = FinalsPlayPlanner.plan(cues: scan.cues, in: scan.range)
@@ -55,59 +64,76 @@ public struct HighlightPipeline: Sendable {
             return segment
         }
         let identity = segments.isEmpty ? nil : ReelIdentity(recording: recording, cues: cues, segments: segments)
-        let file: StagedReel? = if let identity {
-            try await outputs.stage(jobID: job.id, title: identity.title, sources: [source])
-        } else { nil }
-        defer { file?.discardTemporary() }
-
         let poster = posters?.appendingPathComponent(job.id.uuidString + ".jpg")
-        do {
-            let artifact: ReelArtifact?
-            if let identity, let file {
-                if let recovered = file.recovered {
-                    _ = try await validateSource(recording)
-                    artifact = recovered
-                } else {
-                    try await store.setJobProgress(job.id, 0.85)
-                    let rendered = try await MontageExporter.renderHighlight(source: source, segments: segments,
-                        identity: identity, destination: file.temporary, theme: theme)
-                    _ = try await validateSource(recording)
-                    artifact = try await file.publish(rendered, jobID: job.id, store: store)
+        var retained = false
+        defer {
+            if !retained {
+                outputs.discardRender(job.id)
+                if let poster { try? FileManager.default.removeItem(at: poster) }
+            }
+        }
+
+        let rendered: ReelArtifact?
+        if let identity {
+            try await store.setReelProgress(job.id, phase: .rendering)
+            let local = try outputs.beginRender(job.id)
+            rendered = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
+                destination: local, theme: theme) { fraction in
+                    try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
                 }
-            } else {
-                artifact = nil
-            }
-            var posterTime: Double?
-            if artifact != nil, let poster, let (cue, segment) = Self.posterCue(scan.cues, within: segments) {
-                posterTime = try? await VideoProcessor().highlightPoster(url: source,
-                    within: ScanRange(start: segment.start, end: segment.end), near: cue.firstSeen, destination: poster)
-            }
-            try Task.checkCancellation()
-            let report = ReelReport(
-                jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
-                detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
-                decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
-                scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: artifact,
-                posterTime: posterTime, identity: identity, graphicsVersion: artifact == nil ? nil : 3
-            )
+            _ = try await validateSource(recording)
+        } else {
+            rendered = nil
+        }
+        var posterTime: Double?
+        if rendered != nil, let poster, let (cue, segment) = Self.posterCue(scan.cues, within: segments) {
+            posterTime = try? await VideoProcessor().highlightPoster(url: source,
+                within: ScanRange(start: segment.start, end: segment.end), near: cue.firstSeen, destination: poster)
+        }
+        try Task.checkCancellation()
+        let report = ReelReport(
+            jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+            detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
+            decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
+            scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 4
+        )
+        if let rendered, let identity {
+            let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,
+                                                            sources: [source], reel: report)
+            retained = true
+            try await finish(checkpoint, jobID: job.id)
+        } else {
             try await store.completeReel(report)
-        } catch {
-            if let poster { try? FileManager.default.removeItem(at: poster) }
-            throw error
         }
     }
 
-    private func cueReport(for job: PersistentJob, recording: Recording, source: URL) async throws -> ReelReport {
+    private func finish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID) async throws {
+        guard var report = checkpoint.reel, report.jobID == jobID else {
+            throw PlatformError.invalid("The retained reel report is unavailable.")
+        }
+        report.artifact = try await outputs.publish(checkpoint, jobID: jobID)
+        try await store.completeReel(report)
+        outputs.discardRender(jobID)
+    }
+
+    private func cueReport(for job: PersistentJob, recording: Recording, source: URL, preview: URL?) async throws -> ReelReport {
         if let reusedID = job.analysisSourceID {
             guard let report = try await store.reel(reusedID), report.recordingID == recording.id,
                   report.sourceFingerprint == recording.fingerprint else {
                 throw PlatformError.invalid("The saved analysis no longer matches this recording.")
             }
-            try await store.setJobProgress(job.id, 0.8)
             return report
         }
-        let scan = try await FrameAnalyzer.analyzeFinals(url: source, range: job.scanRange) { completed in
-            try await store.setJobProgress(job.id, completed * 0.8)
+        try await store.setReelProgress(job.id, phase: .scanning, fraction: 0)
+        let scan = try await FrameAnalyzer.analyzeFinals(url: source, range: job.scanRange) { update in
+            var previewTime: Double?
+            if let preview, let jpeg = update.jpeg {
+                do { try jpeg.write(to: preview, options: .atomic); previewTime = update.time }
+                catch { /* A preview is optional. Keep the latest successful frame. */ }
+            }
+            try await store.setReelProgress(job.id, phase: .scanning, fraction: update.fraction,
+                                            range: update.range, markers: update.markers, previewTime: previewTime)
         }
         let profile = TheFinalsHUDTracker.profile
         return ReelReport(jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,

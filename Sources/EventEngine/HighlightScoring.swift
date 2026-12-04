@@ -22,11 +22,28 @@ public enum HighlightScoring {
         return weight * cue.ocrConfidence + scoreboardBonus
     }
 
+    public static func sharesCombatView(_ lhs: HUDCue, _ rhs: HUDCue) -> Bool {
+        guard !lhs.deathOverlay, !rhs.deathOverlay else { return false }
+        let first = lhs.player?.lowercased(), second = rhs.player?.lowercased()
+        if lhs.perspective == .spectator || rhs.perspective == .spectator {
+            return lhs.perspective == .spectator && rhs.perspective == .spectator && first != nil && first == second
+        }
+        return first == nil || second == nil || first == second
+    }
+
+    public static func wipeEliminations(near wipe: HUDCue, in cues: [HUDCue]) -> [HUDCue] {
+        cues.filter {
+            $0.kind == .elimination && $0.suitableForReel && sharesCombatView($0, wipe) &&
+                $0.firstSeen >= wipe.firstSeen - 8 && $0.firstSeen <= wipe.firstSeen + 0.6
+        }
+    }
+
     public static func caption(for cues: [HUDCue], from start: Double, to end: Double) -> ReelCaption? {
         var seen = Set<UUID>()
-        let included = cues.filter {
+        let eligible = cues.filter {
             $0.suitableForReel && $0.firstSeen >= start && $0.firstSeen < end && seen.insert($0.id).inserted
         }
+        let included = eligible.filter { $0.kind != .teamWipe || !wipeEliminations(near: $0, in: eligible).isEmpty }
         guard let primary = included.filter({
             $0.player != nil || $0.kind.isObjective || $0.kind == .teamWipe || $0.kind == .elimination
         }).max(by: { cueScore($0) < cueScore($1) }),
@@ -34,11 +51,13 @@ public enum HighlightScoring {
 
         let eliminations = included.filter { $0.kind == .elimination }
         let perspectives = eliminations.isEmpty ? [primary] : eliminations
-        let candidate = perspectives.first
-        let name = candidate?.player?.lowercased()
-        let consistent = name != nil && (perspectives.count == 1 || candidate?.perspective != .unknown) &&
-            perspectives.allSatisfy { $0.player?.lowercased() == name && $0.perspective == candidate?.perspective } &&
-            (primary.player == nil || (primary.player?.lowercased() == name && primary.perspective == candidate?.perspective))
+        let candidate = perspectives.first { $0.player != nil && $0.perspective != .unknown } ?? perspectives.first
+        let pointOfView = candidate.flatMap { subject -> HUDCue? in
+            guard subject.player != nil, perspectives.count == 1 || subject.perspective != .unknown,
+                  perspectives.allSatisfy({ sharesCombatView(subject, $0) }),
+                  primary.player == nil || sharesCombatView(subject, primary) else { return nil }
+            return subject
+        }
 
         var cashChanges: [Double: Int] = [:]
         var legacyCashGain = 0
@@ -58,7 +77,7 @@ public enum HighlightScoring {
             teamCashGain: gain > 0 ? gain : nil,
             roundSecondsRemaining: primary.kind.isObjective ? primary.roundSecondsRemaining : nil
         )
-        return ReelCaption(cue: primary, play: stats, pointOfView: consistent ? candidate : nil)
+        return ReelCaption(cue: primary, play: stats, pointOfView: pointOfView)
     }
 
     public static func score(_ events: [GameplayEvent], preferences: ClippingPreferences) -> Double {

@@ -19,6 +19,7 @@ public struct PlannedPlay: Sendable {
 /// Groups visible HUD events into plays. The gaps are editing heuristics.
 public enum FinalsPlayPlanner {
     private static let combatGap = 8.0
+    private static let eliminationGap = 15.0
     private static let objectiveGap = 14.0
     private static let maximumActionSpan = 37.0
     private static let maximumPlayDuration = 52.0
@@ -40,7 +41,7 @@ public enum FinalsPlayPlanner {
     public static func plan(cues: [HUDCue], in range: ScanRange) -> [PlannedPlay] {
         guard range.start.isFinite, range.end.isFinite, range.end > range.start else { return [] }
         var seen = Set<UUID>()
-        let anchors = cues.filter {
+        let candidates = cues.filter {
             $0.suitableForReel && $0.ocrConfidence.isFinite && (0.3...1).contains($0.ocrConfidence) &&
                 $0.firstSeen >= range.start && $0.firstSeen < range.end && seen.insert($0.id).inserted
         }.sorted {
@@ -48,6 +49,18 @@ public enum FinalsPlayPlanner {
             return $0.id.uuidString < $1.id.uuidString
         }
         let deaths = deathOnsets(cues, in: range)
+        let anchors = candidates.filter { wipe in
+            guard wipe.kind == .teamWipe else { return true }
+            return HighlightScoring.wipeEliminations(near: wipe, in: candidates).contains { elimination in
+                let start = min(elimination.firstSeen, wipe.firstSeen)
+                let end = max(elimination.firstSeen, wipe.firstSeen)
+                return (wipe.perspective == .spectator || !deaths.contains { $0 > start && $0 <= end }) &&
+                    !candidates.contains { cue in
+                        cue.kind != .teamWipe && cue.firstSeen > start && cue.firstSeen < end &&
+                            changesView(from: elimination, to: cue)
+                    }
+            }
+        }
         var groups: [Group] = []
         var current: Group?
         for (index, cue) in anchors.enumerated() {
@@ -62,7 +75,12 @@ public enum FinalsPlayPlanner {
             let nearObjective = preceding.map { $0.kind.isObjective && previous.firstSeen - $0.firstSeen <= objectiveGap } == true ||
                 following.map { $0.kind.isObjective && $0.firstSeen - cue.firstSeen <= objectiveGap } == true
             let gap = cue.firstSeen - previous.firstSeen
-            let gapLimit = previous.kind.isObjective || cue.kind.isObjective ? objectiveGap : nearObjective ? 11 : combatGap
+            var gapLimit = previous.kind.isObjective || cue.kind.isObjective ? objectiveGap : nearObjective ? 11 : combatGap
+            if cue.kind == .elimination, let lastElimination = group.cues.last(where: { $0.kind == .elimination }),
+               cue.firstSeen - lastElimination.firstSeen <= eliminationGap,
+               HighlightScoring.sharesCombatView(lastElimination, cue) {
+                gapLimit = max(gapLimit, eliminationGap)
+            }
             let death = group.isSpectator ? nil : deaths.first {
                 $0 > previous.firstSeen + 0.15 && $0 <= cue.firstSeen
             }
@@ -151,7 +169,6 @@ public enum FinalsPlayPlanner {
     private static func changesView(from left: HUDCue, to right: HUDCue) -> Bool {
         if left.deathOverlay || right.deathOverlay { return false }
         if (left.perspective == .spectator) != (right.perspective == .spectator) { return true }
-        return left.perspective == .spectator && right.perspective == .spectator &&
-            left.player != nil && right.player != nil && left.player?.lowercased() != right.player?.lowercased()
+        return left.player != nil && right.player != nil && left.player?.lowercased() != right.player?.lowercased()
     }
 }

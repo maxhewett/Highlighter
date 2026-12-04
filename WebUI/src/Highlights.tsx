@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crop, Download, Film, LoaderCircle, Play, Scissors } from 'lucide-react';
-import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, mediaURL, reelPosterURL, reelURL, request, thumbURL } from './api';
+import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, reelPosterURL, reelURL, request, thumbURL } from './api';
 import type { HighlightCounts, HUDCue, Job, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
 import { VideoPlayer } from './VideoPlayer';
+import { ReelProcessing, processingTitle } from './ReelProcessing';
 import { DiscordReelButton } from './Publishing';
 import './highlights.css';
 
@@ -36,7 +37,7 @@ export function Highlights({ recordings, jobs, recordingID, onSelect, refresh }:
       {eligible.map(item => {
         const job = reels.find(candidate => candidate.recordingID === item.id);
         const reel = withReels.get(item.id);
-        const cover = reel?.reelPosterTime !== undefined ? reelPosterURL(reel.id) : undefined;
+        const cover = (job && jobPreviewURL(job)) ?? (reel?.reelPosterTime !== undefined ? reelPosterURL(reel.id) : undefined);
         const original = item.thumbnail ? thumbURL(item.id) : undefined;
         return <button key={item.id} type="button" className="reel-recording"
           aria-pressed={item.id === current.id} onClick={() => onSelect(item.id)}>
@@ -55,7 +56,7 @@ export function Highlights({ recordings, jobs, recordingID, onSelect, refresh }:
 }
 
 function jobState(job: Job) {
-  if (job.state === 'running') return job.progress >= 0.85 ? 'Rendering MP4' : job.analysisSourceID ? 'Re-editing saved scan' : 'Analyzing HUD';
+  if (job.state === 'running') return processingTitle(job);
   if (job.state === 'completed') {
     if (job.reelOutcome === 'exported') return 'MP4 ready';
     if (job.reelOutcome === 'noEligibleCues') return 'No reel generated';
@@ -149,12 +150,12 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
         <strong>{jobState(active)}</strong>
         <button className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${active.id}/cancel`)}>Cancel</button>
       </div>
-      {active.state === 'running' && <progress max={1} value={active.progress} aria-label="Highlight job progress"/>}
+      {active.state === 'running' && <ReelProcessing job={active} showPreview showTitle={false}/>}
     </div>}
     {error && <div className="error" role="alert">{error}</div>}
     {(latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
       <p>{latest.error ?? jobState(latest)}</p>
-      <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>Retry</button>
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
     </div>}
     {!active && !visibleReport?.artifact && buildForm}
     <details className="reel-tools">

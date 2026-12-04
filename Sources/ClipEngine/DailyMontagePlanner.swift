@@ -20,9 +20,13 @@ public enum DailyMontagePlanner {
             let cues = Dictionary(source.report.cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return source.report.segments.compactMap { segment in
                 guard segment.duration >= 1, segment.end.isFinite, segment.start >= 0 else { return nil }
-                let allEvidence = segment.cues.compactMap { cues[$0] }.filter {
+                let eligible = segment.cues.compactMap { cues[$0] }.filter {
                     $0.suitableForReel && $0.firstSeen >= segment.start && $0.firstSeen < segment.end
                 }.sorted { $0.firstSeen < $1.firstSeen }
+                let allEvidence = eligible.filter {
+                    $0.kind != .teamWipe || !HighlightScoring.wipeEliminations(near: $0, in: eligible).isEmpty
+                }
+                guard eligible.isEmpty || !allEvidence.isEmpty else { return nil }
                 let matched = players.isEmpty ? allEvidence : allEvidence.filter {
                     $0.player.map { players.contains($0.lowercased()) } ?? false
                 }

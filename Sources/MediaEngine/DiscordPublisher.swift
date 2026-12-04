@@ -31,10 +31,11 @@ public actor DiscordPublisher {
     private var lastScheduleCheck = Date.distantPast
     private var ticking = false
 
-    public init(store: LibraryStore, storage: URL, webRoot: URL, transport: DiscordTransport = .live) {
+    public init(store: LibraryStore, storage: URL, webRoot: URL, sharedOutputs: ClipOutputs? = nil,
+                transport: DiscordTransport = .live) {
         self.store = store
         self.storage = storage
-        outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
+        outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
         preferencesFile = storage.appendingPathComponent(".discord-publishing.json")
         let publicPath = webRoot.resolvingSymlinksInPath().standardizedFileURL.path
         let storagePath = storage.resolvingSymlinksInPath().standardizedFileURL.path

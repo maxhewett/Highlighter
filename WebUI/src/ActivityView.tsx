@@ -1,4 +1,5 @@
 import { Activity, Check, Clock3, LoaderCircle } from 'lucide-react';
+import { ReelProcessing } from './ReelProcessing';
 import { request } from './api';
 import type { Job, Recording } from './api';
 import { useState } from 'react';
@@ -44,12 +45,12 @@ export function ActivityView({jobs, recordings, refresh}: {
       <div className="job-info"><strong>{title}</strong>
         <small>{operation} · {new Date(job.createdAt).toLocaleString()}</small>
         {job.error && <p className="media-error">{job.error}</p>}
-        {job.state === 'running' && <progress max={1} value={job.progress} aria-label="Job progress"/>}
+        {job.state === 'running' && <ReelProcessing job={job} showPreview/>}
       </div>
       <span className={`state ${job.state}`}>{job.state}</span>
       {(active || job.state === 'failed' || job.state === 'cancelled') &&
         <button className="secondary-button" disabled={busy !== ''} onClick={() => void change(job, active ? 'cancel' : 'retry')}>
-          {active ? 'Cancel' : 'Retry'}
+          {active ? 'Cancel' : job.renderReady ? 'Retry save' : 'Retry'}
         </button>}
     </li>;
   })}</ul>;

@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 10, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 11, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -121,6 +121,14 @@ public actor LibraryStore {
                 CREATE TABLE clip_exports(job_id TEXT PRIMARY KEY REFERENCES jobs(id), fingerprint TEXT NOT NULL, json BLOB NOT NULL);
                 CREATE INDEX clip_export_fingerprints ON clip_exports(fingerprint);
                 PRAGMA user_version=10;
+                COMMIT;
+                """)
+            }
+            if version < 11 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE reel_render_checkpoints(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
+                PRAGMA user_version=11;
                 COMMIT;
                 """)
             }
@@ -305,10 +313,22 @@ public actor LibraryStore {
             """, [recordingID.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) }
     }
 
-    public func setJobProgress(_ id: UUID, _ progress: Double) throws {
-        guard var job = try job(id), job.state == .running,
-              progress.isFinite, progress > job.progress, progress < 1 else { return }
-        job.progress = progress
+    public func setReelProgress(_ id: UUID, phase: ReelProcessingProgress.Phase, fraction: Double? = nil,
+                                range: ScanRange? = nil, markers: [ReelProgressMarker]? = nil,
+                                previewTime: Double? = nil) throws {
+        guard var job = try job(id), job.state == .running else { return }
+        let previous = job.reelProgress
+        let value = fraction.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
+        let update = ReelProcessingProgress(phase: phase, fraction: value, range: range, markers: markers,
+                                            previewTime: previewTime ?? previous?.previewTime)
+        guard update != previous else { return }
+        job.reelProgress = update
+        switch phase {
+        case .scanning: job.progress = (value ?? 0) * 0.8
+        case .planning: job.progress = 0.8
+        case .rendering: job.progress = 0.85 + (value ?? 0) * 0.12
+        case .saving: job.progress = 0.97
+        }
         try save(job)
     }
 
@@ -320,6 +340,8 @@ public actor LibraryStore {
         }
         job.state = .completed
         job.progress = 1
+        job.reelProgress = nil
+        job.renderReady = nil
         job.completedAt = Date()
         job.reelOutcome = report.artifact == nil ? .noEligibleCues : .exported
         job.reelPosterTime = report.posterTime
@@ -331,6 +353,7 @@ public actor LibraryStore {
         let detectedMode = HUDCue.inferredFinalsMode(from: report.cues)
         try transaction {
             try write("INSERT INTO reels(job_id,json) VALUES(?,?)", [report.jobID.uuidString, try json(report)])
+            try write("DELETE FROM reel_render_checkpoints WHERE job_id=?", [job.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
             if let detectedMode, source?.detectedGameMode != detectedMode, var updated = source {
                 updated.detectedGameMode = detectedMode
@@ -592,9 +615,12 @@ public actor LibraryStore {
         }
         job.state = .completed
         job.progress = 1
+        job.reelProgress = nil
+        job.renderReady = nil
         job.completedAt = Date()
         try transaction {
             try write("UPDATE montages SET report=? WHERE job_id=?", [try json(report), job.id.uuidString])
+            try write("DELETE FROM reel_render_checkpoints WHERE job_id=?", [job.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
         }
     }
@@ -623,6 +649,36 @@ public actor LibraryStore {
         try write("INSERT OR REPLACE INTO clip_exports(job_id,fingerprint,json) VALUES(?,?,?)",
                   [jobID.uuidString, clip.fingerprint, try json(clip)])
     }
+
+    public func refreshClipModified(_ id: UUID, verified original: PublishedClip, modified: Double) throws {
+        guard let current = try publishedClip(id), current.directory == original.directory,
+              current.filename == original.filename, current.fingerprint == original.fingerprint,
+              current.artifact.fileSize == original.artifact.fileSize,
+              current.modified == original.modified || current.modified == modified else {
+            throw PlatformError.missing("The saved reel changed while being verified.")
+        }
+        guard current.modified != modified else { return }
+        let verified = PublishedClip(directory: current.directory, filename: current.filename,
+                                     fingerprint: current.fingerprint, modified: modified, artifact: current.artifact)
+        try write("UPDATE clip_exports SET json=? WHERE job_id=?", [try json(verified), id.uuidString])
+    }
+
+    public func renderCheckpoint(_ id: UUID) throws -> ReelRenderCheckpoint? {
+        try query("SELECT json FROM reel_render_checkpoints WHERE job_id=?", [id.uuidString]).first.map {
+            try decoder.decode(ReelRenderCheckpoint.self, from: $0)
+        }
+    }
+
+    public func saveRenderCheckpoint(_ checkpoint: ReelRenderCheckpoint, jobID: UUID) throws {
+        guard var job = try job(jobID), job.state == .running, job.type != .mediaImport else {
+            throw PlatformError.invalid("The export job is no longer running.")
+        }
+        job.renderReady = true
+        try transaction {
+            try write("INSERT INTO reel_render_checkpoints(job_id,json) VALUES(?,?)", [jobID.uuidString, try json(checkpoint)])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), jobID.uuidString])
+        }
+    }
     public func observe(path: String, size: Int64, modified: Double, now: Double, stability: Double) throws -> Bool {
         // Compare native SQLite numeric values. json_object() rounds doubles and cannot
         // safely round-trip nanosecond file mtimes for exact stability comparisons.
@@ -642,7 +698,7 @@ public actor LibraryStore {
     public func claimNext() throws -> PersistentJob? {
         guard let data = try query("SELECT json FROM jobs WHERE json_extract(json, '$.state')='queued' ORDER BY CAST(json_extract(json, '$.priority') AS INTEGER) DESC, json_extract(json, '$.createdAt') ASC, rowid ASC LIMIT 1").first else { return nil }
         var job = try decoder.decode(PersistentJob.self, from: data)
-        job.state = .running; job.startedAt = Date(); job.error = nil; try save(job); return job
+        job.state = .running; job.startedAt = Date(); job.error = nil; job.reelProgress = nil; try save(job); return job
     }
     public func recover() throws {
         for var job in try jobs() where job.state == .running { job.state = .queued; job.progress = 0; job.startedAt = nil; try save(job) }

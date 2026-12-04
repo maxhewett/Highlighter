@@ -20,25 +20,29 @@ Edit the full configuration before starting. Use absolute storage, WebUI and wat
 
 The server defaults to http://127.0.0.1:8797. A storage lock gives each library directory a single running server.
 
-## Test from an iPhone
+## Access from another device
 
-From the checkout with the Mac on the same Wi-Fi as your iPhone, use the Mac's private IPv4 address:
+In the Mac menu bar, choose **Highlighter → Network Access → Enable Network Access**. Highlighter selects a private IPv4 address and restarts its managed server. Use **Copy Network Link** to share the URL. If the Mac changes networks, choose **Use Current Network Address** for an HTTP listener. The toggle preserves saved certificate settings when access is turned off.
+
+For a checkout or to set up HTTPS access codes, use the Mac's private IPv4 address with the setup script.
 
 ```sh
 python3 Scripts/setup-phone-access.py --address 192.168.1.50
 ```
 
-Replace the example address with the Mac's Wi-Fi IP. Restart Highlighter and open the HTTP address from **Highlighter → Phone Access** on your phone. The access code is off by default for a newly configured phone listener. Anyone who can reach that address on the private LAN can view the library and use ordinary editing controls.
+Replace the example address with the Mac's Wi-Fi IP. Restart Highlighter and open the HTTP address from **Highlighter → Network Access** on another machine or phone. The Mac WebUI also shows this address under **Settings → Network access**. The access code is off by default for a newly configured phone listener. Anyone who can reach that address on the private LAN can view the library and use ordinary editing controls.
 
-The setup script prepares a private key, an access code and a certificate profile. Turn on **Highlighter → Phone Access → Require Access Code** to switch to HTTPS and require the code. Highlighter restarts its managed server to apply the change. For headless operation, set `phoneAccess.requireAuthentication` in the configuration and restart the server. Then set up your iPhone for HTTPS:
+The setup script prepares a private key, an access code and a certificate profile. Turn on **Highlighter → Network Access → Require Access Code** to switch to HTTPS and require the code. Highlighter restarts its managed server to apply the change. For headless operation, set `phoneAccess.requireAuthentication` in the configuration and restart the server. Then set up your iPhone for HTTPS:
 
-1. Use **Highlighter → Phone Access → Show iPhone Setup Profile** on the Mac and AirDrop the revealed profile to your iPhone.
+1. Use **Highlighter → Network Access → Show iPhone Setup Profile** on the Mac and AirDrop the revealed profile to your iPhone.
 2. Install it in iPhone Settings, then open **General → About → Certificate Trust Settings** and enable trust for the Highlighter certificate you installed. [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390)
 3. Open the displayed HTTPS URL in Safari and use **Copy Access Code** in the Mac menu to retrieve the code. A session ends after 12 hours, on sign-out, or on server restart.
 
 Keep the listener on your trusted LAN. If the Mac's IP changes, run setup with `--renew`. In access-code mode, also install the replacement profile after an IP change or after the 90-day certificate expires. Remove the previous profile in iPhone Settings. Run `python3 Scripts/setup-phone-access.py --disable` and restart Highlighter to turn off the listener. Phone access also accepts a locally configured, phone-trusted server certificate and private key. Run `python3 Scripts/check-phone-access.py` to check the running setup from the Mac.
 
-Originals are referenced in place. Finished reels are written to the `exports` subdirectory of configured storage. Ensure the configured paths are readable/writable by the service account and SMB shares are mounted before ingestion. Missing roots appear as scan errors and are retried by reconciliation. MP4/MOV with native-compatible codecs play directly; unsupported containers can be indexed and thumbnailed by FFmpeg but may require a local player until proxy generation is implemented.
+For an installed app on a trusted private LAN, open the actual configuration using the Highlighter menu and add a top-level entry such as `"phoneAccess": {"address": "192.168.1.50", "port": 8798, "requireAuthentication": false}`. Keep `host` set to `127.0.0.1` and use a different port for the LAN listener. Restart the server and open the exact address shown in the menu. If it works on the server but not from another device, check that their networks can reach one another and that the Mac firewall permits the server. Use the configured IP in the URL, since the listener checks the request host.
+
+Originals are referenced in place. Configure the final reel folder in **Settings → Clip destination**. Saving retries use the retained MP4 in the app storage directory. Ensure the configured paths are readable/writable by the service account and SMB shares are mounted before ingestion. Missing roots appear as scan errors and are retried by reconciliation. MP4/MOV with native-compatible codecs play directly; unsupported containers can be indexed and thumbnailed by FFmpeg but may require a local player until proxy generation is implemented.
 
 ## Watching a gameplay share
 

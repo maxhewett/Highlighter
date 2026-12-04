@@ -115,39 +115,96 @@ import JobEngine
     let job = try await store.enqueueMontage(plan)
     #expect(try await store.claimNext()?.id == job.id)
     let source = captures.appendingPathComponent("source.mp4")
-    let staged = try await outputs.stage(jobID: job.id, title: "Fixture clip", sources: [source])
-    #expect(staged.destination.deletingLastPathComponent().path == captures.appendingPathComponent("Highlighter Clips").path)
     let fixture = Data("synthetic export bytes".utf8)
     let rendered = ReelArtifact(duration: 1, width: 320, height: 180, videoCodec: "synthetic", audioTracks: 0,
                                 fileSize: Int64(fixture.count))
-    try fixture.write(to: staged.temporary)
-    let artifact = try await staged.publish(rendered, jobID: job.id, store: store)
-    #expect(artifact.savedPath == staged.destination.path)
-    #expect(try await outputs.stage(jobID: job.id, title: "New label", sources: [source]).recovered == artifact)
-    try await store.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+    let local = try outputs.beginRender(job.id)
+    try fixture.write(to: local)
+    let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: "Fixture clip", sources: [source])
+    let destination = try await outputs.destination(jobID: job.id, checkpoint: checkpoint)
+    #expect(destination.deletingLastPathComponent().path == captures.appendingPathComponent("Highlighter Clips").path)
 
-    _ = try await outputs.update(ClipExportSettings(destination: .alongside))
-    let alongside = try await outputs.stage(jobID: UUID(), title: "Fixture clip", sources: [source])
-    #expect(alongside.destination.deletingLastPathComponent().path == captures.path)
-    let mixed = [source, custom.appendingPathComponent("other-source.mp4")]
-    let daily = try await outputs.stage(jobID: UUID(), title: "Fixture daily reel", sources: mixed)
-    #expect(daily.destination.deletingLastPathComponent().path == managed.path)
+    // Exercise the SMB fallback with an existing file. It must fail without overwriting it.
+    let existing = Data("original fixture at export path".utf8)
+    try existing.write(to: destination)
     await #expect(throws: PlatformError.self) {
-        _ = try await outputs.update(ClipExportSettings(destination: .custom, customPath: web.path))
+        _ = try await outputs.publish(checkpoint, jobID: job.id, exclusiveRename: false)
     }
-    _ = try await outputs.update(ClipExportSettings(destination: .custom, customPath: custom.path))
-    let elsewhere = try await outputs.stage(jobID: UUID(), title: "Fixture daily reel", sources: mixed)
-    #expect(elsewhere.destination.deletingLastPathComponent().path == custom.path)
+    #expect(try Data(contentsOf: destination) == existing)
+    #expect(try Data(contentsOf: local) == fixture)
+    var failed = try #require(await store.job(job.id))
+    failed.state = .failed
+    try await store.save(failed)
+
     let reopened = try LibraryStore(path: database)
-    #expect(try await reopened.clipExportSettings() == ClipExportSettings(destination: .custom, customPath: custom.path))
     let reopenedOutputs = ClipOutputs(store: reopened, storage: storage, webRoot: web)
-    #expect(try await reopenedOutputs.locate(jobID: job.id, size: artifact.fileSize).url.path == staged.destination.path)
+    #expect(try await reopened.job(job.id)?.renderReady == true)
+    try await reopened.retry(job.id)
+    #expect(try await reopened.claimNext()?.id == job.id)
+    let saved = try #require(await reopened.renderCheckpoint(job.id))
+    _ = try await reopenedOutputs.update(ClipExportSettings(destination: .alongside))
+    let artifact = try await reopenedOutputs.publish(saved, jobID: job.id, exclusiveRename: false)
+    let published = try #require(artifact.savedPath)
+    #expect(URL(fileURLWithPath: published).deletingLastPathComponent().path == captures.path)
+    #expect(try Data(contentsOf: URL(fileURLWithPath: published)) == fixture)
+    #expect(try await reopenedOutputs.publish(saved, jobID: job.id).savedPath == published)
+    try await reopened.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+    reopenedOutputs.discardRender(job.id)
+    #expect(try await reopened.renderCheckpoint(job.id) == nil)
+    #expect(!FileManager.default.fileExists(atPath: local.path))
+
+    let mixed = ReelRenderCheckpoint(artifact: rendered, fingerprint: checkpoint.fingerprint,
+                                     sourceFolders: [captures.path, custom.path], title: "Fixture day", reel: nil)
+    let daily = try await reopenedOutputs.destination(jobID: UUID(), checkpoint: mixed)
+    #expect(daily.deletingLastPathComponent().path == managed.path)
+    await #expect(throws: PlatformError.self) {
+        _ = try await reopenedOutputs.update(ClipExportSettings(destination: .custom, customPath: web.path))
+    }
+    _ = try await reopenedOutputs.update(ClipExportSettings(destination: .custom, customPath: custom.path))
+    let elsewhere = try await reopenedOutputs.destination(jobID: UUID(), checkpoint: mixed)
+    #expect(elsewhere.deletingLastPathComponent().path == custom.path)
+    #expect(try await reopened.clipExportSettings() == ClipExportSettings(destination: .custom, customPath: custom.path))
+    #expect(try await reopenedOutputs.locate(jobID: job.id, size: artifact.fileSize).url.path == published)
+
+    let publishedURL = URL(fileURLWithPath: published)
+    let oldTime = try #require(await reopened.publishedClip(job.id)?.modified)
+    let newTime = Date(timeIntervalSince1970: oldTime + 6)
+    try FileManager.default.setAttributes([.modificationDate: newTime], ofItemAtPath: published)
+    let actual = try ClipOutputs.signature(publishedURL).modified
+    var config = ServerConfiguration()
+    config.storagePath = storage.path
+    config.webRoot = web.path
+    let app = try await Application.make(.testing)
+    let stream = "/api/v1/montages/\(job.id)/video"
+    do {
+        try configure(app, configuration: config, store: reopened,
+                      ingestor: FolderIngestor(store: reopened, configuration: config),
+                      worker: JobWorker(store: reopened) { _ in }, sharedOutputs: reopenedOutputs)
+        try await app.testing().test(.HEAD, stream, headers: ["Host":"127.0.0.1:8797"]) {
+            #expect($0.status == .ok)
+            #expect($0.headers.first(name: .contentLength) == String(fixture.count))
+        }
+        #expect(try await reopened.publishedClip(job.id)?.modified == actual)
+        try await app.testing().test(.GET, stream, headers: ["Host":"127.0.0.1:8797", "Range":"bytes=1-4"]) {
+            #expect($0.status == .partialContent)
+            #expect(Array($0.body.readableBytesView) == Array(fixture[1...4]))
+        }
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
 
     let watch = WatchedFolder(id: "export-fixture", path: captures.path)
     let copied = Recording(path: captures.appendingPathComponent("renamed.mp4").path, folder: watch,
-                           fingerprint: try MediaFingerprint.sha256(staged.destination), fileSize: artifact.fileSize, modified: 1)
+                           fingerprint: try MediaFingerprint.sha256(URL(fileURLWithPath: published)), fileSize: artifact.fileSize, modified: 1)
     try await reopened.importFromWatch(copied, configured: [watch])
     #expect(try await reopened.recordings().isEmpty)
+    try Data(repeating: 0, count: fixture.count).write(to: publishedURL)
+    try FileManager.default.setAttributes([.modificationDate: newTime.addingTimeInterval(10)], ofItemAtPath: published)
+    await #expect(throws: PlatformError.self) {
+        _ = try await reopenedOutputs.locate(jobID: job.id, size: artifact.fileSize)
+    }
 }
 
 @Test func calibrationDraftsPersistAndInspectionRequiresAnAuthorizedSource() async throws {
@@ -296,6 +353,7 @@ import JobEngine
     let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
     let settings = try JSONCoding.decoder().decode(PhoneAccessConfiguration.self,
         from: Data(#"{"address":"192.168.1.51","port":8798}"#.utf8))
+    #expect(settings.accessEnabled)
     #expect(!settings.authenticationRequired)
     #expect(settings.url == "http://192.168.1.51:8798")
     var requiringCode = settings
@@ -304,6 +362,10 @@ import JobEngine
     var config = ServerConfiguration()
     config.storagePath = root.path
     config.webRoot = root.appendingPathComponent("web").path
+    requiringCode.enabled = false
+    config.phoneAccess = requiringCode
+    try config.validate()
+    #expect(config.phoneAccess?.accessEnabled == false)
     config.phoneAccess = settings
     let app = try await Application.make(.testing)
     let phone = try PhoneAccess(settings: settings, webRoot: config.webRoot)

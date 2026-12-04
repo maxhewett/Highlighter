@@ -39,14 +39,14 @@ public enum MontageExporter {
     }
 
     public static func render(inputs: [MontageInput], options: DailyMontageRequest, destination: URL,
-                              theme: ReelTheme = .init()) async throws -> ReelArtifact {
+                              theme: ReelTheme = .init(), progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         try await render(inputs: inputs, transition: options.transition,
                          transitionSeconds: options.transition == .cut ? 0 : options.transitionSeconds,
-                         title: options.title, destination: destination, theme: theme, frameRate: 30)
+                         title: options.title, destination: destination, theme: theme, frameRate: 30, progress: progress)
     }
 
     public static func renderHighlight(source: URL, segments: [ReelSegment], identity: ReelIdentity, destination: URL,
-                                       theme: ReelTheme = .init()) async throws -> ReelArtifact {
+                                       theme: ReelTheme = .init(), progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         let inputs = segments.map {
             MontageInput(source: source, range: ScanRange(start: $0.start, end: $0.end), caption: $0.caption)
         }
@@ -54,12 +54,12 @@ public enum MontageExporter {
         let nominalRate = try await track?.load(.nominalFrameRate) ?? 0
         let frameRate: CMTimeScale = nominalRate >= 50 ? 60 : 30
         return try await render(inputs: inputs, transition: .cut, transitionSeconds: 0, title: nil, identity: identity,
-                                destination: destination, theme: theme, frameRate: frameRate)
+                                destination: destination, theme: theme, frameRate: frameRate, progress: progress)
     }
 
     private static func render(inputs: [MontageInput], transition: MontageTransition, transitionSeconds: Double,
                                title: String?, identity: ReelIdentity? = nil, destination: URL,
-                               theme: ReelTheme, frameRate: CMTimeScale) async throws -> ReelArtifact {
+                               theme: ReelTheme, frameRate: CMTimeScale, progress: (@Sendable (Double) async -> Void)?) async throws -> ReelArtifact {
         guard !inputs.isEmpty else { throw PlatformError.invalid("A daily reel requires at least one source clip.") }
         var sources: [URL: Source] = [:]
         for input in inputs where sources[input.source] == nil {
@@ -133,7 +133,7 @@ public enum MontageExporter {
             session.audioMix = mix
         }
         return try await ReelExporter.finish(session, destination: destination, duration: duration,
-                                             clipCount: pieces.count, hasAudio: hasSelectedAudio)
+                                             clipCount: pieces.count, hasAudio: hasSelectedAudio, progress: progress)
     }
 
     private static func load(_ url: URL) async throws -> Source {
@@ -255,7 +255,9 @@ public enum MontageExporter {
             let span = last - first
             let firstAction = caption.play?.firstAction ?? caption.timestamp
             let lead = piece.start.seconds + firstAction - piece.sourceStart - first
-            let major = (caption.play?.eliminations ?? 0) >= 2 || caption.kind.isObjective || caption.kind == .teamWipe
+            let eliminations = caption.play?.eliminations ?? 0
+            guard caption.kind != .teamWipe || eliminations > 0 else { continue }
+            let major = eliminations >= 2 || caption.kind.isObjective || caption.kind == .teamWipe
             let fullFrame = major && lead >= 1.3 && span >= 2.2
             let hold = fullFrame ? min(lead - 0.1, 2.15, span * 0.6)
                 : min(lead >= 0.6 ? lead - 0.08 : 0.76, 1.4, span * 0.72)

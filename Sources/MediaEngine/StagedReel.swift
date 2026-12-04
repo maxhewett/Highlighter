@@ -8,6 +8,7 @@ public struct ClipOutputs: Sendable {
     private let store: LibraryStore
     private let storage: URL
     private let webRoot: URL
+    private let revalidation = ExportRevalidation()
     private var managed: URL { storage.appendingPathComponent("exports", isDirectory: true) }
 
     public init(store: LibraryStore, storage: URL, webRoot: URL) {
@@ -27,7 +28,7 @@ public struct ClipOutputs: Sendable {
             guard folder.path != "/", !isInside(folder, webRoot), !isInside(folder, storage) else {
                 throw PlatformError.invalid("Choose a folder outside the public WebUI and the app's storage.")
             }
-            try Self.requireWritableDirectory(folder)
+            try Self.requireDirectory(folder)
             checked = ClipExportSettings(destination: .custom, customPath: folder.path)
         } else {
             checked = ClipExportSettings(destination: settings.destination)
@@ -36,24 +37,50 @@ public struct ClipOutputs: Sendable {
         return checked
     }
 
-    func stage(jobID: UUID, title: String, sources: [URL]) async throws -> StagedReel {
-        if let previous = try await store.publishedClip(jobID) {
-            let destination = try registeredURL(previous, jobID: jobID)
-            if FileManager.default.fileExists(atPath: destination.path) {
-                let signature = try Self.signature(destination)
-                guard signature.size == previous.artifact.fileSize,
-                      try MediaFingerprint.sha256(destination) == previous.fingerprint else {
-                    throw PlatformError.media("A different file occupies the recorded export path. Move it or build a new reel.")
-                }
-                return StagedReel(destination: destination, recovered: previous.artifact)
-            }
-        }
+    private var renderCache: URL { storage.appendingPathComponent("reel-renders", isDirectory: true) }
 
+    private func renderFile(_ id: UUID) -> URL {
+        renderCache.appendingPathComponent(id.uuidString + ".mp4")
+    }
+
+    func beginRender(_ id: UUID) throws -> URL {
+        try FileManager.default.createDirectory(at: renderCache, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        guard Self.canonical(renderCache).path == renderCache.path else {
+            throw PlatformError.media("The local render cache was redirected.")
+        }
+        let file = renderFile(id)
+        if unlink(file.path) != 0, errno != ENOENT {
+            throw Self.fileError("Could not clear the incomplete local render", path: file, code: errno)
+        }
+        return file
+    }
+
+    func discardRender(_ id: UUID) {
+        guard Self.canonical(renderCache).path == renderCache.path else { return }
+        _ = unlink(renderFile(id).path)
+    }
+
+    func retainRender(_ artifact: ReelArtifact, jobID: UUID, title: String, sources: [URL],
+                      reel: ReelReport? = nil) async throws -> ReelRenderCheckpoint {
+        let file = renderFile(jobID)
+        guard try Self.signature(file).size == artifact.fileSize else {
+            throw PlatformError.media("The local MP4 changed before it could be retained.")
+        }
+        let checkpoint = ReelRenderCheckpoint(
+            artifact: artifact, fingerprint: try MediaFingerprint.sha256(file),
+            sourceFolders: Array(Set(sources.map { Self.canonical($0).deletingLastPathComponent().path })),
+            title: title, reel: reel
+        )
+        try await store.saveRenderCheckpoint(checkpoint, jobID: jobID)
+        return checkpoint
+    }
+
+    func destination(jobID: UUID, checkpoint: ReelRenderCheckpoint) async throws -> URL {
         let settings = try await store.clipExportSettings()
-        let parents = Set(sources.map {
-            $0.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
-        })
-        let parent = parents.count == 1 ? parents.first : nil
+        let parent = checkpoint.sourceFolders.count == 1 ? checkpoint.sourceFolders.first.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        } : nil
         let folder: URL
         switch settings.destination {
         case .custom:
@@ -70,7 +97,7 @@ public struct ClipOutputs: Sendable {
                 }
                 if !FileManager.default.fileExists(atPath: folder.path) {
                     do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
-                    catch { throw PlatformError.media("Could not create \(folder.path). Choose another clip destination in Settings.") }
+                    catch { throw PlatformError.media("Could not create \(folder.path). \(error.localizedDescription)") }
                 }
             } else {
                 folder = managed
@@ -79,8 +106,113 @@ public struct ClipOutputs: Sendable {
         guard !isInside(folder, webRoot), Self.canonical(folder).path == folder.path else {
             throw PlatformError.invalid("The export folder was redirected or overlaps the public WebUI.")
         }
-        try Self.requireWritableDirectory(folder)
-        return StagedReel(destination: folder.appendingPathComponent(PublishedClip.exportName(for: title, jobID: jobID)))
+        try Self.requireDirectory(folder)
+        return folder.appendingPathComponent(PublishedClip.exportName(for: checkpoint.title, jobID: jobID))
+    }
+
+    func publish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID,
+                 exclusiveRename: Bool? = nil) async throws -> ReelArtifact {
+        try await store.setReelProgress(jobID, phase: .saving)
+        if let previous = try await store.publishedClip(jobID),
+           let path = try? registeredURL(previous, jobID: jobID),
+           let signature = try? Self.signature(path),
+           signature.size == checkpoint.artifact.fileSize,
+           try MediaFingerprint.sha256(path) == checkpoint.fingerprint {
+            return try await register(checkpoint, at: path, modified: signature.modified, jobID: jobID)
+        }
+
+        let local = renderFile(jobID)
+        guard Self.canonical(local).path == local.path,
+              (try? Self.signature(local).size) == checkpoint.artifact.fileSize,
+              try MediaFingerprint.sha256(local) == checkpoint.fingerprint else {
+            throw PlatformError.media("The retained MP4 is missing or changed. Build a new reel to render it again.")
+        }
+        do {
+            let path = try await destination(jobID: jobID, checkpoint: checkpoint)
+            // Register ownership before publishing so the watcher can reject copies and a retry
+            // can recognize a file saved just before the server stopped.
+            _ = try await register(checkpoint, at: path, modified: 0, jobID: jobID)
+            try Self.transfer(local, to: path, exclusiveRename: exclusiveRename)
+            let signature = try Self.signature(path)
+            guard signature.size == checkpoint.artifact.fileSize else {
+                throw PlatformError.media("The saved MP4 size differs from the retained render.")
+            }
+            return try await register(checkpoint, at: path, modified: signature.modified, jobID: jobID)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw PlatformError.media("\(error.localizedDescription) The rendered MP4 is retained on the Mac for retry.")
+        }
+    }
+
+    private func register(_ checkpoint: ReelRenderCheckpoint, at path: URL, modified: Double,
+                          jobID: UUID) async throws -> ReelArtifact {
+        var artifact = checkpoint.artifact
+        artifact.savedPath = path.path
+        try await store.registerClip(PublishedClip(directory: path.deletingLastPathComponent().path,
+                                                   filename: path.lastPathComponent, fingerprint: checkpoint.fingerprint,
+                                                   modified: modified, artifact: artifact), jobID: jobID)
+        return artifact
+    }
+
+    private static func transfer(_ local: URL, to path: URL, exclusiveRename: Bool?) throws {
+        let folder = path.deletingLastPathComponent()
+        let supportsRename = exclusiveRename
+            ?? (try? folder.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]))?.volumeSupportsExclusiveRenaming
+        if supportsRename != false {
+            let staging = folder.appendingPathComponent(".Highlighter-\(UUID().uuidString).pending.mp4")
+            try copyExclusively(local, to: staging)
+            defer { if canonical(folder).path == folder.path { _ = unlink(staging.path) } }
+            try Task.checkCancellation()
+            guard canonical(folder).path == folder.path else {
+                throw PlatformError.media("The destination folder was redirected during the export.")
+            }
+            if renamex_np(staging.path, path.path, UInt32(RENAME_EXCL)) == 0 { return }
+            let code = errno
+            guard [ENOTSUP, ENOSYS, EACCES, EPERM].contains(code) else {
+                throw fileError("Could not rename the staged MP4", path: path, code: code)
+            }
+        }
+        // Some volumes support exclusive creation but not exclusive rename. Never
+        // replace an existing file, including an export from an interrupted attempt.
+        try copyExclusively(local, to: path)
+    }
+
+    private static func copyExclusively(_ source: URL, to path: URL) throws {
+        try Task.checkCancellation()
+        let folder = path.deletingLastPathComponent()
+        guard canonical(folder).path == folder.path else {
+            throw PlatformError.media("The destination folder was redirected during the export.")
+        }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let descriptor = open(path.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
+        guard descriptor >= 0 else { throw fileError("Could not create the MP4", path: path, code: errno) }
+        let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var written = stat()
+        let hasIdentity = fstat(descriptor, &written) == 0
+        do {
+            while let data = try input.read(upToCount: 1024 * 1024), !data.isEmpty {
+                try Task.checkCancellation()
+                try output.write(contentsOf: data)
+            }
+            try output.synchronize()
+            try output.close()
+        } catch {
+            try? output.close()
+            var current = stat()
+            if hasIdentity, canonical(folder).path == folder.path, lstat(path.path, &current) == 0,
+               current.st_dev == written.st_dev, current.st_ino == written.st_ino {
+                _ = unlink(path.path)
+            }
+            if error is CancellationError { throw error }
+            let cause = error as NSError
+            throw PlatformError.media("Could not write the MP4 at \(path.path). \(cause.localizedDescription) (\(cause.domain) \(cause.code))")
+        }
+    }
+
+    private static func fileError(_ action: String, path: URL, code: Int32) -> PlatformError {
+        PlatformError.media("\(action) at \(path.path). \(String(cString: strerror(code))) (errno \(code))")
     }
 
     public func locate(jobID: UUID, size: Int64) async throws -> (url: URL, modified: Double) {
@@ -93,9 +225,11 @@ public struct ClipOutputs: Sendable {
             guard Self.canonical(file).path == file.path else { throw PlatformError.missing("The reel is unavailable.") }
         }
         let measured = try Self.signature(file)
-        guard measured.size == size,
-              registered.map({ abs($0.modified - measured.modified) < 0.001 }) ?? true else {
+        guard measured.size == size else {
             throw PlatformError.missing("The exported file changed or is unavailable.")
+        }
+        if let registered, abs(registered.modified - measured.modified) >= 0.001 {
+            try await revalidation.verify(jobID: jobID, clip: registered, file: file, modified: measured.modified, store: store)
         }
         return (file, measured.modified)
     }
@@ -116,11 +250,10 @@ public struct ClipOutputs: Sendable {
 
     static func canonical(_ url: URL) -> URL { url.resolvingSymlinksInPath().standardizedFileURL }
 
-    private static func requireWritableDirectory(_ folder: URL) throws {
+    private static func requireDirectory(_ folder: URL) throws {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
-              FileManager.default.isWritableFile(atPath: folder.path) else {
-            throw PlatformError.invalid("The export folder is unavailable or read-only: \(folder.path). Choose another destination in Settings.")
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw PlatformError.invalid("The export folder is unavailable at \(folder.path). Check that the share is mounted or change the clip destination in Settings.")
         }
     }
 
@@ -134,35 +267,32 @@ public struct ClipOutputs: Sendable {
     }
 }
 
-struct StagedReel {
-    let temporary: URL
-    let destination: URL
-    let recovered: ReelArtifact?
-
-    init(destination: URL, recovered: ReelArtifact? = nil) {
-        self.destination = destination
-        self.recovered = recovered
-        temporary = destination.deletingLastPathComponent().appendingPathComponent(".Highlighter-\(UUID().uuidString).pending.mp4")
+private actor ExportRevalidation {
+    private struct Key: Hashable {
+        let jobID: UUID
+        let path: String
+        let fingerprint: String
+        let modified: Double
     }
 
-    func publish(_ rendered: ReelArtifact, jobID: UUID, store: LibraryStore) async throws -> ReelArtifact {
-        var artifact = rendered
-        let directory = destination.deletingLastPathComponent()
-        let signature = try ClipOutputs.signature(temporary)
-        guard signature.size == artifact.fileSize else { throw PlatformError.media("The staged export changed before saving.") }
-        let hash = try MediaFingerprint.sha256(temporary)
-        artifact.savedPath = destination.path
-        // Record the expected output before the rename, so a retry can recover a
-        // published file and the watcher can reject copies by content.
-        try await store.registerClip(PublishedClip(directory: directory.path, filename: destination.lastPathComponent,
-                                                   fingerprint: hash, modified: signature.modified, artifact: artifact), jobID: jobID)
-        try Task.checkCancellation()
-        guard ClipOutputs.canonical(directory).path == directory.path,
-              renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw PlatformError.media("Could not save the reel at \(destination.path). Check the destination and permissions.")
+    private var pending: [Key: Task<Void, Error>] = [:]
+
+    func verify(jobID: UUID, clip: PublishedClip, file: URL, modified: Double, store: LibraryStore) async throws {
+        let key = Key(jobID: jobID, path: file.path, fingerprint: clip.fingerprint, modified: modified)
+        if let task = pending[key] { return try await task.value }
+        let task = Task.detached(priority: .utility) {
+            guard try MediaFingerprint.sha256(file) == clip.fingerprint else {
+                throw PlatformError.missing("The exported file changed after publication.")
+            }
+            let after = try ClipOutputs.signature(file)
+            guard ClipOutputs.canonical(file).path == file.path, after.size == clip.artifact.fileSize,
+                  after.modified == modified else {
+                throw PlatformError.missing("The exported file changed while being verified.")
+            }
+            try await store.refreshClipModified(jobID, verified: clip, modified: modified)
         }
-        return artifact
+        pending[key] = task
+        defer { pending[key] = nil }
+        try await task.value
     }
-
-    func discardTemporary() { try? FileManager.default.removeItem(at: temporary) }
 }

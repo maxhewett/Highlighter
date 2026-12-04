@@ -2,7 +2,7 @@
 export type RecordingState = 'queued'|'processing'|'ready'|'failed';
 export interface Metadata { duration:number; width:number; height:number; frameRate:number; codec:string; bitrate:number; audioTracks:number; playbackCompatible:boolean }
 export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[] }
-export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest }
+export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
@@ -21,6 +21,13 @@ export interface HUDCue {
  perspective:'firstPerson'|'spectator'|'unknown'; deathOverlay:boolean; player?:string; cashGain?:number;
  cashGainObservedAt?:number; roundSecondsRemaining?:number;
 }
+export interface ReelProgressMarker { id:string; kind:HUDCue['kind']; time:number }
+export interface ReelProcessingProgress {
+ phase:'scanning'|'planning'|'rendering'|'saving'; fraction?:number; range?:ScanRange;
+ markers?:ReelProgressMarker[]; previewTime?:number;
+}
+export const jobPreviewURL = (job:Job) => job.state === 'running' && job.reelProgress?.previewTime !== undefined
+  ? `/api/v1/jobs/${job.id}/preview?frame=${job.retryCount}-${job.reelProgress.previewTime}` : undefined;
 export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string }
 export interface ReelIdentity { headline:string; mode:string; date:string }
 export interface ReelPlayStats { firstAction:number; eliminations:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }

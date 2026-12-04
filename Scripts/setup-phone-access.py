@@ -143,7 +143,7 @@ def main():
     print(f"Phone URL: {scheme}://{args.address}:{args.port}")
     if require_authentication:
         print(f"AirDrop this profile to your iPhone: {profile}")
-        print("Use Phone Access in the menu bar to copy the access code after restart.")
+        print("Use Network Access in the menu bar to copy the access code after restart.")
     print("Restart Highlighter to apply the phone settings.")
 
 

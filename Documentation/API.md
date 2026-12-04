@@ -37,6 +37,7 @@ With access-code mode on, the phone listener serves a sign-in form at `GET /` fo
 | POST | /api/v1/publishing/discord/reels/:jobUUID | Queue a finished individual or daily reel for the configured Discord destination |
 | POST | /api/v1/publishing/discord/deliveries/:deliveryID/retry | Queue a failed delivery when Discord did not accept it |
 | GET | /api/v1/jobs | PersistentJob[] |
+| GET | /api/v1/jobs/:uuid/preview | Latest JPEG for a running highlight scan, or 404 when unavailable |
 | POST | /api/v1/jobs/:uuid/retry | Status; only failed/cancelled jobs |
 | POST | /api/v1/jobs/:uuid/cancel | Status; queued or running jobs |
 | GET | /api/v1/folders | WatchedFolder[] |
@@ -50,7 +51,7 @@ With access-code mode on, the phone listener serves a sign-in form at `GET /` fo
 | GET | /api/v1/capabilities | VideoToolbox availability report |
 | WS | /api/v1/changes | `{type:"library.updated",timestamp:ISO8601}` invalidations |
 
-Clients refetch snapshots on WebSocket invalidations, with polling as fallback. Updates are change-driven. The macOS menu bar app polls the status endpoint. Multiple ranges and unknown units fall back to the full representation. Strong ETag If-Range is supported. Invalidations omit source bytes. Job progress represents completed stages. A new reel request scans the entire recording by default. To scan a range, send `{"range":{"start":10,"end":45}}` with source-relative times in seconds. A matching queued or running request returns the same job UUID. A completed report can contain HUD cues without an MP4 when none meet the reel criteria. A failed, pending or empty result has no downloadable video. New export artifacts can include `savedPath` for display. All media requests continue to use recording or job UUIDs. Clip destination settings require the same management access as watch folder changes.
+Clients refetch snapshots on WebSocket invalidations, with polling as fallback. Updates are change-driven. The macOS menu bar app polls the status endpoint. Multiple ranges and unknown units fall back to the full representation. Strong ETag If-Range is supported. Invalidations omit source bytes. Reel jobs can include `reelProgress` with a `phase` of `scanning`, `planning`, `rendering` or `saving`. The optional `fraction` measures the current scan or render phase. A scan update can include the source `range`, time-stamped `markers` and the source `previewTime` of the latest JPEG. When `renderReady` is true, retry can use a retained MP4 to save the result without reanalysis or encoding. A new reel request scans the entire recording by default. To scan a range, send `{"range":{"start":10,"end":45}}` with source-relative times in seconds. A matching queued or running request returns the same job UUID. A completed report can contain HUD cues without an MP4 when none meet the reel criteria. A failed, pending or empty result has no downloadable video. New export artifacts can include `savedPath` for display. All media requests continue to use recording or job UUIDs. Clip destination settings require the same management access as watch folder changes.
 
 `WebUI/src/api.ts` mirrors the Swift transport models. Keep both definitions synchronized when evolving a field. Prefer additive fields and use a new API version for breaking changes.
 

@@ -57,6 +57,49 @@ private func cue(_ kind: HUDCueKind, _ time: Double, player: String? = nil,
     #expect(views.first?.segment.endReason == .perspectiveChange)
 }
 
+@Test func sameViewEliminationsAcrossTheObservedSpacingUseOneIntro() throws {
+    // Synthetic cues spaced 13.8 and 9.4 seconds apart, as in the affected reel's cue report.
+    let kills = [cue(.elimination, 10, player: "VIEW"), cue(.elimination, 23.8, player: "VIEW"),
+                 cue(.elimination, 33.2, perspective: .unknown)]
+    let grouped = FinalsPlayPlanner.plan(cues: kills, in: .init(start: 0, end: 60))
+    let play = try #require(grouped.first?.segment)
+    #expect(grouped.count == 1)
+    #expect(play.cues == kills.map(\.id))
+    #expect(play.caption?.play?.eliminations == 3)
+    #expect(play.caption?.player == "VIEW")
+    #expect(play.caption?.play?.firstAction == 10)
+    #expect(play.start <= 8.7)
+
+    let boundary = cue(.death, 14)
+    let separated = FinalsPlayPlanner.plan(cues: kills + [boundary], in: .init(start: 0, end: 60))
+    #expect(separated.count == 2)
+    #expect(separated.first?.segment.endReason == .deathCard)
+}
+
+@Test func passiveTeamWipesDoNotCreatePlaysOrOverrideACombatIntro() throws {
+    let wipe = cue(.teamWipe, 28, player: "VIEW")
+    let assist = cue(.assist, 27, player: "VIEW")
+    let distantKill = cue(.elimination, 18, player: "VIEW")
+    let range = ScanRange(start: 0, end: 60)
+    #expect(FinalsPlayPlanner.plan(cues: [wipe], in: range).isEmpty)
+    for cues in [[wipe, assist], [wipe, distantKill]] {
+        let plan = FinalsPlayPlanner.plan(cues: cues, in: range)
+        #expect(!plan.flatMap { $0.segment.cues }.contains(wipe.id))
+        #expect(plan.first?.segment.caption?.kind != .teamWipe)
+    }
+
+    let kill = cue(.elimination, 25, perspective: .unknown)
+    let earned = try #require(FinalsPlayPlanner.plan(cues: [kill, wipe], in: range).first?.segment)
+    #expect(earned.cues == [kill.id, wipe.id])
+    #expect(earned.caption?.play?.teamWipes == 1)
+    #expect(earned.caption?.play?.eliminations == 1)
+
+    for intervening in [cue(.death, 26), cue(.elimination, 26, player: "OTHER", perspective: .spectator)] {
+        let plan = FinalsPlayPlanner.plan(cues: [kill, intervening, wipe], in: range)
+        #expect(!plan.flatMap { $0.segment.cues }.contains(wipe.id))
+    }
+}
+
 @Test func quietCutNeedsASustainedRelativeLull() throws {
     let window = ScanRange(start: 15, end: 17)
     #expect(QuietCutAudio.quietTime(in: window, energy: [1, 1, 1, 0.03, 1, 1, 1, 1], preferred: 16) == nil)

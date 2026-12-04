@@ -34,13 +34,15 @@ import ServerCore
             if error == EWOULDBLOCK { throw PlatformError.database("Another Highlighter server is using \(storage.path)") }
             throw PlatformError.database("Cannot lock \(storage.path): \(String(cString: strerror(error)))")
         }
-        for child in ["thumbnails", "reel-posters", "temporary", "exports", "proxies", "montages", "branding"] { try FileManager.default.createDirectory(at: storage.appendingPathComponent(child), withIntermediateDirectories: true) }
+        for child in ["thumbnails", "reel-posters", "reel-scan-previews", "temporary", "exports", "proxies", "montages", "branding"] { try FileManager.default.createDirectory(at: storage.appendingPathComponent(child), withIntermediateDirectories: true) }
         let store = try LibraryStore(path: storage.appendingPathComponent("library.sqlite").path)
         try await store.recover()
         try await store.backfillRecordingModes()
         try await store.backfillReelCounts()
         try await store.recoverDiscordDeliveries()
-        let discord = DiscordPublisher(store: store, storage: storage, webRoot: URL(fileURLWithPath: c.webRoot))
+        let webRoot = URL(fileURLWithPath: c.webRoot)
+        let outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
+        let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs)
         let ingestor = FolderIngestor(store: store, configuration: c)
         let validateSource: @Sendable (Recording) async throws -> URL = {
             try await MediaPaths.authorized($0, folders: store.watchedFolders(configured: c.watchedFolders))
@@ -50,24 +52,30 @@ import ServerCore
             thumbnails: storage.appendingPathComponent("thumbnails"),
             automaticHighlights: c.automaticHighlights != false, validateSource: validateSource
         )
-        let webRoot = URL(fileURLWithPath: c.webRoot)
         let theme = ReelTheme(
             artwork: webRoot.appendingPathComponent("reel-theme/stinger.jpg"),
             logo: storage.appendingPathComponent("branding/logo.png"),
             wordmark: webRoot.appendingPathComponent("brand/wordmark.png"),
             glyph: webRoot.appendingPathComponent("brand/glyph.png")
         )
-        let outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
         let highlights = HighlightPipeline(store: store, outputs: outputs,
-                                          posters: storage.appendingPathComponent("reel-posters"), theme: theme,
+                                          posters: storage.appendingPathComponent("reel-posters"),
+                                          previews: storage.appendingPathComponent("reel-scan-previews"), theme: theme,
                                           validateSource: validateSource)
         let montages = DailyMontagePipeline(store: store, outputs: outputs,
                                             theme: theme, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
-            switch job.type {
-            case .mediaImport: try await importer.process(job)
-            case .highlightReel: try await highlights.process(job)
-            case .dailyMontage: try await montages.process(job)
+            do {
+                switch job.type {
+                case .mediaImport: try await importer.process(job)
+                case .highlightReel: try await highlights.process(job)
+                case .dailyMontage: try await montages.process(job)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                Logger(label: "highlighter.jobs").error("\(job.type.rawValue) \(job.id) failed: \(error.localizedDescription)")
+                throw error
             }
         }
         var environment = try Environment.detect(); try LoggingSystem.bootstrap(from: &environment)
@@ -78,13 +86,14 @@ import ServerCore
         let inspector = HUDInspector()
         let matchLookup = ArenyzeMatches(apiKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_ARENYZE_API_KEY"])
         let phoneApp: Application?
-        if let settings = c.phoneAccess {
+        if let settings = c.phoneAccess, settings.accessEnabled {
             do {
                 let access = try PhoneAccess(settings: settings, webRoot: c.webRoot)
                 let remote = try await Application.make(environment, .shared(app.eventLoopGroup))
                 do {
                     try configure(remote, configuration: c, store: store, ingestor: ingestor, worker: worker,
-                                  discord: discord, phone: access, inspector: inspector, matchLookup: matchLookup)
+                                  discord: discord, phone: access, inspector: inspector, matchLookup: matchLookup,
+                                  sharedOutputs: outputs)
                     try await remote.asyncBoot()
                     try await remote.server.start(address: nil)
                     phoneApp = remote
@@ -101,7 +110,8 @@ import ServerCore
         }
         do {
             try configure(app, configuration: c, store: store, ingestor: ingestor, worker: worker, discord: discord,
-                          phoneURL: phoneApp == nil ? nil : c.phoneAccess?.url, inspector: inspector, matchLookup: matchLookup)
+                          phoneURL: phoneApp == nil ? nil : c.phoneAccess?.url, inspector: inspector, matchLookup: matchLookup,
+                          sharedOutputs: outputs)
             let notify: @Sendable () async -> Void = {
                 await broadcastChanges(on: app)
                 if let phoneApp { await broadcastChanges(on: phoneApp) }

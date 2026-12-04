@@ -67,14 +67,48 @@ public enum ReelExporter {
     }
 
     static func finish(_ session: AVAssetExportSession, destination: URL, duration: Double,
-                       clipCount: Int, hasAudio: Bool) async throws -> ReelArtifact {
+                       clipCount: Int, hasAudio: Bool, progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         session.shouldOptimizeForNetworkUse = true
         try Task.checkCancellation()
         do {
             if #available(macOS 15, *) {
-                try await session.export(to: destination, as: .mp4)
+                let monitor = progress.map { update in
+                    let states = session.states(updateInterval: 1)
+                    return Task {
+                        for await state in states {
+                            if Task.isCancelled { return }
+                            if case .exporting(let progress) = state { await update(progress.fractionCompleted) }
+                        }
+                    }
+                }
+                do {
+                    try await session.export(to: destination, as: .mp4)
+                } catch {
+                    monitor?.cancel()
+                    _ = await monitor?.value
+                    throw error
+                }
+                monitor?.cancel()
+                _ = await monitor?.value
             } else {
-                try await LegacyExport(session).run(to: destination)
+                let legacy = LegacyExport(session)
+                let monitor = progress.map { update in
+                    Task {
+                        while !Task.isCancelled {
+                            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                            await update(await legacy.fraction())
+                        }
+                    }
+                }
+                do {
+                    try await legacy.run(to: destination)
+                } catch {
+                    monitor?.cancel()
+                    _ = await monitor?.value
+                    throw error
+                }
+                monitor?.cancel()
+                _ = await monitor?.value
             }
         } catch {
             try Task.checkCancellation()
@@ -105,6 +139,13 @@ private final class LegacyExport: @unchecked Sendable {
     private var cancelled = false
 
     init(_ session: AVAssetExportSession) { self.session = session }
+
+    @available(macOS, deprecated: 15)
+    func fraction() async -> Double {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: Double(self.session.progress)) }
+        }
+    }
 
     func run(to destination: URL) async throws {
         try await withTaskCancellationHandler {

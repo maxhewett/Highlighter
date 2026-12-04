@@ -63,7 +63,7 @@
 .reel-form input { width: 112px; }
 .reel-progress-title { justify-content: flex-start; }
 .reel-progress-title button { margin-left: auto; }
-.reel-progress progress { display: block; width: 100%; margin-top: 12px; accent-color: var(--colors-primary); }
+.reel-progress .processing-meter { margin-top: 12px; }
 .reel-failure p { color: var(--colors-danger, #ffa3aa); }
 
 .reel-result-title a { text-decoration: none; }

@@ -170,6 +170,20 @@ Rendered three graphics-v3 exports from retained cue reports. The 16.83-second s
 
 The 225.07-second November 24 export contains 14 plays. Sampled frames showed a compact first card and a full-frame named multikill at the start of the second play. All three MP4s returned valid byte ranges over the phone address. The Server tests reported 38 tests with the optional FFmpeg test skipped. The WebUI and both native builds, phone-access check, and playback smoke test passed.
 
+## Processing progress and export retry (2026-12-04)
+
+An isolated run used the supplied spectator recording and observed live scan percentages, three detected event markers, two JPEG previews, and measured AVFoundation render progress. An unavailable destination caused publication to fail after the MP4 had been retained. After a server restart and a destination change, retry published the same MP4 bytes and served a valid video byte range. A native test forced the exclusive-create path and verified it preserved an existing file at the requested output path.
+
+A separate temporary probe on the remote Captures SMB share reproduced errno 45 (Operation not supported) for exclusive rename. Exclusive creation, writing, synchronization, and readback worked on the same share. The previously failing 15-minute recording then produced a 170.82-second, 14-play H.264 reel in the share's Highlighter Clips folder. The LAN API returned a valid byte range from that MP4. These results describe that share's capability, which can differ across NAS configurations.
+
+An isolated configuration cycled network access off, on, and off across restarts. The loopback API responded in every state and the LAN listener responded only while enabled. The deployed WebUI also loaded from another machine, displayed the active scan and JPEG preview, and showed the correct LAN address in Settings.
+
+## Play grouping and NAS playback (2026-12-04)
+
+The affected reel's three separate elimination clips began from cues at source times 346.2, 360.0 and 369.4 seconds. Re-editing the saved scan put them in one three-elimination play starting at 0:24 in the new nine-play reel. A rendered frame from the local spectator sample confirmed a full-frame multikill intro with the three-elimination badge before the first action. Synthetic cases covered passive wipes, a nearby participating elimination, and intervening death or camera changes.
+
+The failing NAS export's final modification time differed from its registered value by 6.33 seconds. An independent SHA-256 check matched the registered fingerprint. After deployment, the existing export returned successful HEAD and byte-range responses, and both it and the re-edit displayed advancing video in the browser. The re-edit also sought to the three-elimination chapter. The Server suite passed 41 tests, and the WebUI, MediaAnalyzer and Highlighter builds passed.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

@@ -216,9 +216,9 @@ private func highlightName(recording: Recording?, report: ReelReport) -> String 
 public func configure(_ app: Application, configuration c: ServerConfiguration, store: LibraryStore, ingestor: FolderIngestor,
                       worker: JobWorker, discord: DiscordPublisher? = nil, phone: PhoneAccess? = nil,
                       phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
-                      matchLookup: ArenyzeMatches? = nil) throws {
+                      matchLookup: ArenyzeMatches? = nil, sharedOutputs: ClipOutputs? = nil) throws {
     try c.validate()
-    let outputs = ClipOutputs(store: store, storage: URL(fileURLWithPath: c.storagePath), webRoot: URL(fileURLWithPath: c.webRoot))
+    let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: URL(fileURLWithPath: c.storagePath), webRoot: URL(fileURLWithPath: c.webRoot))
     ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
     ContentConfiguration.global.use(decoder: JSONCoding.decoder(), for: .json)
     app.http.server.configuration.hostname = phone?.settings.address ?? c.host
@@ -498,6 +498,19 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             do { return try await discord.retry(delivery) }
             catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
         }
+    }
+    api.get("jobs", ":id", "preview") { req async throws -> Response in
+        let jobID = try id(req)
+        guard let job = try await store.job(jobID), job.type == .highlightReel, job.state == .running,
+              job.reelProgress?.previewTime != nil else { throw Abort(.notFound) }
+        let directory = URL(fileURLWithPath: c.storagePath).appendingPathComponent("reel-scan-previews")
+        let path = directory.appendingPathComponent(jobID.uuidString + ".jpg").path
+        guard MediaPaths.contained(path, root: directory.path), FileManager.default.fileExists(atPath: path) else {
+            throw Abort(.notFound)
+        }
+        let response = try await req.fileio.asyncStreamFile(at: path)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        return response
     }
     api.post("jobs", ":id", "retry") { req async throws -> ServerStatus in
         do { try await store.retry(id(req)); return ServerStatus() }
