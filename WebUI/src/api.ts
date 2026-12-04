@@ -125,13 +125,19 @@ export const montageURL = (id: string, download = false) => `/api/v1/montages/${
 export interface DiscordSchedule {
  enabled:boolean; time:string; timeZone:string; dateBasis:'recorded'|'imported';
  maxSeconds:number; players:string[]; clubURL?:string; sessionStart?:string; sessionEnd?:string;
+ savedPlayersOnly?:boolean;
+ uploadLimitMB?:number;
 }
 export interface DiscordDelivery {
  kind?:'individual'|'daily'; title?:string;
- id:string; reelID:string; day:string; scheduled:boolean; state:'queued'|'sending'|'posted'|'failed'|'uncertain';
+ id:string; reelID:string; day:string; scheduled:boolean; requestedManually?:boolean; state:'queued'|'sending'|'posted'|'failed'|'uncertain';
  createdAt:string; detail?:string; retryAfter?:string; postedAt?:string; messageURL?:string;
+ attachmentBytes?:number; attachmentCompressed?:boolean;
 }
+export interface DiscordSessionWindow { day:string; start:string; end:string }
 export interface DiscordStatus {
  schedule:DiscordSchedule; configured:boolean; nextPost?:string; waiting?:string; deliveries:DiscordDelivery[];
+ latestSession?:DiscordSessionWindow; nextSession?:DiscordSessionWindow;
+ builds?:{reelID:string; state:Job['state']; progress:number}[];
 }
 export interface DiscordWebhookConnection { name?:string; channelURL?:string }

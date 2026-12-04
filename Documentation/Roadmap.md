@@ -78,6 +78,8 @@
 - [x] E20 Restore the branded opener on individual reels and use the WebUI palette for larger event pills.
 - [x] E21 Build a reel from an inclusive date range of analyzed recordings.
 - [x] E22 Schedule a Discord reel for a custom session that can run past midnight.
+- [x] E23 Show the next and latest completed sessions, build progress, and delivery history in Publishing. Allow a one-off build and post from the saved schedule.
+- [x] E24 Preserve the original MP4 when it fits the Discord upload limit. Choose the upload limit in Publishing and verify the size and duration of any compressed copy.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

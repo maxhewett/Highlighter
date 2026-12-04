@@ -65,6 +65,11 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var clubURL: String?
     public var sessionStart: String?
     public var sessionEnd: String?
+    public var savedPlayersOnly: Bool?
+    public var uploadLimitMB: Int?
+
+    public var reelPlayers: [String] { savedPlayersOnly == false ? [] : players }
+    public var attachmentBudget: Int { (uploadLimitMB ?? 20) * 1_000_000 - 200_000 }
 
     public init() {}
 
@@ -72,6 +77,9 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
         guard let zone = TimeZone(identifier: timeZone), postingTime(on: Date(), in: zone) != nil,
               (15...180).contains(maxSeconds) else {
             throw PlatformError.invalid("Choose a valid posting time, time zone, and reel length.")
+        }
+        guard uploadLimitMB.map({ [10, 20, 50, 100].contains($0) }) ?? true else {
+            throw PlatformError.invalid("Choose a Discord upload limit of 10, 20, 50, or 100 MB.")
         }
         _ = try WatchRoster.handles(players)
         if let clubURL, WatchRoster.finalsPage(clubURL, section: "club") == nil {
@@ -97,10 +105,26 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
 
     public func due(on now: Date, enabledSince: Date) -> (day: String, request: DailyMontageRequest, window: DateInterval)? {
         guard enabled, let zone = TimeZone(identifier: timeZone), let post = postingTime(on: now, in: zone),
-              post <= now, post >= enabledSince else { return nil }
+              post <= now, post >= enabledSince, let session = session(forPostingOn: now),
+              session.window.end <= now else { return nil }
+        return session
+    }
+
+    public func latestCompletedSession(at now: Date) -> (day: String, request: DailyMontageRequest, window: DateInterval)? {
+        guard let session = session(forPostingOn: now), let zone = TimeZone(identifier: timeZone) else { return nil }
+        if session.window.end <= now { return session }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        let today = calendar.startOfDay(for: now)
+        guard let prior = calendar.date(byAdding: .day, value: -1, to: now),
+              let previous = self.session(forPostingOn: prior), previous.window.end <= now else { return nil }
+        return previous
+    }
+
+    public func session(forPostingOn postingDay: Date) -> (day: String, request: DailyMontageRequest, window: DateInterval)? {
+        guard let zone = TimeZone(identifier: timeZone) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let today = calendar.startOfDay(for: postingDay)
         guard let prior = calendar.date(byAdding: .day, value: -1, to: today) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -111,11 +135,11 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
         let wraps = sessionStart.flatMap { start in sessionEnd.map { $0 < start } } ?? false
         let request = DailyMontageRequest(day: day, timeZone: timeZone, dateBasis: dateBasis, transition: .stinger,
                                           transitionSeconds: 0.75, title: "Daily Highlights · \(day)",
-                                          maxSeconds: maxSeconds, cueOverlays: true, players: players,
+                                          maxSeconds: maxSeconds, cueOverlays: true, players: reelPlayers,
                                           throughDay: wraps ? formatter.string(from: today) : nil,
                                           fromTime: sessionStart, throughTime: sessionEnd)
-        guard let result = try? request.validated(), result.window.end <= now else { return nil }
-        return (day, request, result.window)
+        guard let result = try? request.validated() else { return nil }
+        return (day, result.request, result.window)
     }
 
     public func nextPost(after now: Date) -> Date? {
@@ -159,6 +183,7 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public let day: String
     public let webhookID: String
     public let scheduled: Bool
+    public var requestedManually: Bool?
     public let createdAt: Date
     public let kind: DiscordReelKind?
     public let title: String?
@@ -168,18 +193,45 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public var messageID: String?
     public var messageURL: String?
     public var postedAt: Date?
+    public var attachmentBytes: Int?
+    public var attachmentCompressed: Bool?
     public var state = DiscordDeliveryState.queued
 
     public init(reelID: UUID, day: String, webhookID: String, scheduled: Bool, now: Date = Date(),
-                kind: DiscordReelKind? = nil, title: String? = nil) {
+                kind: DiscordReelKind? = nil, title: String? = nil, requestedManually: Bool? = nil) {
         id = scheduled ? "daily-\(day)" : "reel-\(reelID.uuidString)-\(webhookID)"
         self.reelID = reelID
         self.day = day
         self.webhookID = webhookID
         self.scheduled = scheduled
+        self.requestedManually = requestedManually
         createdAt = now
         self.kind = kind
         self.title = title
+    }
+}
+
+public struct DiscordSessionWindow: Codable, Sendable {
+    public let day: String
+    public let start: Date
+    public let end: Date
+
+    public init(day: String, window: DateInterval) {
+        self.day = day
+        start = window.start
+        end = window.end
+    }
+}
+
+public struct DiscordBuildStatus: Codable, Sendable {
+    public let reelID: UUID
+    public let state: JobState
+    public let progress: Double
+
+    public init(_ job: PersistentJob) {
+        reelID = job.id
+        state = job.state
+        progress = job.progress
     }
 }
 
@@ -189,12 +241,20 @@ public struct DiscordStatus: Codable, Sendable {
     public let nextPost: Date?
     public let waiting: String?
     public let deliveries: [DiscordDelivery]
+    public let latestSession: DiscordSessionWindow?
+    public let nextSession: DiscordSessionWindow?
+    public let builds: [DiscordBuildStatus]?
 
-    public init(schedule: DiscordSchedule, configured: Bool, nextPost: Date?, waiting: String?, deliveries: [DiscordDelivery]) {
+    public init(schedule: DiscordSchedule, configured: Bool, nextPost: Date?, waiting: String?, deliveries: [DiscordDelivery],
+                latestSession: DiscordSessionWindow? = nil, nextSession: DiscordSessionWindow? = nil,
+                builds: [DiscordBuildStatus]? = nil) {
         self.schedule = schedule
         self.configured = configured
         self.nextPost = nextPost
         self.waiting = waiting
         self.deliveries = deliveries
+        self.latestSession = latestSession
+        self.nextSession = nextSession
+        self.builds = builds
     }
 }

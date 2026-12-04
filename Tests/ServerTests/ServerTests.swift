@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import Vapor
@@ -611,6 +612,124 @@ private actor CapturedDiscordPosts {
         let result = Data(#"{"id":"123456789012345679","guild_id":"123456789012345680","channel_id":"123456789012345681"}"#.utf8)
         return (result, response)
     }
+}
+
+private actor ScheduledUploadFixture {
+    private(set) var count = 0
+
+    func send(_ request: URLRequest, _ body: Data) throws -> (Data, HTTPURLResponse) {
+        count += 1
+        let url = try #require(request.url)
+        #expect(request.httpMethod == "POST" && url.host == "discord.com")
+        #expect(body.range(of: Data("ftyp".utf8)) != nil)
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (Data(#"{"id":"123456789012345679"}"#.utf8), response)
+    }
+}
+
+private func writeScheduledVideoFixture(_ url: URL) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180,
+    ])
+    writer.add(input)
+    try #require(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+    var buffer: CVPixelBuffer?
+    let pool = try #require(adaptor.pixelBufferPool)
+    try #require(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess)
+    let frame = try #require(buffer)
+    CVPixelBufferLockBaseAddress(frame, [])
+    CVPixelBufferGetBaseAddress(frame)?.initializeMemory(as: UInt8.self, repeating: 96, count: CVPixelBufferGetDataSize(frame))
+    CVPixelBufferUnlockBaseAddress(frame, [])
+    let deadline = ContinuousClock().now.advanced(by: .seconds(10))
+    for index in 0..<30 {
+        while !input.isReadyForMoreMediaData {
+            try #require(writer.status == .writing && ContinuousClock().now < deadline)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(adaptor.append(frame, withPresentationTime: CMTime(value: Int64(index), timescale: 15)))
+    }
+    writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
+    input.markAsFinished()
+    await writer.finishWriting()
+    try #require(writer.status == .completed)
+}
+
+@Test func overnightSchedulerBuildsAndUploadsWithoutAManualReel() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let captures = root.appendingPathComponent("captures")
+    let storage = root.appendingPathComponent("storage")
+    let web = root.appendingPathComponent("web")
+    for directory in [captures, storage.appendingPathComponent("exports"), storage.appendingPathComponent("temporary"), web] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    let source = captures.appendingPathComponent("synthetic-scheduled-recording.mp4")
+    try await writeScheduledVideoFixture(source)
+    let store = try LibraryStore(path: storage.appendingPathComponent("library.sqlite").path)
+    let fixture = ScheduledUploadFixture()
+    let transport = DiscordTransport { request, payload in try await fixture.send(request, payload) }
+    let publisher = DiscordPublisher(store: store, storage: storage, webRoot: web, transport: transport)
+    let post = try Date.ISO8601FormatStyle().parse("2026-12-04T20:00:00Z")
+    func change(savedPlayersOnly: Bool) throws -> DiscordSettingsUpdate {
+        let data = Data("""
+            {"webhook":"https://discord.com/api/webhooks/123456789012345678/SYNTHETIC_TOKEN_FOR_TESTS",
+             "schedule":{"enabled":true,"time":"09:00","timeZone":"Pacific/Auckland","dateBasis":"recorded",
+             "maxSeconds":30,"players":["AnotherPlayer"],"sessionStart":"21:00","sessionEnd":"02:00",
+             "savedPlayersOnly":\(savedPlayersOnly)}}
+            """.utf8)
+        return try JSONCoding.decoder().decode(DiscordSettingsUpdate.self, from: data)
+    }
+    _ = try await publisher.update(change(savedPlayersOnly: true), now: post.addingTimeInterval(-120))
+
+    let recordedAt = try Date.ISO8601FormatStyle().parse("2026-12-04T12:00:00Z")
+    var recording = Recording(path: source.path, folder: WatchedFolder(id: "fixture", path: captures.path),
+                              fingerprint: "fixture", fileSize: Int64(try #require(source.resourceValues(forKeys: [.fileSizeKey]).fileSize)),
+                              modified: recordedAt.timeIntervalSince1970)
+    try await store.insert(recording)
+    let importJob = try #require(await store.claimNext())
+    recording.state = .ready
+    recording.metadata = MediaMetadata(duration: 2, width: 320, height: 180, frameRate: 15, codec: "avc1")
+    try await store.finishImport(recording, jobID: importJob.id, automaticHighlights: true)
+    try await publisher.tick(now: post)
+    #expect(try await publisher.status(now: post).waiting?.contains("finish analysis") == true)
+
+    let analysis = try #require(await store.claimNext())
+    var cue = HUDCue(kind: .elimination, timestamp: 0.5, evidence: "Synthetic cue", ocrConfidence: 1)
+    cue.samples = 2
+    let segment = ReelSegment(start: 0, end: 1.9, cues: [cue.id])
+    try await store.completeReel(ReelReport(jobID: analysis.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic-fixture", detectorVersion: 1, range: ScanRange(start: 0, end: 2),
+        decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [cue], segments: [segment], artifact: nil))
+    let analyzed = post.addingTimeInterval(20)
+    try await publisher.tick(now: analyzed)
+    #expect(try await publisher.status(now: analyzed).waiting?.contains("saved players") == true)
+    #expect(try await store.jobs().allSatisfy { $0.type != .dailyMontage })
+
+    // Changing the roster filter after the posting time must allow the session to catch up.
+    _ = try await publisher.update(change(savedPlayersOnly: false), now: analyzed)
+    try await publisher.tick(now: analyzed)
+    let beforeBuild = try await publisher.status(now: analyzed)
+    let queued = try #require(beforeBuild.deliveries.first)
+    #expect(queued.scheduled && queued.day == "2026-12-04")
+    #expect(beforeBuild.builds?.first?.state == .queued)
+    #expect(await fixture.count == 0)
+    let outputs = ClipOutputs(store: store, storage: storage, webRoot: web)
+    let pipeline = DailyMontagePipeline(store: store, outputs: outputs) { _ in source }
+    let worker = JobWorker(store: store) { job in try await pipeline.process(job) }
+    try await worker.tick()
+    #expect(try await store.montage(queued.reelID)?.plan.clips.first?.recordingID == recording.id)
+    try await publisher.tick(now: analyzed.addingTimeInterval(1))
+    let delivered = try #require(await store.discordDelivery(queued.id))
+    #expect(delivered.state == .posted && delivered.attachmentCompressed == false)
+    #expect(try await publisher.runLatestSession(now: analyzed.addingTimeInterval(10)).id == queued.id)
+    try await publisher.tick(now: analyzed.addingTimeInterval(30))
+    #expect(await fixture.count == 1)
 }
 
 @Test func discordDeliveryIsPrivateDurableAndDoesNotPostTwice() async throws {

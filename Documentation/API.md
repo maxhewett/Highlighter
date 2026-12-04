@@ -33,11 +33,12 @@ With access-code mode on, the phone listener serves a sign-in form at `GET /` fo
 | POST | /api/v1/montages | Queued or matching active daily montage job |
 | GET | /api/v1/montages/:jobUUID | Completed MontageReport with its request, source clip ranges and MP4 metadata |
 | GET | /api/v1/montages/:jobUUID/video | Completed MP4 with byte ranges and optional `?download=true` |
-| GET | /api/v1/publishing/discord | Schedule, configured flag, next run and recent delivery states |
+| GET | /api/v1/publishing/discord | Schedule, latest and next session windows, pending builds, and recent deliveries |
 | POST | /api/v1/publishing/discord/settings | Save schedule and optionally replace or clear the webhook |
 | POST | /api/v1/publishing/discord/check | Verify a draft or saved Discord webhook without sending a post |
+| POST | /api/v1/publishing/discord/run | Build and queue the latest completed session using saved settings, or return its existing delivery |
 | POST | /api/v1/publishing/discord/reels/:jobUUID | Queue a finished individual or daily reel for the configured Discord destination |
-| POST | /api/v1/publishing/discord/deliveries/:deliveryID/retry | Queue a failed delivery when Discord did not accept it |
+| POST | /api/v1/publishing/discord/deliveries/:deliveryID/retry | Retry a failed scheduled build or a failed upload |
 | GET | /api/v1/jobs | PersistentJob[] |
 | GET | /api/v1/jobs/:uuid/preview | Latest JPEG for a running highlight scan, or 404 when unavailable |
 | POST | /api/v1/jobs/:uuid/retry | Status; only failed/cancelled jobs |
@@ -88,4 +89,4 @@ Completed exported reel jobs carry `highlightCounts` with `eliminations`, `teamW
 
 Calibration inspection accepts `time` in source seconds and an optional `region` with `id`, `x`, `y`, `width` and `height` in normalized top-left coordinates. Crop requests optionally accept `languages` (defaults to `["en-US"]`) and `luminance` (defaults to false). The response includes the decoded frame's `time`, a `frame` and optional `crop` each with `width`, `height` and base64 `jpeg`, and OCR `lines` with text, confidence and crop-relative top-left bounds. Inspection is limited to ready recordings under configured watch roots and responds with HTTP 429 when another calibration request is active. Drafts use the shared HUD profile JSON schema and must have `calibrated: false` and empty `rules`.
 
-Daily montage requests can also send `players`, a list of handles or public finals.id player URLs. This selects clips anchored by matching named cues. The settings request takes a `schedule` object with `enabled`, `time` (HH:mm), `timeZone`, `dateBasis`, `maxSeconds`, `players`, and optional `clubURL`, `sessionStart` and `sessionEnd`. Both session times must be supplied together. The session starts the prior day, and an end earlier than the start rolls over to the posting day. Set `keepRoster: true` to retain the saved players and club while changing the schedule. Include `webhook` to replace the saved Discord URL or `clearWebhook: true` to disconnect and disable scheduling. The saved URL is write-only. An uncertain delivery requires checking the target channel.
+Daily montage requests can also send `players`, a list of handles or public finals.id player URLs. This selects clips anchored by matching named cues. The settings request takes a `schedule` object with `enabled`, `time` (HH:mm), `timeZone`, `dateBasis`, `maxSeconds`, `players`, and optional `clubURL`, `sessionStart`, `sessionEnd`, `savedPlayersOnly`, and `uploadLimitMB`. Both session times must be supplied together. The session starts the prior day, and an end earlier than the start rolls over to the posting day. Set `savedPlayersOnly: false` to include all eligible clips. The attachment limit is 20 MB by default and accepts 10, 20, 50, or 100 MB. Delivery records can include `attachmentBytes` and `attachmentCompressed`. Set `keepRoster: true` to retain the saved players and club while changing the schedule. Include `webhook` to replace the saved Discord URL or `clearWebhook: true` to disconnect and disable scheduling. The saved URL is write-only. An uncertain delivery requires checking the target channel.

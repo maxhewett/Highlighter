@@ -1,3 +1,4 @@
+import ClipEngine
 import Darwin
 import Foundation
 import SharedModels
@@ -14,6 +15,10 @@ struct DiscordReel: Sendable {
 }
 
 public actor DiscordPublisher {
+    private enum SessionPlan {
+        case waiting(String)
+        case ready(DailyMontagePlan)
+    }
     private struct Preferences: Codable {
         var schedule = DiscordSchedule()
         var webhook: String?
@@ -45,8 +50,18 @@ public actor DiscordPublisher {
 
     public func status(now: Date = Date()) async throws -> DiscordStatus {
         let settings = try preferences()
-        return DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: settings.schedule.nextPost(after: now),
-                             waiting: settings.schedule.enabled ? waiting : nil, deliveries: try await store.discordDeliveries())
+        let deliveries = try await store.discordDeliveries()
+        var builds: [DiscordBuildStatus] = []
+        for delivery in deliveries where delivery.scheduled && [.queued, .failed].contains(delivery.state) {
+            if let job = try await store.job(delivery.reelID) { builds.append(DiscordBuildStatus(job)) }
+        }
+        let nextPost = settings.schedule.nextPost(after: now)
+        let next = nextPost.flatMap { settings.schedule.session(forPostingOn: $0) }
+        let latest = settings.schedule.latestCompletedSession(at: now)
+        return DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: nextPost,
+                             waiting: settings.schedule.enabled ? waiting : nil, deliveries: deliveries,
+                             latestSession: latest.map { DiscordSessionWindow(day: $0.day, window: $0.window) },
+                             nextSession: next.map { DiscordSessionWindow(day: $0.day, window: $0.window) }, builds: builds)
     }
 
     public func update(_ change: DiscordSettingsUpdate, now: Date = Date()) async throws -> DiscordStatus {
@@ -112,6 +127,26 @@ public actor DiscordPublisher {
                                                                        kind: reel.kind, title: reel.title))
     }
 
+    public func runLatestSession(now: Date = Date()) async throws -> DiscordDelivery {
+        let settings = try preferences()
+        guard let webhook = try endpoint() else { throw PlatformError.invalid("Save a Discord webhook first.") }
+        guard let session = settings.schedule.latestCompletedSession(at: now) else {
+            throw PlatformError.invalid("There is no completed session for the saved schedule.")
+        }
+        if let existing = try await store.discordSessionDelivery(day: session.day, webhookID: webhook.destination, requestedManually: true) {
+            return existing
+        }
+        switch try await planSession(request: session.request, window: session.window) {
+        case .waiting(let reason): throw PlatformError.invalid(reason)
+        case .ready(let plan):
+            guard try preferences().schedule == settings.schedule, try endpoint()?.destination == webhook.destination else {
+                throw PlatformError.invalid("The publishing settings changed. Review them and try again.")
+            }
+            return try await store.scheduleDiscordMontage(plan, day: session.day, webhookID: webhook.destination, now: now,
+                                                            requestedManually: true)
+        }
+    }
+
     public func checkWebhook(_ draft: String?) async throws -> DiscordWebhookConnection {
         let webhook = try draft.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : try DiscordWebhook($0) }
             ?? endpoint()
@@ -135,13 +170,18 @@ public actor DiscordPublisher {
         guard try endpoint()?.destination == delivery.webhookID else {
             throw PlatformError.invalid("The Discord destination has changed. Queue the reel for the new destination.")
         }
-        guard try await reel(delivery.reelID) != nil else {
-            throw PlatformError.invalid("Finish or retry the reel build first.")
+        if try await reel(delivery.reelID) == nil {
+            guard delivery.scheduled, let job = try await store.job(delivery.reelID),
+                  job.type == .dailyMontage, [.failed, .cancelled].contains(job.state) else {
+                throw PlatformError.invalid("Finish or retry the reel build first.")
+            }
+            try await store.retry(job.id)
         }
         delivery.state = .queued
         delivery.detail = nil
         delivery.retryAfter = nil
         delivery.attempts = 0
+        if delivery.scheduled { delivery.requestedManually = true }
         try await store.updateDiscordDelivery(delivery)
         return delivery
     }
@@ -158,7 +198,7 @@ public actor DiscordPublisher {
         }
         for delivery in try await store.discordDeliveries(pending: true) {
             if let retry = delivery.retryAfter, retry > now { continue }
-            if delivery.scheduled, !settings.schedule.enabled { continue }
+            guard canSend(delivery, schedule: settings.schedule) else { continue }
             guard delivery.webhookID == webhook.destination else {
                 try await finish(delivery, state: .failed, detail: "The Discord destination changed after this post was queued.")
                 continue
@@ -171,7 +211,7 @@ public actor DiscordPublisher {
             if job.reelRemovedAt != nil {
                 try await finish(delivery, state: .failed, detail: "This reel was removed from Highlights.")
             } else if job.state == .failed || job.state == .cancelled {
-                try await finish(delivery, state: .failed, detail: "The reel build did not finish. Retry the build from Activity.")
+                try await finish(delivery, state: .failed, detail: job.error ?? "The reel build did not finish.")
             }
         }
     }
@@ -200,9 +240,25 @@ public actor DiscordPublisher {
             waiting = nil
             return
         }
+        switch try await planSession(request: due.request, window: due.window) {
+        case .waiting(let reason):
+            waiting = reason
+        case .ready(let plan):
+            let unchanged = try preferences()
+            guard unchanged.schedule == settings.schedule, unchanged.enabledSince == settings.enabledSince,
+                  try endpoint()?.destination == webhook.destination else { return }
+            _ = try await store.scheduleDiscordMontage(plan, day: due.day, webhookID: webhook.destination, now: now)
+            waiting = nil
+        }
+    }
+
+    private func planSession(request: DailyMontageRequest, window: DateInterval) async throws -> SessionPlan {
         let recordings = try await store.recordings().filter {
-            let date = settings.schedule.dateBasis == .recorded ? $0.recordedAt : $0.importedAt
-            return date >= due.window.start && date < due.window.end && $0.game == "the-finals"
+            let date = request.dateBasis == .recorded ? $0.recordedAt : $0.importedAt
+            return date >= window.start && date < window.end && $0.game == "the-finals"
+        }
+        guard !recordings.isEmpty else {
+            return .waiting("There are no THE FINALS recordings for this session. Check the session hours and date basis.")
         }
         let ids = Set(recordings.map(\.id))
         let jobs = try await store.jobs()
@@ -211,18 +267,23 @@ public actor DiscordPublisher {
                 ($0.recordingID.map { ids.contains($0) } ?? false)
         }
         if analyzing || recordings.contains(where: { $0.state == .queued || $0.state == .processing }) {
-            waiting = "Waiting for recordings from \(due.day) to finish analysis."
-            return
+            return .waiting("Waiting for this session’s recordings to finish analysis.")
         }
-        let plan = try await DailyMontagePipeline.plan(due.request, in: store)
-        let unchanged = try preferences()
-        guard unchanged.schedule == settings.schedule, try endpoint()?.destination == webhook.destination else { return }
+        let sources = try await store.montageSources(in: window, dateBasis: request.dateBasis)
+        guard !sources.isEmpty else {
+            return .waiting("This session has recordings but no usable highlights. Check highlight selection and analysis in Activity.")
+        }
+        let plan = DailyMontagePlanner.plan(request: request, sources: sources)
         guard !plan.clips.isEmpty else {
-            waiting = "No eligible clips from \(due.day) yet."
-            return
+            return .waiting(request.players?.isEmpty == false
+                ? "No clips matched the saved players within the reel length. Check the roster, turn off the player filter, or increase the reel length."
+                : "No clips fit the reel length for this session. Try increasing the reel length.")
         }
-        try await store.scheduleDiscordMontage(plan, day: due.day, webhookID: webhook.destination, now: now)
-        waiting = nil
+        return .ready(plan)
+    }
+
+    private func canSend(_ delivery: DiscordDelivery, schedule: DiscordSchedule) -> Bool {
+        !delivery.scheduled || delivery.requestedManually == true || schedule.enabled
     }
 
     private func deliver(_ pending: DiscordDelivery, reel: DiscordReel, now: Date) async throws {
@@ -230,13 +291,19 @@ public actor DiscordPublisher {
         defer { try? FileManager.default.removeItem(at: destination) }
         let request: URLRequest
         let body: Data
+        let attachmentBytes: Int
+        let attachmentCompressed: Bool
         do {
+            let budget = try preferences().schedule.attachmentBudget
             let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
-            let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact, destination: destination)
+            let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact,
+                                                                  destination: destination, maxBytes: budget)
             let settings = try preferences()
             guard let webhook = try endpoint(), webhook.destination == pending.webhookID,
-                  !pending.scheduled || settings.schedule.enabled else { return }
-            (request, body) = try DiscordPost.makeRequest(webhook: webhook, source: attachment, reel: reel)
+                  canSend(pending, schedule: settings.schedule), settings.schedule.attachmentBudget == budget else { return }
+            (request, body) = try DiscordPost.makeRequest(webhook: webhook, source: attachment, reel: reel, maxBytes: budget)
+            attachmentBytes = try attachment.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            attachmentCompressed = attachment != source
         } catch {
             if Task.isCancelled { throw CancellationError() }
             try await finish(pending, state: .failed, detail: "Could not prepare the Discord attachment. \(error.localizedDescription)")
@@ -247,6 +314,8 @@ public actor DiscordPublisher {
         var delivery = pending
         delivery.state = .sending
         delivery.attempts += 1
+        delivery.attachmentBytes = attachmentBytes
+        delivery.attachmentCompressed = attachmentCompressed
         delivery.detail = nil
         try await store.updateDiscordDelivery(delivery)
 

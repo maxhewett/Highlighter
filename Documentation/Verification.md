@@ -216,6 +216,12 @@ The WebUI exposed separate finals.id and Arenyze key fields and the 21:00–02:0
 
 Verified the ZIP, signatures after extraction, and arm64 app and server binaries. The extracted app reported version 1.0.3, served the date-range reel and its download over LAN, and bundled the new calendar, session window and finals.id controls. The owner-only player and key-management checks and the original and reel playback smoke tests passed.
 
+## Automatic Discord reels and attachment quality (2026-12-05)
+
+The Server test started an overnight schedule while a recording was still being analyzed. It verified the waiting state and the saved-player filter, then built and sent one reel to a test webhook using the real render worker. A following scheduler tick and an on-demand request reused the existing delivery. The local browser showed the automation, overnight session and upload limit controls. The WebUI and native builds, Server tests, and local and LAN playback smoke tests passed.
+
+A stored 90-second 1080p daily reel used for the upload check was 121,094,703 bytes. The previous attachment path produced a 568×320 MP4 of 9,367,865 bytes. The updated 20 MB setting produced 1280×720 at 18,434,078 bytes, and the 50 MB setting produced 1920×1080 at 42,932,946 bytes. Both copies retained the full duration and audio. The attachment path reused the original MP4 when it fit the budget. Live Discord playback was outside this check.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

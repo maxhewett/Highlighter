@@ -25,6 +25,9 @@
 .publishing-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .publishing-fields > p { grid-column: 1 / -1; }
 .publishing-help { color: var(--colors-secondary-text); font-size: 12px; line-height: 1.5; margin: 0 0 12px; }
+.publishing-automation p { margin: 0 0 10px; }
+.publishing-automation small { color: var(--colors-secondary-text); }
+.publishing-automation .publishing-actions + p { margin-top: 10px; }
 .connection-result { margin-top: 8px; }
 .publishing-card > :last-child { margin-bottom: 0; }
 .publishing-actions, .publishing-links { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }

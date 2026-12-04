@@ -109,9 +109,9 @@ struct DiscordPost: Sendable {
     let messageID: String
     let messageURL: String?
 
-    static func makeRequest(webhook: DiscordWebhook, source: URL, reel: DiscordReel) throws -> (URLRequest, Data) {
+    static func makeRequest(webhook: DiscordWebhook, source: URL, reel: DiscordReel, maxBytes: Int) throws -> (URLRequest, Data) {
         let count = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard count > 0, count <= DiscordAttachment.maxBytes else {
+        guard count > 0, count <= maxBytes else {
             throw PlatformError.media("The reel attachment is unavailable or exceeds the upload budget.")
         }
         let video = try Data(contentsOf: source, options: .mappedIfSafe)
@@ -155,7 +155,7 @@ struct DiscordPost: Sendable {
         if (400..<500).contains(status) {
             let message = switch status {
             case 401, 403, 404: "Discord rejected the webhook. Replace it or check its channel permissions."
-            case 413: "Discord rejected the attachment size. Try a shorter reel."
+            case 413: "Discord rejected the attachment size. Lower the upload limit in Publishing and retry, or use a shorter reel."
             default: "Discord rejected the post (HTTP \(status))."
             }
             throw DiscordSendError.rejected(message)

@@ -588,6 +588,11 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             do { return try await discord.checkWebhook(input.webhook) }
             catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         }
+        publishing.post("run") { _ async throws -> DiscordDelivery in
+            try requireManagementAccess()
+            do { return try await discord.runLatestSession() }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        }
         publishing.post("reels", ":id") { req async throws -> DiscordDelivery in
             try requireManagementAccess()
             do { return try await discord.queue(reelID: id(req)) }

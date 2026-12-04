@@ -5,9 +5,12 @@
 1. Create an incoming webhook in the Discord channel you want to use.
 2. In Highlighter on the Mac or on an authenticated phone, open **More → Publishing**. Paste the webhook URL and select **Check webhook**. Highlighter reads the webhook's metadata without posting a message. Save the destination when it is correct.
 3. Use **Post to Discord** from a finished highlight or daily reel. Individual posts include the detected eliminations, team wipes, and objective plays when available. A successful post includes the MP4 and can be opened from **Delivery history**.
-4. To send a daily reel automatically, select **Post automatically** and set the local time, time zone, and recording date basis. Keep the Mac and Highlighter running. If Highlighter comes online later that day, it can still post. Use a session window such as `21:00–02:00` with a `09:00` post to include the evening and early morning in one reel.
+4. To schedule daily reels, enable **Automatically build and post**, set the posting time and time zone, and save. Highlighter gathers analyzed clips for each session, builds the reel, and posts it. Keep the Mac and Highlighter running. A session window such as `21:00–02:00` with a `09:00` post includes the evening and early morning in one reel.
+5. To post a session after its configured time on the first day, choose **Build and post latest session**. The button uses the saved settings and skips duplicate deliveries for that session. Publishing shows the session dates, waits for analysis, and displays build and upload progress. If saved-player filtering excludes the clips, turn off **Only include saved players**.
 
-If Discord limits an upload, Highlighter retries rate-limited posts after Discord's delay and can prepare a smaller MP4 for delivery. An uncertain result requires checking the channel before any duplicate attempt. Treat the webhook URL as a credential. Highlighter keeps it in its private local settings file and does not return it in the WebUI API.
+Choose the **Discord upload limit** supported by the destination channel. Highlighter sends the original MP4 when it fits. For larger reels it makes a separate H.264 copy sized to the upload budget. Delivery history identifies the copy and its size; the full-quality video stays in Highlighter. A shorter reel has more bitrate available per second when the channel limit is fixed. [Discord attachment limits](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ) · [Discord server upload limits](https://support.discord.com/hc/en-us/articles/360028038352-Server-Boosting-FAQ)
+
+Highlighter retries a rate-limited upload after Discord's delay. An uncertain result requires checking the channel before another attempt. Highlighter stores the webhook privately on the Mac.
 
 ## SwiftBot
 

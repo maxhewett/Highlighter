@@ -52,10 +52,10 @@ New highlight and daily reels carry a small H in the corner. The individual reel
 
 1. In the WebUI on the Mac or an authenticated phone, open **Publishing**. Paste an incoming Discord channel webhook into the password field. **Check webhook** verifies the destination without sending a message. Save it when ready.
 2. Use **Post to Discord** on an individual highlight or daily reel to share its MP4. The delivery history records the result and links to the message when Discord returns its channel ID.
-3. To post automatically, set the time, time zone, and date basis, then enable **Post automatically**. By default the schedule gathers the previous calendar day. **Use a session window** can gather an overnight session such as **21:00–02:00** for a **09:00** post. Highlighter can catch up later on the posting day.
-4. The schedule uses the saved players from **Settings → THE FINALS integrations** to filter observed HUD tags. The finals.id club link opens the club page. Add the club players you want to the saved list. Daily reels can use the saved roster or a separate player filter.
+3. Set the time, time zone and date basis, then save with **Automatically build and post** enabled. Highlighter builds the reel from analyzed recordings and posts it. **Use a session window** can gather an overnight session such as **21:00–02:00** for a **09:00** post. Use **Build and post latest session** to run the saved session on demand.
+4. Choose **Only include saved players** to filter by HUD tags. Manage the roster in **Settings → THE FINALS integrations**. The finals.id club link opens the club page.
 
-Publishing uploads the finished MP4 and prepares a smaller attachment when needed. The full-quality download remains in Highlighter. Track the result in **Delivery history**.
+Publishing sends the original MP4 when it fits the selected **Discord upload limit**. A larger reel gets a separate compressed copy. See which copy was sent in **Delivery history** and download the full-quality MP4 from Highlighter.
 
 See [Discord setup and SwiftBot options](Documentation/Discord.md).
 
