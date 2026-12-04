@@ -7,6 +7,7 @@ import { Highlights } from './Highlights';
 import { DailyReels } from './DailyReels';
 import { Publishing } from './Publishing';
 import { WatchFolders } from './WatchFolders';
+import { ClipDestinationSettings } from './ClipDestinationSettings';
 import { Dashboard } from './Dashboard';
 import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
@@ -162,6 +163,7 @@ function App() {
           {page.id === 'publishing' && <Publishing/>}
           {page.id === 'calibration' && <Calibration key={hash} location={hash} recordings={library.recordings}/>}
           {page.id === 'settings' && <div className="settings-grid">
+            <ClipDestinationSettings/>
             <section className="settings-panel"><h2>Server configuration</h2>
               <p>Use <strong>Open Configuration</strong> in the Highlighter menu bar to change host or storage settings. Restart the server to apply them.</p>
               <a className="secondary-button" href="#folders">Manage watch folders</a>

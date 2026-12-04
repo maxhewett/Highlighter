@@ -9,15 +9,15 @@ import VisionEngine
 
 public struct HighlightPipeline: Sendable {
     private let store: LibraryStore
-    private let exports: URL
+    private let outputs: ClipOutputs
     private let posters: URL?
     private let theme: ReelTheme
     private let validateSource: @Sendable (Recording) async throws -> URL
 
-    public init(store: LibraryStore, exports: URL, posters: URL? = nil, theme: ReelTheme = .init(),
+    public init(store: LibraryStore, outputs: ClipOutputs, posters: URL? = nil, theme: ReelTheme = .init(),
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
-        self.exports = exports
+        self.outputs = outputs
         self.posters = posters
         self.theme = theme
         self.validateSource = validateSource
@@ -54,31 +54,35 @@ public struct HighlightPipeline: Sendable {
                 .withRankedPlayer(from: snapshots)
             return segment
         }
-        let file = try StagedReel(exports: exports, jobID: job.id)
-        defer { file.discardTemporary() }
-
-        let artifact: ReelArtifact?
         let identity = segments.isEmpty ? nil : ReelIdentity(recording: recording, cues: cues, segments: segments)
-        if let identity {
-            try await store.setJobProgress(job.id, 0.85)
-            artifact = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
-                                                                 destination: file.temporary, theme: theme)
-        } else {
-            artifact = nil
-        }
+        let file: StagedReel? = if let identity {
+            try await outputs.stage(jobID: job.id, title: identity.title, sources: [source])
+        } else { nil }
+        defer { file?.discardTemporary() }
 
         let poster = posters?.appendingPathComponent(job.id.uuidString + ".jpg")
         do {
+            let artifact: ReelArtifact?
+            if let identity, let file {
+                if let recovered = file.recovered {
+                    _ = try await validateSource(recording)
+                    artifact = recovered
+                } else {
+                    try await store.setJobProgress(job.id, 0.85)
+                    let rendered = try await MontageExporter.renderHighlight(source: source, segments: segments,
+                        identity: identity, destination: file.temporary, theme: theme)
+                    _ = try await validateSource(recording)
+                    artifact = try await file.publish(rendered, jobID: job.id, store: store)
+                }
+            } else {
+                artifact = nil
+            }
             var posterTime: Double?
             if artifact != nil, let poster, let (cue, segment) = Self.posterCue(scan.cues, within: segments) {
                 posterTime = try? await VideoProcessor().highlightPoster(url: source,
                     within: ScanRange(start: segment.start, end: segment.end), near: cue.firstSeen, destination: poster)
             }
             try Task.checkCancellation()
-            if artifact != nil {
-                _ = try await validateSource(recording)
-                try file.publish()
-            }
             let report = ReelReport(
                 jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
                 detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
@@ -88,7 +92,6 @@ public struct HighlightPipeline: Sendable {
             )
             try await store.completeReel(report)
         } catch {
-            if artifact != nil { file.discardPublished() }
             if let poster { try? FileManager.default.removeItem(at: poster) }
             throw error
         }

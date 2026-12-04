@@ -7,12 +7,14 @@ Working name for a local, unofficial gameplay media platform, initially for THE 
 ## Build a highlight reel
 
 1. Start Highlighter and open **Folders** in the WebUI. Add the absolute path to a local recordings folder or a share mounted on the Mac. Select **THE FINALS** and set the player name associated with the source.
-2. Highlighter checks the folder and its subfolders for new recordings. Stable new recordings queue for HUD analysis after import. The server groups repeated cues into clips and renders an MP4 when it finds eligible moments.
+2. Highlighter checks the folder and its subfolders for new recordings. Clear **Include subfolders** to scan only the top level. Stable new recordings queue for HUD analysis after import. The server groups repeated cues into clips and renders an MP4 when it finds eligible moments.
 3. Open **Highlights** in the WebUI. Select a recording to play the reel, inspect its HUD cues or **Download MP4**. For an item already in the library, choose **Build highlight reel**. You can analyze the entire recording or enter a time range.
 
 The preview uses Apple Vision on the Mac and targets the English 16:9 HUD observed in the supplied recordings. It processes AVFoundation-readable videos such as the supplied MP4s. Both the reel and its experimental HUD cues can be reviewed before upload. The Library and Dashboard can show a thumbnail selected near a detected highlight once a reel has been analyzed with the updated renderer. The original recording stays where it was. Set `automaticHighlights` to `false` to switch watched recordings to manual analysis.
 
-The **Folders** page shows when each source was last checked, which files are still settling, and whether a folder is unavailable. **Pause** stops new imports from that folder while keeping recordings already in the Library available. Folder additions and pause settings persist across restarts.
+The **Folders** page shows when each source was last checked, which files are still settling, and whether a folder is unavailable. **Pause** stops new imports from that folder while keeping recordings already in the Library available. Folder additions and monitoring settings persist across restarts.
+
+New reels go into **Highlighter Clips** next to the original recording by default. Use **Settings → Clip destination** to save alongside recordings or in a custom folder. Daily reels that combine several recording folders use app storage unless you select a custom folder. Open **Saved file** in a reel to see its location on the Mac. Highlighter skips its own exports when scanning for recordings.
 
 Reel thumbnails show badges for detected eliminations, team wipes, objective plays and assists. Hover over a badge to see what it counts. The totals come from the clips that made it into the export.
 

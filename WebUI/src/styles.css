@@ -324,3 +324,18 @@ body:has(.viewer[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+.clip-destination-form, .clip-destination-form label { display: grid; gap: 8px; }
+.clip-destination-form :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px;
+  color: var(--colors-text);
+  background: var(--colors-background);
+  border: 1px solid var(--colors-border);
+  border-radius: var(--radii-small);
+}
+.clip-destination-form p { margin: 4px 0; }
+.clip-saved-path { margin-block: 8px; color: var(--colors-secondary-text); }
+.clip-saved-path code { font-size: 12px; overflow-wrap: anywhere; }

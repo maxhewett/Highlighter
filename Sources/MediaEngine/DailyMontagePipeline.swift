@@ -6,14 +6,14 @@ import VideoEngine
 
 public struct DailyMontagePipeline: Sendable {
     private let store: LibraryStore
-    private let exports: URL
+    private let outputs: ClipOutputs
     private let theme: ReelTheme
     private let validateSource: @Sendable (Recording) async throws -> URL
 
-    public init(store: LibraryStore, exports: URL, theme: ReelTheme = .init(),
+    public init(store: LibraryStore, outputs: ClipOutputs, theme: ReelTheme = .init(),
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
-        self.exports = exports
+        self.outputs = outputs
         self.theme = theme
         self.validateSource = validateSource
     }
@@ -50,18 +50,19 @@ public struct DailyMontagePipeline: Sendable {
             inputs.append(MontageInput(source: url, range: range, caption: clip.caption))
         }
 
-        let file = try StagedReel(exports: exports, jobID: job.id)
+        let file = try await outputs.stage(jobID: job.id, title: plan.request.title ?? "Daily Highlights \(plan.request.day)",
+                                          sources: Array(paths.values))
         defer { file.discardTemporary() }
-        try await store.setJobProgress(job.id, 0.85)
-        let artifact = try await MontageExporter.render(inputs: inputs, options: plan.request,
-                                                        destination: file.temporary, theme: theme)
-        for recording in recordings.values { _ = try await validateSource(recording) }
-        try file.publish()
-        do {
-            try await store.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
-        } catch {
-            file.discardPublished()
-            throw error
+        let artifact: ReelArtifact
+        if let recovered = file.recovered {
+            artifact = recovered
+        } else {
+            try await store.setJobProgress(job.id, 0.85)
+            let rendered = try await MontageExporter.render(inputs: inputs, options: plan.request,
+                                                            destination: file.temporary, theme: theme)
+            for recording in recordings.values { _ = try await validateSource(recording) }
+            artifact = try await file.publish(rendered, jobID: job.id, store: store)
         }
+        try await store.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
     }
 }

@@ -129,7 +129,8 @@ export function DailyReels({ recordings, jobs, refresh }: {
     {(selectedID || reportError) && <section className="reel-workspace" aria-label="Daily reel preview">
       <div className="reel-result-title">
         <div><h2>{visibleReport?.plan.request.title || 'Daily reel'}</h2>
-          {visibleReport && <p>{duration(visibleReport.artifact.duration)} · {visibleReport.artifact.height}p · {bytes(visibleReport.artifact.fileSize)} · {visibleReport.plan.clips.length} clips</p>}</div>
+          {visibleReport && <p>{duration(visibleReport.artifact.duration)} · {visibleReport.artifact.height}p · {bytes(visibleReport.artifact.fileSize)} · {visibleReport.plan.clips.length} clips</p>}
+          {visibleReport?.artifact.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{visibleReport.artifact.savedPath}</code></details>}</div>
         {visibleReport && <div className="daily-result-actions">
           <a className="primary-button" href={montageURL(visibleReport.jobID, true)}><Download size={16}/> Download MP4</a>
           {discord?.configured && <button className="secondary-button" type="button" disabled={busy}

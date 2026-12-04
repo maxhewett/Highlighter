@@ -22,6 +22,7 @@ public actor DiscordPublisher {
 
     private let store: LibraryStore
     private let storage: URL
+    private let outputs: ClipOutputs
     private let preferencesFile: URL
     private let privateStorage: Bool
     private let transport: DiscordTransport
@@ -33,6 +34,7 @@ public actor DiscordPublisher {
     public init(store: LibraryStore, storage: URL, webRoot: URL, transport: DiscordTransport = .live) {
         self.store = store
         self.storage = storage
+        outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
         preferencesFile = storage.appendingPathComponent(".discord-publishing.json")
         let publicPath = webRoot.resolvingSymlinksInPath().standardizedFileURL.path
         let storagePath = storage.resolvingSymlinksInPath().standardizedFileURL.path
@@ -191,12 +193,12 @@ public actor DiscordPublisher {
     }
 
     private func deliver(_ pending: DiscordDelivery, reel: DiscordReel, now: Date) async throws {
-        let source = storage.appendingPathComponent("exports").appendingPathComponent(ReelReport.filename(jobID: pending.reelID))
         let destination = storage.appendingPathComponent("temporary").appendingPathComponent("discord-\(pending.reelID.uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: destination) }
         let request: URLRequest
         let body: Data
         do {
+            let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
             let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact, destination: destination)
             let settings = try preferences()
             guard let webhook = try endpoint(), webhook.destination == pending.webhookID,

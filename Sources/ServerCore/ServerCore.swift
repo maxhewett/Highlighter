@@ -15,6 +15,7 @@ extension ServerStatus: @retroactive Content {}
 extension WatchedFolder: @retroactive Content {}
 extension AddWatchedFolder: @retroactive Content {}
 extension FolderMonitor: @retroactive Content {}
+extension ClipExportSettings: @retroactive Content {}
 extension HardwareCapabilities: @retroactive Content {}
 extension ReelReport: @retroactive Content {}
 extension MontageReport: @retroactive Content {}
@@ -36,6 +37,7 @@ private struct ReelRequest: Content {
     let analysisSourceID: UUID?
 }
 private struct FolderPauseRequest: Content { let paused: Bool }
+private struct FolderSubfoldersRequest: Content { let includeSubfolders: Bool }
 private struct MatchLookupRequest: Content { let embarkID: String }
 private struct RecordingTitleRequest: Content { let title: String }
 private struct DiscordCheckRequest: Content { let webhook: String? }
@@ -175,14 +177,11 @@ private func prepareRange(_ request: Request, size: Int64, modified: Double) thr
     return nil
 }
 
-private func streamExport(_ req: Request, storagePath: String, id: UUID, size expectedSize: Int64,
+private func streamExport(_ req: Request, outputs: ClipOutputs, id: UUID, size expectedSize: Int64,
                           downloadName: String) async throws -> Response {
-    let exports = URL(fileURLWithPath: storagePath).appendingPathComponent("exports")
-    let path = exports.appendingPathComponent(ReelReport.filename(jobID: id))
-    guard MediaPaths.contained(path.path, root: exports.path),
-          let (size, modified) = try? MediaPaths.signature(path), size == expectedSize else { throw Abort(.notFound) }
-    if let response = try prepareRange(req, size: size, modified: modified) { return response }
-    let response = try await req.fileio.asyncStreamFile(at: path.path)
+    guard let export = try? await outputs.locate(jobID: id, size: expectedSize) else { throw Abort(.notFound) }
+    if let response = try prepareRange(req, size: expectedSize, modified: export.modified) { return response }
+    let response = try await req.fileio.asyncStreamFile(at: export.url.path)
     response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
     if req.query[Bool.self, at: "download"] == true {
         let safe = String(downloadName.prefix(128).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") ? $0 : "-" })
@@ -219,6 +218,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
                       phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
                       matchLookup: ArenyzeMatches? = nil) throws {
     try c.validate()
+    let outputs = ClipOutputs(store: store, storage: URL(fileURLWithPath: c.storagePath), webRoot: URL(fileURLWithPath: c.webRoot))
     ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
     ContentConfiguration.global.use(decoder: JSONCoding.decoder(), for: .json)
     app.http.server.configuration.hostname = phone?.settings.address ?? c.host
@@ -264,6 +264,26 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             return try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
                                            scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
         } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+    }
+    api.post("folders", ":folder", "subfolders") { req async throws -> FolderMonitor in
+        try requireManagementAccess()
+        guard let folder = req.parameters.get("folder") else { throw Abort(.badRequest) }
+        let input = try req.content.decode(FolderSubfoldersRequest.self)
+        do {
+            try await ingestor.setSubfolders(folder, include: input.includeSubfolders)
+            return try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
+                                           scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
+        } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+    }
+    api.get("settings", "clip-exports") { _ async throws -> ClipExportSettings in
+        try requireManagementAccess()
+        return try await store.clipExportSettings()
+    }
+    api.put("settings", "clip-exports") { req async throws -> ClipExportSettings in
+        try requireManagementAccess()
+        let input = try req.content.decode(ClipExportSettings.self)
+        do { return try await outputs.update(input) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     api.post("scan") { _ async throws -> ServerStatus in
         try requireManagementAccess()
@@ -425,7 +445,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let reelID = try id(req)
         guard let report = try await store.reel(reelID), let artifact = report.artifact else { throw Abort(.notFound) }
         let recording = try await store.recording(report.recordingID)
-        return try await streamExport(req, storagePath: c.storagePath, id: reelID,
+        return try await streamExport(req, outputs: outputs, id: reelID,
                                       size: artifact.fileSize, downloadName: highlightName(recording: recording, report: report))
     }
     api.post("montages") { req async throws -> PersistentJob in
@@ -440,7 +460,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     api.get("montages", ":id", "video") { req async throws -> Response in
         let montageID = try id(req)
         guard let report = try await store.montage(montageID) else { throw Abort(.notFound) }
-        return try await streamExport(req, storagePath: c.storagePath, id: montageID,
+        return try await streamExport(req, outputs: outputs, id: montageID,
                                       size: report.artifact.fileSize, downloadName: "daily-highlights-" + report.plan.request.day)
     }
     if let discord {

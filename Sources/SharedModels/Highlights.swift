@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct ScanRange: Codable, Sendable, Equatable {
@@ -191,6 +192,49 @@ public struct ReelSegment: Codable, Sendable, Equatable {
     }
 }
 
+public struct ClipExportSettings: Codable, Sendable, Equatable {
+    public enum Destination: String, Codable, Sendable { case subfolder, alongside, custom }
+
+    public static let subfolderName = "Highlighter Clips"
+    public let destination: Destination
+    public let customPath: String?
+
+    public init(destination: Destination = .subfolder, customPath: String? = nil) {
+        self.destination = destination
+        self.customPath = customPath
+    }
+}
+
+public struct PublishedClip: Codable, Sendable, Equatable {
+    public let directory: String
+    public let filename: String
+    public let fingerprint: String
+    public let modified: Double
+    public let artifact: ReelArtifact
+
+    public init(directory: String, filename: String, fingerprint: String, modified: Double, artifact: ReelArtifact) {
+        self.directory = directory
+        self.filename = filename
+        self.fingerprint = fingerprint
+        self.modified = modified
+        self.artifact = artifact
+    }
+
+    public static func exportName(for label: String, jobID: UUID) -> String {
+        let words = label.lowercased().split { !$0.isASCII || !($0.isLetter || $0.isNumber) }
+        let slug = String(words.joined(separator: "-").prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return "Highlighter-\(slug.isEmpty ? "clip" : slug)--\(jobID.uuidString.lowercased()).mp4"
+    }
+
+    public static func exportID(for filename: String) -> UUID? {
+        let name = filename.lowercased()
+        guard name.hasPrefix("highlighter-"), name.hasSuffix(".mp4"), !name.contains("/"),
+              let separator = name.range(of: "--", options: .backwards),
+              separator.lowerBound >= name.index(name.startIndex, offsetBy: 12) else { return nil }
+        return UUID(uuidString: String(name[separator.upperBound...].dropLast(4)))
+    }
+}
+
 public struct ReelArtifact: Codable, Sendable, Equatable {
     public let duration: Double
     public let width: Int
@@ -198,6 +242,7 @@ public struct ReelArtifact: Codable, Sendable, Equatable {
     public let videoCodec: String
     public let audioTracks: Int
     public let fileSize: Int64
+    public var savedPath: String?
 
     public init(duration: Double, width: Int, height: Int, videoCodec: String, audioTracks: Int, fileSize: Int64) {
         self.duration = duration
@@ -312,4 +357,18 @@ public struct ReelReport: Codable, Sendable {
     }
 
     public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }
+}
+
+
+public enum MediaFingerprint {
+    public static func sha256(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: chunk)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
 }

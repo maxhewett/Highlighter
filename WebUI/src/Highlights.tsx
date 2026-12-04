@@ -278,6 +278,7 @@ function ReelResult({ recording, report, counts }: {recording: Recording; report
         <p>{artifact ? `${duration(artifact.duration)} · ${artifact.height}p · ${bytes(artifact.fileSize)}`
           : 'The scan found no repeated, export-eligible cues in this range.'}</p>
         <HighlightBadges counts={counts}/>
+        {artifact?.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{artifact.savedPath}</code></details>}
       </div>
     </div>
     {artifact && <div className="reel-actions">

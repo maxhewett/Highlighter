@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 9, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 10, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -114,6 +114,16 @@ public actor LibraryStore {
                 COMMIT;
                 """)
             }
+            if version < 10 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE clip_export_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                CREATE TABLE clip_exports(job_id TEXT PRIMARY KEY REFERENCES jobs(id), fingerprint TEXT NOT NULL, json BLOB NOT NULL);
+                CREATE INDEX clip_export_fingerprints ON clip_exports(fingerprint);
+                PRAGMA user_version=10;
+                COMMIT;
+                """)
+            }
         } catch { throw error }
     }
     private static func execute(_ db: OpaquePointer, _ sql: String) throws {
@@ -156,11 +166,12 @@ public actor LibraryStore {
         let saved = try query("SELECT json FROM watch_folder_overrides ORDER BY rowid").map {
             try decoder.decode(FolderOverride.self, from: $0)
         }
-        let overrides = Dictionary(uniqueKeysWithValues: saved.map { ($0.folder.id, $0.folder.paused ?? false) })
+        let overrides = Dictionary(uniqueKeysWithValues: saved.map { ($0.folder.id, $0.folder) })
         let ids = Set(configured.map(\.id))
         let startup = configured.map { original in
             var folder = original
-            folder.paused = overrides[folder.id] ?? folder.paused
+            folder.paused = overrides[folder.id]?.paused ?? folder.paused
+            folder.includeSubfolders = overrides[folder.id]?.includeSubfolders ?? folder.includeSubfolders
             return folder
         }
         return startup + saved.filter { $0.addedInWebUI && !ids.contains($0.folder.id) }.map(\.folder)
@@ -188,6 +199,14 @@ public actor LibraryStore {
         return folder
     }
 
+    public func setFolderSubfolders(_ id: String, include: Bool, configured: [WatchedFolder]) throws {
+        guard var folder = try watchedFolders(configured: configured).first(where: { $0.id == id }) else {
+            throw PlatformError.missing("Watch folder not found.")
+        }
+        folder.includeSubfolders = include
+        try saveFolder(FolderOverride(folder: folder, addedInWebUI: !configured.contains(where: { $0.id == id })))
+    }
+
     private func saveFolder(_ entry: FolderOverride) throws {
         try write("""
             INSERT INTO watch_folder_overrides(id,json) VALUES(?,?)
@@ -199,6 +218,16 @@ public actor LibraryStore {
     public func importFromWatch(_ recording: Recording, configured: [WatchedFolder]) throws {
         guard let folder = try watchedFolders(configured: configured).first(where: { $0.id == recording.folderID }),
               folder.paused != true else { return }
+        if folder.includeSubfolders == false {
+            let parent = URL(fileURLWithPath: recording.sourcePath).deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+            let root = URL(fileURLWithPath: folder.path).resolvingSymlinksInPath().standardizedFileURL.path
+            guard parent == root else { return }
+        }
+        if try !query("SELECT 1 FROM clip_exports WHERE fingerprint=? LIMIT 1", [recording.fingerprint]).isEmpty {
+            try markDiscovered(path: recording.sourcePath, size: recording.fileSize,
+                               modified: recording.sourceModified, fingerprint: recording.fingerprint)
+            return
+        }
         try insert(recording)
         try markDiscovered(path: recording.sourcePath, size: recording.fileSize,
                            modified: recording.sourceModified, fingerprint: recording.fingerprint)
@@ -568,6 +597,31 @@ public actor LibraryStore {
             try write("UPDATE montages SET report=? WHERE job_id=?", [try json(report), job.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
         }
+    }
+
+    public func clipExportSettings() throws -> ClipExportSettings {
+        try query("SELECT json FROM clip_export_settings WHERE id=1").first.map {
+            try decoder.decode(ClipExportSettings.self, from: $0)
+        } ?? ClipExportSettings()
+    }
+
+    public func saveClipExportSettings(_ settings: ClipExportSettings) throws {
+        try write("INSERT OR REPLACE INTO clip_export_settings(id,json) VALUES(1,?)", [try json(settings)])
+        changeContinuation.yield(())
+    }
+
+    public func publishedClip(_ id: UUID) throws -> PublishedClip? {
+        try query("SELECT json FROM clip_exports WHERE job_id=?", [id.uuidString]).first.map {
+            try decoder.decode(PublishedClip.self, from: $0)
+        }
+    }
+
+    public func registerClip(_ clip: PublishedClip, jobID: UUID) throws {
+        guard let job = try job(jobID), job.state == .running, job.type != .mediaImport else {
+            throw PlatformError.invalid("The export job is no longer running.")
+        }
+        try write("INSERT OR REPLACE INTO clip_exports(job_id,fingerprint,json) VALUES(?,?,?)",
+                  [jobID.uuidString, clip.fingerprint, try json(clip)])
     }
     public func observe(path: String, size: Int64, modified: Double, now: Double, stability: Double) throws -> Bool {
         // Compare native SQLite numeric values. json_object() rounds doubles and cannot

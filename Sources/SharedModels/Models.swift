@@ -7,15 +7,21 @@ public enum JSONCoding {
 public struct WatchedFolder: Codable, Sendable, Identifiable, Equatable {
     public var id: String; public var path: String; public var game: String; public var player: String
     public var paused: Bool?
-    public init(id: String, path: String, game: String = "the-finals", player: String = "Local player", paused: Bool? = nil) {
+    public var includeSubfolders: Bool?
+    public init(id: String, path: String, game: String = "the-finals", player: String = "Local player", paused: Bool? = nil,
+                includeSubfolders: Bool? = nil) {
         self.id = id; self.path = path; self.game = game; self.player = player; self.paused = paused
+        self.includeSubfolders = includeSubfolders
     }
 }
 public struct AddWatchedFolder: Codable, Sendable {
     public let path: String
     public let game: String
     public let player: String
-    public init(path: String, game: String, player: String) { self.path = path; self.game = game; self.player = player }
+    public let includeSubfolders: Bool?
+    public init(path: String, game: String, player: String, includeSubfolders: Bool? = nil) {
+        self.path = path; self.game = game; self.player = player; self.includeSubfolders = includeSubfolders
+    }
 }
 public enum FolderScanState: String, Codable, Sendable {
     case waiting, watching, paused, offline, partial
@@ -148,7 +154,7 @@ public struct LibrarySnapshot: Codable, Sendable {
 }
 public struct ServerStatus: Codable, Sendable {
     public var name = "Highlighter"
-    public var version = "1.0.0"
+    public var version = "1.0.1"
     public var phase = "Release"
     public var localOnly: Bool
     public var phoneURL: String?

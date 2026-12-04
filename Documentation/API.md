@@ -41,13 +41,16 @@ With access-code mode on, the phone listener serves a sign-in form at `GET /` fo
 | POST | /api/v1/jobs/:uuid/cancel | Status; queued or running jobs |
 | GET | /api/v1/folders | WatchedFolder[] |
 | GET | /api/v1/folders/monitor | Per-folder scan status and stability/reconciliation settings |
-| POST | /api/v1/folders | Register a readable local or mounted directory with `path`, `game`, and `player` |
+| POST | /api/v1/folders | Register a readable local or mounted directory with `path`, `game`, `player`, and optional `includeSubfolders` (defaults to true) |
 | POST | /api/v1/folders/:folderID/pause | Save `{"paused":true}` or `{"paused":false}` and return the folder monitor |
+| POST | /api/v1/folders/:folderID/subfolders | Save `{"includeSubfolders":false}` or `{"includeSubfolders":true}` and return the folder monitor |
+| GET | /api/v1/settings/clip-exports | Current clip destination settings |
+| PUT | /api/v1/settings/clip-exports | Save `destination` as `subfolder`, `alongside`, or `custom`. The custom option requires an absolute `customPath` to an existing writable directory. |
 | POST | /api/v1/scan | Status after reconciliation |
 | GET | /api/v1/capabilities | VideoToolbox availability report |
 | WS | /api/v1/changes | `{type:"library.updated",timestamp:ISO8601}` invalidations |
 
-Clients refetch snapshots on WebSocket invalidations, with polling as fallback. Updates are change-driven, not emitted on every idle worker tick. The macOS menu bar app polls the status endpoint. Multiple ranges/unknown units fall back to the full representation; multipart range bodies are not implemented. Strong ETag If-Range is supported; other validators cause a full response. Invalidations do not contain source bytes. Job progress represents completed stages, not fabricated encode percentages. A new reel request scans the entire recording by default. To scan a range, send `{"range":{"start":10,"end":45}}` with source-relative times in seconds. A matching queued or running request returns the same job UUID. A completed report can contain HUD cues without an MP4 when none meet the reel criteria. A failed, pending or empty result has no downloadable video. Use only recording and job UUIDs. The server keeps the export paths internal.
+Clients refetch snapshots on WebSocket invalidations, with polling as fallback. Updates are change-driven. The macOS menu bar app polls the status endpoint. Multiple ranges and unknown units fall back to the full representation. Strong ETag If-Range is supported. Invalidations omit source bytes. Job progress represents completed stages. A new reel request scans the entire recording by default. To scan a range, send `{"range":{"start":10,"end":45}}` with source-relative times in seconds. A matching queued or running request returns the same job UUID. A completed report can contain HUD cues without an MP4 when none meet the reel criteria. A failed, pending or empty result has no downloadable video. New export artifacts can include `savedPath` for display. All media requests continue to use recording or job UUIDs. Clip destination settings require the same management access as watch folder changes.
 
 `WebUI/src/api.ts` mirrors the Swift transport models. Keep both definitions synchronized when evolving a field. Prefer additive fields and use a new API version for breaking changes.
 

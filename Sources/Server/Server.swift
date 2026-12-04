@@ -57,10 +57,11 @@ import ServerCore
             wordmark: webRoot.appendingPathComponent("brand/wordmark.png"),
             glyph: webRoot.appendingPathComponent("brand/glyph.png")
         )
-        let highlights = HighlightPipeline(store: store, exports: storage.appendingPathComponent("exports"),
+        let outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
+        let highlights = HighlightPipeline(store: store, outputs: outputs,
                                           posters: storage.appendingPathComponent("reel-posters"), theme: theme,
                                           validateSource: validateSource)
-        let montages = DailyMontagePipeline(store: store, exports: storage.appendingPathComponent("exports"),
+        let montages = DailyMontagePipeline(store: store, outputs: outputs,
                                             theme: theme, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
             switch job.type {

@@ -7,7 +7,7 @@ import SharedModels
 import StorageEngine
 import MediaIngestion
 import JobEngine
-import MediaEngine
+@testable import MediaEngine
 
 @Test func webWatchFolderPersistsAndPausedRecordingsStillStream() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -31,7 +31,7 @@ import MediaEngine
     let app = try await Application.make(.testing)
     let worker = JobWorker(store: store) { _ in }
     let host: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
-    let value = AddWatchedFolder(path: captures.path, game: "other", player: "Fixture player")
+    let value = AddWatchedFolder(path: captures.path, game: "other", player: "Fixture player", includeSubfolders: false)
     let body = ByteBuffer(bytes: try JSONCoding.encoder().encode(value))
     do {
         try configure(app, configuration: config, store: store, ingestor: ingestor, worker: worker)
@@ -46,10 +46,18 @@ import MediaEngine
         })
         let watched = try #require(await ingestor.folders().first)
         #expect(watched.path == captures.resolvingSymlinksInPath().path)
-        var imported: Recording?
+        #expect(watched.includeSubfolders == false)
         let clockStart = Date()
+        await ingestor.scan(now: clockStart.addingTimeInterval(2))
+        await ingestor.scan(now: clockStart.addingTimeInterval(4))
+        #expect(try await store.recordings().isEmpty)
+        try await app.testing().test(.POST, "/api/v1/folders/\(watched.id)/subfolders", headers: host,
+                                     body: ByteBuffer(string: #"{"includeSubfolders":true}"#), afterResponse: {
+            #expect($0.status == .ok)
+        })
+        var imported: Recording?
         for index in 0..<40 {
-            await ingestor.scan(now: clockStart.addingTimeInterval(Double(index) * 2 + 3))
+            await ingestor.scan(now: clockStart.addingTimeInterval(Double(index) * 2 + 6))
             imported = try await store.recordings().first
             if imported != nil { break }
             try await Task.sleep(for: .milliseconds(20))
@@ -64,7 +72,9 @@ import MediaEngine
             #expect(monitor.folders.first?.state == .paused)
         })
         let reopened = try LibraryStore(path: database)
-        #expect(try await reopened.watchedFolders(configured: []).first?.paused == true)
+        let savedFolder = try await reopened.watchedFolders(configured: []).first
+        #expect(savedFolder?.paused == true)
+        #expect(savedFolder?.includeSubfolders == true)
         let later = nested.appendingPathComponent("later.mp4")
         try Data("different synthetic payload".utf8).write(to: later)
         await ingestor.scan(now: Date().addingTimeInterval(10))
@@ -81,6 +91,63 @@ import MediaEngine
         try await app.asyncShutdown()
         throw error
     }
+}
+
+@Test func clipDestinationsRetainPublishedLocationsAndExcludeRenamedCopies() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = root.appendingPathComponent("storage")
+    let managed = storage.appendingPathComponent("exports")
+    let captures = root.appendingPathComponent("captures")
+    let custom = root.appendingPathComponent("custom")
+    let web = root.appendingPathComponent("web")
+    for directory in [managed, captures, custom, web] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    let database = storage.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: database)
+    let outputs = ClipOutputs(store: store, storage: storage, webRoot: web)
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45)
+    let clip = MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Fixture",
+                           start: 0, end: 1)
+    let plan = DailyMontagePlan(request: request, clips: [clip])
+    let job = try await store.enqueueMontage(plan)
+    #expect(try await store.claimNext()?.id == job.id)
+    let source = captures.appendingPathComponent("source.mp4")
+    let staged = try await outputs.stage(jobID: job.id, title: "Fixture clip", sources: [source])
+    #expect(staged.destination.deletingLastPathComponent().path == captures.appendingPathComponent("Highlighter Clips").path)
+    let fixture = Data("synthetic export bytes".utf8)
+    let rendered = ReelArtifact(duration: 1, width: 320, height: 180, videoCodec: "synthetic", audioTracks: 0,
+                                fileSize: Int64(fixture.count))
+    try fixture.write(to: staged.temporary)
+    let artifact = try await staged.publish(rendered, jobID: job.id, store: store)
+    #expect(artifact.savedPath == staged.destination.path)
+    #expect(try await outputs.stage(jobID: job.id, title: "New label", sources: [source]).recovered == artifact)
+    try await store.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+
+    _ = try await outputs.update(ClipExportSettings(destination: .alongside))
+    let alongside = try await outputs.stage(jobID: UUID(), title: "Fixture clip", sources: [source])
+    #expect(alongside.destination.deletingLastPathComponent().path == captures.path)
+    let mixed = [source, custom.appendingPathComponent("other-source.mp4")]
+    let daily = try await outputs.stage(jobID: UUID(), title: "Fixture daily reel", sources: mixed)
+    #expect(daily.destination.deletingLastPathComponent().path == managed.path)
+    await #expect(throws: PlatformError.self) {
+        _ = try await outputs.update(ClipExportSettings(destination: .custom, customPath: web.path))
+    }
+    _ = try await outputs.update(ClipExportSettings(destination: .custom, customPath: custom.path))
+    let elsewhere = try await outputs.stage(jobID: UUID(), title: "Fixture daily reel", sources: mixed)
+    #expect(elsewhere.destination.deletingLastPathComponent().path == custom.path)
+    let reopened = try LibraryStore(path: database)
+    #expect(try await reopened.clipExportSettings() == ClipExportSettings(destination: .custom, customPath: custom.path))
+    let reopenedOutputs = ClipOutputs(store: reopened, storage: storage, webRoot: web)
+    #expect(try await reopenedOutputs.locate(jobID: job.id, size: artifact.fileSize).url.path == staged.destination.path)
+
+    let watch = WatchedFolder(id: "export-fixture", path: captures.path)
+    let copied = Recording(path: captures.appendingPathComponent("renamed.mp4").path, folder: watch,
+                           fingerprint: try MediaFingerprint.sha256(staged.destination), fileSize: artifact.fileSize, modified: 1)
+    try await reopened.importFromWatch(copied, configured: [watch])
+    #expect(try await reopened.recordings().isEmpty)
 }
 
 @Test func calibrationDraftsPersistAndInspectionRequiresAnAuthorizedSource() async throws {

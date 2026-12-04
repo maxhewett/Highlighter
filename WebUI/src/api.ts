@@ -4,7 +4,8 @@ export interface Metadata { duration:number; width:number; height:number; frameR
 export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[] }
 export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number }
-export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean }
+export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
+export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
 export interface FolderScanStatus {
  folder:Folder; state:'waiting'|'watching'|'paused'|'offline'|'partial'; lastScanAt?:string;
  waitingForStability:number; issues:string[];
@@ -36,7 +37,7 @@ export interface ReelReport {
  jobID:string; recordingID:string; sourceFingerprint:string; detector:string; detectorVersion:number; range:ScanRange;
  decodedFrames:number; sampledFrames:number; scanSeconds:number; cues:HUDCue[];
  segments:{start:number; end:number; cues:string[]; caption?:ReelCaption; endReason?:ReelEndReason}[];
- artifact?:{duration:number; width:number; height:number; videoCodec:string; audioTracks:number; fileSize:number};
+ artifact?:{duration:number; width:number; height:number; videoCodec:string; audioTracks:number; fileSize:number; savedPath?:string};
  posterTime?:number; identity?:ReelIdentity; graphicsVersion?:number;
 }
 export async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal):Promise<T> {

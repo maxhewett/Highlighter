@@ -20,6 +20,7 @@ export function WatchFolders({ recordings, refreshLibrary }: {
   const [path, setPath] = useState('');
   const [player, setPlayer] = useState('');
   const [game, setGame] = useState('the-finals');
+  const [includeSubfolders, setIncludeSubfolders] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -87,6 +88,13 @@ export function WatchFolders({ recordings, refreshLibrary }: {
               </div>
             </div>
             <div className="folder-actions">
+              <label className="folder-checkbox">
+                <input type="checkbox" checked={folder.includeSubfolders !== false} disabled={working}
+                  aria-label={`Include subfolders for ${folder.player}`}
+                  onChange={event => void mutate(`folders/${encodeURIComponent(folder.id)}/subfolders`,
+                    {includeSubfolders: event.target.checked})}/>
+                Include subfolders
+              </label>
               <span className={`folder-state ${item.state}`}>{labels[item.state]}</span>
               <button type="button" className="secondary-button" disabled={working}
                 aria-label={`${item.state === 'paused' ? 'Resume' : 'Pause'} ${folder.player}`}
@@ -100,12 +108,12 @@ export function WatchFolders({ recordings, refreshLibrary }: {
     </section>
     <form className="folder-add-panel" onSubmit={async event => {
       event.preventDefault();
-      if (await mutate('folders', {path, player, game}, 'Folder added.')) {
+      if (await mutate('folders', {path, player, game, includeSubfolders}, 'Folder added.')) {
         setPath(''); setPlayer('');
       }
     }}>
       <h2><FolderPlus size={20}/> Watch a folder</h2>
-      <p>Use a recordings folder on this Mac or a mounted network share. Highlighter watches its subfolders and references the originals in place.</p>
+      <p>Use a recordings folder on this Mac or a mounted network share.</p>
       <label>Folder path<input type="text" value={path} spellCheck={false} required
         placeholder="/Volumes/Gameplay/Recordings" onChange={event => setPath(event.target.value)}/></label>
       <label>Player<input type="text" value={player} maxLength={80} required
@@ -113,6 +121,8 @@ export function WatchFolders({ recordings, refreshLibrary }: {
       <label>Game<select value={game} onChange={event => setGame(event.target.value)}>
         <option value="the-finals">THE FINALS</option><option value="other">Other game</option>
       </select></label>
+      <label className="folder-checkbox"><input type="checkbox" checked={includeSubfolders}
+        onChange={event => setIncludeSubfolders(event.target.checked)}/> Include subfolders</label>
       {monitor?.automaticHighlights && game === 'the-finals' && <p>New THE FINALS recordings queue for highlight analysis after import.</p>}
       <button type="submit" className="primary-button" disabled={working || !path.trim() || !player.trim()}><FolderPlus size={16}/> Add folder</button>
       {notice && <span role="status">{notice}</span>}

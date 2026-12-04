@@ -20,6 +20,7 @@
 - [x] F09 Host capability report and real-recording end-to-end smoke test.
 - [x] F10 Add and pause watch folders in the WebUI, with per-folder scan status and settings that survive a restart.
 - [x] F11 Simplify the playback workspace and provide phone navigation without a fixed sidebar.
+- [x] F12 Persist per-folder controls for including subfolders and skip Highlighter exports during discovery.
 
 ## M2 — Calibrated detection proof of concept
 - [x] D01 Standalone sequential frame sampler with configurable OCR regions and JSON metrics.
@@ -58,6 +59,7 @@
 - [x] E09 Animated cue captions for team wipes, objectives and named first-person or spectator plays.
 - [x] E10 Manual and scheduled Discord webhook delivery with a smaller MP4 attachment when needed, persisted delivery history, and local player filtering.
 - [x] E11 Shared Highlighter identity across the WebUI, menu bar, transitions, and new reel exports.
+- [x] E12 Choose a dedicated subfolder, the original recording's folder, or a custom clip destination. Keep existing exports playable from their recorded locations.
 - [x] E12 Animated openers and between-play wipes on individual reels.
 - [x] E13 Add dated ranked score and league snapshots to named player and spectator overlays.
 - [ ] E14 Verify finals.id account API access and its player-profile contract for automatic ranked overlays.

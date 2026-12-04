@@ -73,7 +73,7 @@ for name,deps in targets.items():
   if islib: settings.update(MACH_O_TYPE='staticlib',DEFINES_MODULE='YES',GENERATE_INFOPLIST_FILE='YES')
   if istest: settings.update(GENERATE_INFOPLIST_FILE='YES',LD_RUNPATH_SEARCH_PATHS='$(inherited) @loader_path/../Frameworks',OTHER_LDFLAGS='$(inherited) -lsqlite3')
   if not islib and not istest and not isapp: settings.update(OTHER_LDFLAGS='$(inherited) -lsqlite3',LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path')
-  if isapp: settings.update(GENERATE_INFOPLIST_FILE='YES',INFOPLIST_KEY_CFBundleDisplayName='Highlighter',INFOPLIST_FILE='Apps/AppleClient/Info.plist',ENABLE_APP_SANDBOX='NO',ASSETCATALOG_COMPILER_APPICON_NAME='Highlighter',MARKETING_VERSION='1.0.0',CURRENT_PROJECT_VERSION='1')
+  if isapp: settings.update(GENERATE_INFOPLIST_FILE='YES',INFOPLIST_KEY_CFBundleDisplayName='Highlighter',INFOPLIST_FILE='Apps/AppleClient/Info.plist',ENABLE_APP_SANDBOX='NO',ASSETCATALOG_COMPILER_APPICON_NAME='Highlighter',MARKETING_VERSION='1.0.1',CURRENT_PROJECT_VERSION='2')
   configs.append(add(name+mode,isa='XCBuildConfiguration',name=mode,buildSettings=settings))
  cl=add(name+'Configs',isa='XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Debug')
  pt='com.apple.product-type.framework' if islib else 'com.apple.product-type.bundle.unit-test' if istest else 'com.apple.product-type.application' if isapp else 'com.apple.product-type.tool'

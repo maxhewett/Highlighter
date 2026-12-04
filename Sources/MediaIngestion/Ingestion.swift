@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 import SharedModels
 import StorageEngine
 
@@ -11,10 +10,7 @@ public enum MediaPaths {
         return p.hasPrefix(r + "/")
     }
     public static func fingerprint(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-        var hash = SHA256()
-        while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty { try Task.checkCancellation(); hash.update(data: chunk) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        try MediaFingerprint.sha256(url)
     }
     public static func signature(_ url: URL) throws -> (Int64, Double) {
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -50,7 +46,10 @@ public actor FolderIngestor {
             if folder.paused == true {
                 return FolderScanStatus(folder: folder, state: .paused, lastScanAt: scans[folder.id]?.lastScanAt)
             }
-            return scans[folder.id] ?? FolderScanStatus(folder: folder, state: .waiting)
+            guard let result = scans[folder.id], result.folder == folder else {
+                return FolderScanStatus(folder: folder, state: .waiting)
+            }
+            return result
         }
     }
 
@@ -72,7 +71,8 @@ public actor FolderIngestor {
                 throw PlatformError.invalid("Choose a recordings folder outside Highlighter storage and the WebUI.")
             }
         }
-        let folder = WatchedFolder(id: UUID().uuidString, path: root, game: input.game, player: player)
+        let folder = WatchedFolder(id: UUID().uuidString, path: root, game: input.game, player: player,
+                                   includeSubfolders: input.includeSubfolders)
         try await store.addWatchedFolder(folder, configured: configuration.watchedFolders)
         Task(priority: .utility) { await self.scan() }
         return folder
@@ -82,6 +82,13 @@ public actor FolderIngestor {
         try await store.setFolderPaused(id, paused: paused, configured: configuration.watchedFolders)
         if paused, hashing?.folderID == id { hashing?.task.cancel() }
         if !paused, scans[id]?.state == .paused { scans[id] = nil }
+        Task(priority: .utility) { await self.scan() }
+    }
+
+    public func setSubfolders(_ id: String, include: Bool) async throws {
+        try await store.setFolderSubfolders(id, include: include, configured: configuration.watchedFolders)
+        if !include, hashing?.folderID == id { hashing?.task.cancel() }
+        scans[id] = nil
         Task(priority: .utility) { await self.scan() }
     }
 
@@ -135,9 +142,11 @@ public actor FolderIngestor {
 
     private func scan(_ folder: WatchedFolder, reachable: Bool, now: Date) async throws -> FolderScanStatus {
         var issues: [String] = []
+        var options: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles, .skipsPackageDescendants]
+        if folder.includeSubfolders == false { options.insert(.skipsSubdirectoryDescendants) }
         guard reachable, let enumerator = FileManager.default.enumerator(
-            at: URL(fileURLWithPath: folder.path), includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            at: URL(fileURLWithPath: folder.path), includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+            options: options,
             errorHandler: { url, error in
                 if issues.count < 5 { issues.append("\(url.path): \(error.localizedDescription)") }
                 return true
@@ -149,7 +158,13 @@ public actor FolderIngestor {
         var waiting = 0
         while let url = enumerator.nextObject() as? URL {
             try Task.checkCancellation()
+            if url.lastPathComponent.caseInsensitiveCompare(ClipExportSettings.subfolderName) == .orderedSame,
+               (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                enumerator.skipDescendants()
+                continue
+            }
             guard MediaPaths.extensions.contains(url.pathExtension.lowercased()),
+                  PublishedClip.exportID(for: url.lastPathComponent) == nil,
                   MediaPaths.contained(url.path, root: folder.path) else { continue }
             do {
                 if try await store.contains(path: url.path) { continue }

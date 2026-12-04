@@ -79,6 +79,10 @@
 .folder-identity code { display: block; overflow-wrap: anywhere; margin: 4px 0 6px; color: var(--colors-secondary-text); font-size: 12px; }
 .folder-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--colors-secondary-text); font-size: 11px; }
 .folder-actions { display: flex; align-items: center; gap: 9px; }
+.folder-actions, .folder-checkbox { flex-wrap: wrap; }
+.folder-add-panel .folder-checkbox, .folder-checkbox { display: flex; align-items: center; gap: 7px; }
+.folder-add-panel .folder-checkbox input { width: auto; min-height: 0; }
+.folder-checkbox input { accent-color: var(--colors-primary); }
 .folder-state { white-space: nowrap; font-size: 11px; color: var(--colors-secondary-text); }
 .folder-state.watching { color: var(--colors-success); }
 .folder-state.offline, .folder-state.partial { color: var(--colors-yellow); }
