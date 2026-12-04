@@ -160,7 +160,7 @@ public struct LibrarySnapshot: Codable, Sendable {
 }
 public struct ServerStatus: Codable, Sendable {
     public var name = "Highlighter"
-    public var version = "1.0.3"
+    public var version = "1.0.4"
     public var phase = "Release"
     public var localOnly: Bool
     public var phoneURL: String?

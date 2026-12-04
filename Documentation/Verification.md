@@ -222,6 +222,10 @@ The Server test started an overnight schedule while a recording was still being 
 
 A stored 90-second 1080p daily reel used for the upload check was 121,094,703 bytes. The previous attachment path produced a 568×320 MP4 of 9,367,865 bytes. The updated 20 MB setting produced 1280×720 at 18,434,078 bytes, and the 50 MB setting produced 1920×1080 at 42,932,946 bytes. Both copies retained the full duration and audio. The attachment path reused the original MP4 when it fit the budget. Live Discord playback was outside this check.
 
+## Highlighter 1.0.4 release archive (2026-12-05)
+
+All 45 tests in the Server scheme passed in its Debug test configuration. The WebUI, Release MediaAnalyzer and Release Highlighter app built successfully. The packaged and extracted Apple silicon app and server passed signature verification. The extracted app reported version 1.0.4 and served the Discord status endpoint and updated Publishing assets from an isolated library.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.
