@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "recordings": [
+    {
+      "relativePath": "Spectating/Multikill/spectatingmultikill.mp4",
+      "sha256": "b1eb3d463e0c19c27f4b02c034f648950db6014249d4b50d0d4bdd74a680ad97",
+      "durationSeconds": 19.05666666666667,
+      "profile": { "id": "samples-1080p-ocr-study", "version": 1 },
+      "annotations": [
+        {
+          "type": "hudCue",
+          "kind": "centerEliminationBanner",
+          "timestampSeconds": 7.990690104166666,
+          "perspective": "spectator",
+          "player": null,
+          "notes": "ELIMINATED is visible beneath the center of the frame while the spectator controls are visible."
+        },
+        {
+          "type": "hudCue",
+          "kind": "rightDeathBanner",
+          "timestampSeconds": 7.990690104166666,
+          "perspective": "spectator",
+          "player": null,
+          "notes": "ELIMINATED BY is visible above the card on the right at the same time as the center banner."
+        },
+        {
+          "type": "hudCue",
+          "kind": "spectatorControls",
+          "timestampSeconds": 7.990690104166666,
+          "perspective": "spectator",
+          "player": null,
+          "notes": "The bottom bar shows a respawn countdown and PREV/NEXT controls for changing whose view is shown."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Highlighter manual annotation corpus",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "recordings"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordings": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/recording" }
+    }
+  },
+  "$defs": {
+    "recording": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relativePath", "sha256", "durationSeconds", "profile", "annotations"],
+      "properties": {
+        "relativePath": {
+          "type": "string",
+          "description": "Path relative to the corpus root. The fingerprint is authoritative.",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+        },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "durationSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "profile": {
+          "type": ["object", "null"],
+          "description": "HUD study profile referenced by the reviewer, when applicable.",
+          "additionalProperties": false,
+          "required": ["id", "version"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "version": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "annotations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/annotation" }
+        }
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "kind", "timestampSeconds", "perspective", "player", "notes"],
+      "properties": {
+        "type": { "enum": ["hudCue", "gameplayEvent"] },
+        "kind": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" },
+        "timestampSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Source-relative media time. A HUD cue marks visibility at this time."
+        },
+        "perspective": { "enum": ["player", "spectator", "unknown"] },
+        "player": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Verified player attribution for the annotation, or null."
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

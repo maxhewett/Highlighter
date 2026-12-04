@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>local.highlighter.server</string>
+<key>ProgramArguments</key><array><string>__INSTALL__/highlighter-server</string></array>
+<key>WorkingDirectory</key><string>__INSTALL__</string>
+<key>UserName</key><string>__USER__</string>
+<key>EnvironmentVariables</key><dict><key>HIGHLIGHTER_CONFIG</key><string>__CONFIG__</string></dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ProcessType</key><string>Background</string>
+<key>Nice</key><integer>10</integer>
+<key>ThrottleInterval</key><integer>15</integer>
+<key>StandardOutPath</key><string>__LOGS__/highlighter.log</string>
+<key>StandardErrorPath</key><string>__LOGS__/highlighter-error.log</string>
+</dict></plist>

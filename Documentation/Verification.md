@@ -1,0 +1,187 @@
+# Verification — 2026-12-04
+
+## Automatic highlight reel preview
+
+The receiving Mac produced H.264 MP4s with one audio track from the 1080p and 720p action samples and both 15-minute matches. The two spectating samples produced HUD cue reports without exported clips. The recordings are opened in place. The browser played a finished MP4 and jumped from a cue at 12.083 s back to that time in the original recording.
+
+| Recording | Source runtime | Latest test reel |
+| --- | ---: | ---: |
+| THE_FINALS_1390634531249192960 | 30.4 s | 2 clips, 20.0 s |
+| 10 STREAK | 132.1 s | 4 clips, 58.2 s |
+| Full match, 25 October | 15 min | 9 clips, 80.4 s |
+| Full match, 24 November | 15 min | 14 clips, 147.6 s |
+| spectatingmultikill | 19.1 s | Cue report |
+| Stopped a steal | 49.9 s | Cue report |
+
+The full-match HUD scans took 142.3 s and 272.9 s respectively in separate debug runs on the Apple M2 Mac. Manual review of the 25 October clip showed a revive interaction marker near 4:12. Detector v3 kept the prompt in the cue report and the corrected MP4 omitted that source range. The earlier run remains in the recording's run history.
+
+- A fresh watched-folder test imported four real clips and queued reel jobs automatically. A separate test introduced an incomplete file after startup, replaced it with the finished recording, and confirmed that the watcher waited for stability before importing it.
+- A graceful stop interrupted a running reel. After restart the same job UUID completed and exported a verified MP4. The source stayed ready for viewing during recovery. Cancelling an active MP4 render left no staging file or downloadable video. Retrying the job published a valid MP4.
+- The HTTP checks passed for MP4 download headers, video byte ranges and missing artifacts. A partial scan from 10 to 22 seconds returned an MP4 using source ranges inside that interval. Duplicate active requests returned the same job.
+- The updated project built the server, standalone analyzer, WebUI and menu bar app. Sixteen tests passed. The optional FFmpeg compatibility test was skipped. The sample corpus includes seven visually checked positive points and the reviewed spectator and revive-marker cases. Frame sampling may shift a cue timestamp or miss brief text. Player attribution stays unknown unless spectator evidence is present.
+
+## Receiving Mac baseline and menu bar app
+
+MacBook Pro with Apple M2, 24 GB RAM, macOS 27.2.1, Xcode 27.2 and Swift 6.4.2. Xcode was selected for the build commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. The source and original library-state archives both matched their transferred checksums.
+
+| Check | Result |
+| --- | --- |
+| Native build and tests | Server suite passed, with 10 core and 2 API tests executed. The optional MKV fallback test was skipped because FFmpeg/FFprobe were unavailable. Highlighter and MediaAnalyzer built sequentially with the shared Xcode wrapper. |
+| WebUI and packaging | Frozen pnpm install and production build passed with standalone Node 24.22.3. The app launched from a copied bundle outside the checkout, started the embedded server as its child, and served its bundled WebUI. |
+| Library | Fresh import found all six recordings, with matching transfer SHA-256 fingerprints, metadata and thumbnails. No scan errors. |
+| Delivery and playback | All six recordings passed streaming range and JPEG checks. WebSocket invalidations, idle quiet, favorite persistence and production assets passed. The browser decoded and played the short 1080p spectating recording. |
+| Process ownership | Duplicate server startup against the library directory was rejected. A macOS quit request closed an active WebSocket with code 1001 and stopped the app-owned listener. The app attached to an independently started server and left it running after quit. Direct menu-item clicks remain unverified. |
+| Other checks | Shared tokens and project plists passed validation. VideoToolbox reported H.264 and HEVC decode and encoder session availability. Actual use by AVFoundation remains unmeasured. |
+
+The repeat 3 fps OCR study on the same 19.0567 s recording decoded 1,144 frames, sampled 58, analyzed 174 regions and retained 86 OCR observations. The decode/OCR loop took 51.96 s, including 51.34 s in OCR. This is one debug run. The profile generated zero gameplay events because its rules are disabled. Three manually inspected frames confirmed coexisting elimination and death-card cues under spectator controls. The initial annotations and their source binding were validated against the versioned schema, imported recording and HUD profile. See [sample notes](Samples.md).
+
+## Originating Mac foundation
+
+| Component | Evidence | Result |
+| --- | --- | --- |
+| Native Xcode project | Server scheme tests; Highlighter and MediaAnalyzer schemes built independently | Pass, Swift 6.2.4 / Xcode 26.3, macOS 26.0.1 arm64 |
+| Persistence and queue | 11 core tests, including migration/reopen, atomic duplicate imports, stability, recovery/retry, priority, queued cancellation and active shutdown cancellation | Pass |
+| Media compatibility | Synthetic 1-second, 320×180 H.264 MKV generated in a temporary test directory; metadata and decodable JPEG obtained via configured fallback; source fingerprint unchanged | Pass; optional Homebrew FFmpeg tools present on this host |
+| API and ranges | 2 API tests covering local Host/Origin enforcement, missing IDs, inclusive ranges, suffix/end clamping and 416 beyond EOF | Pass |
+| Actual recordings | All 6 user-supplied Samples imported, metadata populated, jobs completed, no scan errors | Pass; originals referenced in place |
+| Live streaming | Scripts/smoke-test.py checks all 6 recordings: JPEG, 1024-byte 206 response, Content-Range, 416 beyond EOF | Pass |
+| Live updates | Scripts/check-live-api.mjs checks WebSocket handshake, no idle invalidations, favorite persistence/change notification and production HTML/JS; original favorite restored | Pass |
+| WebUI build | pnpm install --frozen-lockfile --offline; pnpm build (TypeScript and Vite) | Pass; esbuild alone permitted to run its install script |
+| WebUI runtime | Safari displays the actual six-recording library and thumbnails; spectatingmultikill playback displayed with progressing elapsed time and native browser controls | Pass |
+| macOS runtime | SwiftUI library displays all six thumbnails; AVKit sheet displays advancing frames from spectatingmultikill | Pass |
+| Shared tokens | Scripts/generate-tokens.py --check | Pass |
+| Project/service syntax | plutil validates project.pbxproj and launchd template | Pass; service not installed |
+| iOS target | Build attempted using Highlighter-iOS | Not verified: required iOS platform/SDK is not installed in this Xcode environment |
+
+Native playback uses AVPlayerView on macOS and AVPlayerViewController on iOS within SwiftUI representables. The sheet owns its AVPlayer through a StateObject, so player lifetime follows the presented recording. The app property list permits HTTP only for loopback hosts; it does not enable arbitrary insecure remote loads. A crash observed in the system SwiftUI VideoPlayer overlay motivated the direct AVKit view. Actual iOS runtime behavior remains unverified.
+
+Tests involving synthetic media or transport bytes explicitly label their fixtures. No synthetic gameplay, thumbnails or event labels are inserted into the user's library. The MKV fixture is temporary and removed after its test.
+
+## Initial analysis measurement
+
+Host: Apple M2, 8 CPU cores, 16 GiB RAM, macOS 26.0.1. Debug analyzer build. Source: Samples/Spectating/Multikill/spectatingmultikill.mp4, 19.0567 seconds, 1920×1080 H.264. Profile: samples-1080p-ocr-study, uncalibrated with three regions and no event rules.
+
+| Measurement | Observed value |
+| --- | ---: |
+| Requested sampling | 3 frames/s |
+| Decoded frames | 1,144 |
+| Sampled frames | 58 |
+| Regions analyzed | 174 |
+| OCR observations retained | 105 |
+| Gameplay events | 0 (rules disabled) |
+| Decode/OCR loop | 5.988 seconds |
+| OCR work | 5.284 seconds |
+| Loop/source duration ratio | 0.314 |
+| Full command wall time | 10.15 seconds |
+| Process user/system CPU time | 1.71 / 0.76 seconds |
+| Maximum process resident set | 66,125,824 bytes (~63.1 MiB) |
+
+The internal loop timer excludes initial asynchronous asset loading and process startup. OS media/Vision service work is not completely represented by process CPU time. This is one initial run, with no statistical confidence interval, cold/warm comparison, full-game analysis benchmark or validated precision/recall. Do not generalize it into a performance guarantee.
+
+VideoToolbox reported H.264/HEVC hardware decode availability and successfully created hardware-required H.264/HEVC encoder sessions when queried outside the tool sandbox. That establishes host availability, not actual acceleration of every AVFoundation operation. The earlier sandbox-only query could not create encoder sessions and is not the host capability result.
+
+## Daily reel verification (2026-12-04)
+
+The Server test suite covers the 23-hour Auckland calendar day at the spring daylight-saving change, selection across recordings, and durability of the queued edit. A synthetic video regression test exports all three transitions between 720p and 1080p clips and samples decoded pixels before and after the change in resolution.
+
+The six-recording sample library was migrated from schema v4 to v5. Existing reel jobs and their reports were preserved. With **Imported on** set to 2026-12-04 in Pacific/Auckland, the slide export rendered three clips from three recordings in 44 seconds of video. The crossfade export rendered six clips from four recordings in 87.5 seconds of video. Both were 1920×1080 H.264 MP4s with a gameplay audio track. Frame inspection confirmed usable gameplay on both sides of the resolution change, the red-and-white slide accent, the crossfade, and a legible opening title. The download returned the requested byte range and an attachment filename. Empty and invalid dates returned HTTP 400, and repeated submissions with matching settings shared the same active job.
+
+In the bundled WebUI, the crossfade preview played at 1080p and switching run history loaded the slide preview and its separate download. Submitting **Recorded on** 2026-11-24 with **Hard cut** and the opener disabled produced a 45-second reel with three clips and a download without refreshing the browser.
+
+## Branded effects and gameplay context (2026-12-04)
+
+The bundled app rendered an 83-second, 1920×1080 H.264 daily reel with audio, eight clips, and material from all six supplied recordings. Frame inspection at 15.33s, 15.70s, and 16.33s confirmed the generated image entering diagonally, a fully visible logo at the center of the transition, and the next clip after the sweep. A separate export in an isolated library used a transparent synthetic `branding/logo.png`. The replacement was visible over the same artwork.
+
+Detector v4 reported a +$18,500 cyan-team balance change around the cashout in `Stopped a steal`, and produced an eight-second cut from that result. At 47.33s in the daily reel, the rendered caption reads **CASHOUT COMPLETE** and **+$18,500 TEAM SCORE**. At 73.70s the overlay reads **ELIMINATION** and **SPECTATING STELLARBID**. The daily review panel also showed the first-person handle **maximillian** on a cashout cue. These checks cover local sample footage. Steal and stopped-steal attribution still needs annotated examples across game modes.
+
+## Discord publishing verification (2026-12-04)
+
+The Server test suite exercised previous-day scheduling, refusal to backdate activation, named cue filtering, webhook host validation, mode-0600 settings storage, and delivery deduplication after a restart.
+
+An isolated library used the production publisher with a simulated Discord receiver. The 83-second branded reel arrived as an 8,635,344-byte H.264 MP4 with its original duration and one audio track. A simulated 09:30 Auckland run created the previous day's reel, filtered the edit to six clips tagged with the selected HUD handle, and posted one 37.27-second attachment after the publisher restarted. The upload receiver saw two valid multipart posts total, one manual and one scheduled. A live Discord channel requires a user-supplied webhook.
+
+## WebUI folder monitoring and reel posters (2026-12-04)
+
+The Server tests verified local folder registration, cross-origin rejection, duplicate roots, pause persistence and byte-range playback from a paused root. The live smoke test used supplied footage copied into a temporary nested folder registered while the server was running. It checked file stability before import and automatic reel generation. The generated JPEG was an actual gameplay frame at 0.80s, close to the sample's displayed cashout cue. The posted reel report and completed job both included the source frame time.
+
+The same run restarted the server with the folder paused, confirmed playback of an already-imported recording, and verified that discovery resumed on request. Renaming the watched directory simulated a disappearing root. Restoring the directory returned the monitor to Watching. A second copy of an existing recording did not create a duplicate import.
+
+## HUD calibration and highlight counts (2026-12-04)
+
+At 2.100 s in the annotated `THE_FINALS_1390634531249192960.mp4` sample, the reference center region returned “CASHOUT COMPLETE BONUS” and “$10,000” in both colour and luminance. The browser test drew and named a region, saved a draft, exported and re-imported it, and followed a reel cue to the corresponding original frame. A restart of the test library preserved the saved profiles.
+
+The six-recording test library backfilled counts for ten older exports. Counts were checked against each reel's retained source segments. The sample recording's library thumbnail showed two detected eliminations, one objective play and one assist. Synthetic test data checked duplicate cue IDs, cues clipped at a segment boundary, profiles that declare themselves calibrated and requests for footage outside configured roots.
+
+The Server scheme passed 28 Swift tests. The production WebUI, macOS app, and standalone MediaAnalyzer built. The live reel smoke test checked byte ranges, thumbnails and MP4 downloads.
+
+## Authenticated phone access (2026-12-04)
+
+The running menu bar build listened on the Mac's private IPv4 address for HTTPS and kept the original HTTP listener on loopback. The phone-access check verified the certificate against its generated CA, cookie flags and sign-out invalidation, wrong-code and cross-origin rejection, authenticated WebSocket upgrade, and authenticated byte-range playback. It also checked that guests could open the sign-in page and that API, WebSocket, and media requests required a session. The existing smoke test passed against the loopback listener with six recordings and ten exported reels.
+
+The Server scheme passed 28 Swift tests. The production WebUI, macOS menu bar app, and standalone MediaAnalyzer built. The generated iPhone setup profile passed plist validation. Installing the trust profile and opening Safari remain to be tested on the physical iPhone.
+
+## Highlighter branding (2026-12-04)
+
+Browser checks showed the underlined desktop wordmark and the standalone H at a 390-point viewport. The macOS bundle contains the matching ICNS icon and the menu's monochrome glyph. Using the supplied gameplay, a two-clip daily reel exported to a 29.27-second H.264 MP4 with audio. Frame inspection confirmed the upper-right glyph during gameplay and the underlined wordmark at the midpoint of the stinger. A synthetic hard-cut fixture also verified that the glyph was present in encoded pixels while the centre retained the original picture.
+
+The Server scheme passed 29 Swift tests. The production WebUI, menu bar app, and standalone MediaAnalyzer built. The Mac playback and phone HTTPS smoke tests passed.
+
+## Match and death review (2026-12-04)
+
+The Server tests used a synthetic Arenyze response with two nearby matches to verify URL encoding, full Embark IDs, overlap ranking, explicit confirmation, stat validation, persistence across database reopen, and unlinking. Live Arenyze lookup needs an owner-supplied API key. The finals.id workflow was verified using manual entry.
+
+In a temporary library, the browser saved and reloaded synthetic match stats, including a zero result and a source link. In the supplied November 24 recording, the selected scan produced 15 grouped review moments from repeated death cards. The first observed card began at about 44.87 seconds, and selecting its lead-in loaded the original recording at about 36.87 seconds. These timestamps describe detection evidence. Drawing conclusions about each death remains a manual review step.
+
+The Server scheme passed 30 Swift tests. The WebUI, menu bar app, and standalone analyzer built. Loopback playback and phone HTTPS smoke checks passed.
+
+## Optional phone access code (2026-12-04)
+
+The live Mac checked the no-code HTTP mode using its private LAN address. The WebUI, library, match review endpoint, WebSocket, and byte-range video playback opened without signing in. The same checks verified Host and Origin restrictions and rejection of folder administration and Discord access. A separate temporary listener verified that access-code mode still uses HTTPS and enforces sign-in, sign-out, and authenticated streaming.
+
+## Connected plays and mode-aware names (2026-12-04)
+
+Re-editing the supplied 30-second Cashout recording reused the saved analysis and turned the old 0–4.0 and 7.1–23.2 second cuts into one 0–29.2 second MP4 with audio. The source payout, two eliminations, and one assist were included. The recorded end reason was an audio lull. The browser showed those grouped cues and the mode evidence. The downloaded filename included the date, Cashout label, main cue, and play count.
+
+A short re-edit in the isolated library used a window of the saved November 24 full-match cues. The saved death card began at 362.98 seconds and the rendered play ended at 364.08 seconds. A fresh scan of that narrow window produced a single assist reading, illustrating the effect of scan timing on marginal cues. A library title update in the isolated library kept the source filename and path.
+
+The Server scheme passed 35 tests, including synthetic forward and reverse combat/objective chains, death and POV boundaries, audio lulls, daily length budgets, safe naming, and re-edit job persistence. The production WebUI, menu bar app, and standalone analyzer built. The phone and loopback playback checks passed.
+
+## Animated individual reels and ranked snapshots (2026-12-04)
+
+Re-edited the saved full-length analysis of the supplied November 24 recording (15:00 source). The new export is **2 Team Wipes · THE FINALS · 24 Nov 2026**, with 14 plays and a 3:45.57 1080p H.264 MP4 with one audio track. No specific playlist was linked or detected. Local frame inspection confirmed the opening card at 0.65 s, the diagonal transition around 14.22 s, and the named spectator caption at 21.52 s. The phone endpoint returned a valid partial MP4 and the descriptive attachment name.
+
+The Server test run reported 36 tests and skipped the optional FFmpeg fallback. Coverage includes legacy reel title backfill and synthetic ranked snapshot persistence, exact HUD name matching, and exclusion from unknown perspectives. The WebUI, menu bar app, and standalone analyzer built. The smoke test and phone-access checks passed. The sample reel uses observed HUD names and did not have a confirmed rank snapshot. The public finals.id API access link redirects to Steam sign-in.
+
+## Themed WebUI player (2026-12-04)
+
+Checked the deployed LAN WebUI against the 3:45 highlight reel, an 83-second saved daily reel, and the 15-minute original. The browser exercised play and pause, ten-second skip, keyboard scrubbing, volume and mute, and 1.5× speed. The highlight timeline showed thirteen boundaries for fourteen plays. The first play's review link switched to the original and landed at 0:28.
+
+At a 390-pixel viewport, the transport fit without horizontal clipping and the reel played inline. The embedded browser declined native fullscreen, so the player filled the viewport with its themed controls and exited via both Escape and the on-screen button. Native fullscreen on physical iPhone hardware was not exercised. The Server tests, WebUI and native builds, MP4 range smoke test, and LAN phone-access check passed.
+
+## WebUI redesign and play navigation (2026-12-04)
+
+Inspected the deployed LAN site at desktop and at a 390-pixel viewport. Verified the bottom navigation and More menu, library search and favorites filtering, list layout, the original recording dialog, and direct links from originals to Highlights. Selecting the November 19 reel and reloading retained that recording via its URL. Daily reels showed an existing export on entry, and the Activity page kept its job history behind a disclosure.
+
+In the November 24 reel, the second play landed at 0:14 in the edit and at 0:55 in the original. Preview, stored reports, and download range checks passed against the same library. The production WebUI and menu bar app built. The Server tests, standalone MediaAnalyzer build, phone-access check, and media smoke test passed.
+
+## Play introductions and objective context (2026-12-04)
+
+Rendered three graphics-v3 exports from retained cue reports. The 16.83-second spectator sample shows STELLARBID and three detected eliminations at the start. Its opening graphic is visible at 0.60 seconds and gone at 2.35, before the first recognized elimination at 7.00 in the edit. The 15.58-second cashout sample shows the corroborated +$18,500 team balance change and a 0:00 round clock at the cashout cue. The source showed 0:00 on the corresponding nearby frames. The supplied example had a cashout-complete cue. Cashout-specific countdown and late-steal recognition need annotated samples.
+
+The 225.07-second November 24 export contains 14 plays. Sampled frames showed a compact first card and a full-frame named multikill at the start of the second play. All three MP4s returned valid byte ranges over the phone address. The Server tests reported 38 tests with the optional FFmpeg test skipped. The WebUI and both native builds, phone-access check, and playback smoke test passed.
+
+## Remaining scope and limits
+
+- The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.
+- Calibrated detection, template matching, annotation/evaluation UI, second-pass event confirmation, persisted highlights and the editor remain later milestones. OCR confidence is not detection accuracy.
+- Browser playback depends on the source container/codec. MKV compatibility fallback indexes and thumbnails media; it does not produce playback proxies. AVKit can support more codecs than browsers.
+- Multiple HTTP byte ranges are ignored and return the full representation; the server does not implement multipart range responses. Strong ETag If-Range is supported; other validators fall back to a full response.
+- Root filesystem notifications supplement recursive periodic scans. SMB mounts must be established by host configuration. Stability is based on observed unchanged size/mtime, with validation again before/after processing.
+- Copy/move ingestion, automatic retry policy, pause/schedules/resource quotas, retention deletion, background music, and user accounts remain future work. No source deletion endpoint exists.
+- launchd configuration and backup/restore are documented but not installed or tested through a reboot. No claim of unattended boot validation is made.
+
+## Resource-conscious development
+
+Run only one build/test command at a time using `python3 Scripts/xcode.py`. The wrapper locks concurrent wrapper invocations, uses one shared DerivedData directory and limits Xcode to two jobs. Project schemes disable parallel independent target builds. Stop media work before compiling. Initial concurrent builds caused excessive memory pressure; an earlier build also failed when the startup volume ran out of disk space. The subsequent sequential builds and tests reported above completed successfully.
+
+Runtime JSON reports in ignored var/ contain local measurements and library state. Source transfer archives intentionally omit those reports, media, configuration, node_modules and build caches.

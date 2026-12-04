@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "recordings": [
+    {
+      "relativePath": "Kill Streak:multikills/THE_FINALS_1390634531249192960.mp4",
+      "sha256": "21aaceee6501902282058c2d4f588c4e46354a0d54d2f55c2382ae5013199e07",
+      "durationSeconds": 30.416,
+      "profile": null,
+      "annotations": [
+        {
+          "type": "hudCue",
+          "kind": "centerCashoutComplete",
+          "timestampSeconds": 2.1,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "The center HUD reads CASHOUT COMPLETE BONUS while the first-person gameplay view is visible."
+        },
+        {
+          "type": "hudCue",
+          "kind": "centerEliminationBanner",
+          "timestampSeconds": 11.7,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "ELIMINATED is visible below center during the arena firefight."
+        },
+        {
+          "type": "hudCue",
+          "kind": "centerAssistBanner",
+          "timestampSeconds": 14.9,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "The ASSIST banner is visible beneath the center of the screen."
+        },
+        {
+          "type": "hudCue",
+          "kind": "centerEliminationBanner",
+          "timestampSeconds": 19.7,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "ELIMINATED is visible below center after another exchange."
+        }
+      ]
+    },
+    {
+      "relativePath": "Kill Streak:multikills/10 STREAK - Made with Clipchamp.mp4",
+      "sha256": "6b84c89a00fed6ba6bcced59063a04455aa98c14b35307a05b9addc0ddbf105f",
+      "durationSeconds": 132.134,
+      "profile": null,
+      "annotations": [
+        {
+          "type": "hudCue",
+          "kind": "centerTeamWipeBanner",
+          "timestampSeconds": 10.5,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "The center HUD shows TEAM WIPE BONUS near the doorway."
+        },
+        {
+          "type": "hudCue",
+          "kind": "centerEliminationBanner",
+          "timestampSeconds": 25.5,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "ELIMINATED is visible in the center HUD beside the yellow barrier."
+        },
+        {
+          "type": "hudCue",
+          "kind": "centerEliminationBanner",
+          "timestampSeconds": 125.5,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "The center HUD shows ELIMINATED. The separate HOLD TO STEAL prompt shows an available interaction."
+        }
+      ]
+    }
+  ]
+}

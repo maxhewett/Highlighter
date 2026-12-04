@@ -1,0 +1,13 @@
+.highlight-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.highlight-badges.on-thumbnail { position: absolute; top: 8px; left: 8px; right: 43px; z-index: 1; width: fit-content; max-width: calc(100% - 51px); }
+.highlight-badges.on-thumbnail:hover { z-index: 2; }
+.highlight-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 999px;
+  font-size: 11px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--colors-text); background: var(--colors-background); border: 1px solid var(--colors-border);
+}
+.highlight-badge svg { flex: none; }
+.highlight-badge.teamWipes svg { color: var(--colors-accent); }
+.highlight-badge.objectives svg { color: var(--events-cashout-steal); }
+.highlight-badge.assists svg { color: var(--colors-success); }
+.highlight-badges.on-thumbnail .highlight-badge { border-color: rgba(255,255,255,.24); background: rgba(17,17,20,.92); }

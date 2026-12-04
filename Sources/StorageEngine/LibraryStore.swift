@@ -1,0 +1,628 @@
+import Foundation
+import SharedModels
+import CSQLite
+
+/// SQLite is confined to this actor. The small synchronous queries never execute on a NIO event loop.
+private final class SQLiteConnection: @unchecked Sendable {
+    let handle: OpaquePointer
+    init(_ handle: OpaquePointer) { self.handle = handle }
+    deinit { sqlite3_close(handle) }
+}
+public actor LibraryStore {
+    private struct FolderOverride: Codable {
+        let folder: WatchedFolder
+        let addedInWebUI: Bool
+    }
+    public nonisolated let changes: AsyncStream<Void>
+    private let changeContinuation: AsyncStream<Void>.Continuation
+    private let connection: SQLiteConnection
+    private var db: OpaquePointer { connection.handle }
+    private let encoder = JSONCoding.encoder()
+    private let decoder = JSONCoding.decoder()
+    public init(path: String) throws {
+        let stream = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        changes = stream.stream; changeContinuation = stream.continuation
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let handle else { throw PlatformError.database("Cannot open SQLite database") }
+        connection = SQLiteConnection(handle)
+        sqlite3_busy_timeout(handle, 5000)
+        do {
+            try Self.execute(handle, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+            var stmt: OpaquePointer?
+            sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
+            let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
+            sqlite3_finalize(stmt)
+            guard version <= 9, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            if version == 0 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE recordings(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, path TEXT NOT NULL UNIQUE, json BLOB NOT NULL);
+                CREATE TABLE jobs(id TEXT PRIMARY KEY, recording_id TEXT NOT NULL REFERENCES recordings(id), json BLOB NOT NULL);
+                CREATE TABLE observations(path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified REAL NOT NULL, stable_since REAL NOT NULL);
+                PRAGMA user_version=1;
+                COMMIT;
+                """)
+            }
+            if version < 2 {
+                try Self.execute(handle, "BEGIN IMMEDIATE; CREATE TABLE discovery_results(path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified REAL NOT NULL, fingerprint TEXT NOT NULL); PRAGMA user_version=2; COMMIT;")
+            }
+            if version < 3 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE INDEX jobs_queue ON jobs(json_extract(json, '$.state'), CAST(json_extract(json, '$.priority') AS INTEGER) DESC, json_extract(json, '$.createdAt') ASC);
+                PRAGMA user_version=3;
+                COMMIT;
+                """)
+            }
+            if version < 4 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE INDEX jobs_recording ON jobs(recording_id);
+                CREATE TABLE reels(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
+                PRAGMA user_version=4;
+                COMMIT;
+                """)
+            }
+            if version < 5 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                ALTER TABLE jobs RENAME TO jobs_v4;
+                ALTER TABLE reels RENAME TO reels_v4;
+                CREATE TABLE jobs(id TEXT PRIMARY KEY, recording_id TEXT REFERENCES recordings(id), json BLOB NOT NULL);
+                CREATE TABLE reels(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
+                CREATE TABLE montages(job_id TEXT PRIMARY KEY REFERENCES jobs(id), plan BLOB NOT NULL, report BLOB);
+                INSERT INTO jobs(rowid,id,recording_id,json) SELECT rowid,id,recording_id,json FROM jobs_v4;
+                INSERT INTO reels SELECT * FROM reels_v4;
+                DROP TABLE reels_v4;
+                DROP TABLE jobs_v4;
+                CREATE INDEX jobs_recording ON jobs(recording_id);
+                CREATE INDEX jobs_queue ON jobs(json_extract(json, '$.state'), CAST(json_extract(json, '$.priority') AS INTEGER) DESC, json_extract(json, '$.createdAt') ASC);
+                PRAGMA user_version=5;
+                COMMIT;
+                """)
+            }
+            if version < 6 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE discord_deliveries(id TEXT PRIMARY KEY, reel_id TEXT NOT NULL REFERENCES jobs(id), json BLOB NOT NULL);
+                CREATE INDEX discord_reels ON discord_deliveries(reel_id);
+                PRAGMA user_version=6;
+                COMMIT;
+                """)
+            }
+            if version < 7 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE watch_folder_overrides(id TEXT PRIMARY KEY, json BLOB NOT NULL);
+                PRAGMA user_version=7;
+                COMMIT;
+                """)
+            }
+            if version < 8 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE hud_profiles(id TEXT PRIMARY KEY, json BLOB NOT NULL);
+                PRAGMA user_version=8;
+                COMMIT;
+                """)
+            }
+            if version < 9 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE recording_matches(recording_id TEXT PRIMARY KEY REFERENCES recordings(id), json BLOB NOT NULL);
+                PRAGMA user_version=9;
+                COMMIT;
+                """)
+            }
+        } catch { throw error }
+    }
+    private static func execute(_ db: OpaquePointer, _ sql: String) throws {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw PlatformError.database(String(cString: sqlite3_errmsg(db))) }
+    }
+    private func query(_ sql: String, _ values: [String] = []) throws -> [Data] {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw PlatformError.database(String(cString: sqlite3_errmsg(db))) }
+        defer { sqlite3_finalize(stmt) }
+        for (i, value) in values.enumerated() { _ = value.withCString { sqlite3_bind_text(stmt, Int32(i + 1), $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) } }
+        var rows: [Data] = []
+        while true {
+            let result = sqlite3_step(stmt)
+            if result == SQLITE_DONE { return rows }
+            guard result == SQLITE_ROW else { throw PlatformError.database(String(cString: sqlite3_errmsg(db))) }
+            let count = Int(sqlite3_column_bytes(stmt, 0))
+            if let blob = sqlite3_column_blob(stmt, 0) { rows.append(Data(bytes: blob, count: count)) }
+        }
+    }
+    private func write(_ sql: String, _ values: [String]) throws { _ = try query(sql, values) }
+    private func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try encoder.encode(value), as: UTF8.self) }
+    private func transaction(_ body: () throws -> Void) throws {
+        try Self.execute(db, "BEGIN IMMEDIATE")
+        do {
+            try body()
+            try Self.execute(db, "COMMIT")
+        } catch {
+            try? Self.execute(db, "ROLLBACK")
+            throw error
+        }
+        changeContinuation.yield(())
+    }
+    public func recordings() throws -> [Recording] { try query("SELECT json FROM recordings").map { try decoder.decode(Recording.self, from: $0) }.sorted { $0.importedAt > $1.importedAt } }
+    public func jobs() throws -> [PersistentJob] { try query("SELECT json FROM jobs ORDER BY rowid DESC").map { try decoder.decode(PersistentJob.self, from: $0) } }
+    public func recording(_ id: UUID) throws -> Recording? { try query("SELECT json FROM recordings WHERE id=?", [id.uuidString]).first.map { try decoder.decode(Recording.self, from: $0) } }
+    public func job(_ id: UUID) throws -> PersistentJob? { try query("SELECT json FROM jobs WHERE id=?", [id.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) } }
+    public func contains(path: String) throws -> Bool { !(try query("SELECT id FROM recordings WHERE path=?", [path])).isEmpty }
+
+    public func watchedFolders(configured: [WatchedFolder]) throws -> [WatchedFolder] {
+        let saved = try query("SELECT json FROM watch_folder_overrides ORDER BY rowid").map {
+            try decoder.decode(FolderOverride.self, from: $0)
+        }
+        let overrides = Dictionary(uniqueKeysWithValues: saved.map { ($0.folder.id, $0.folder.paused ?? false) })
+        let ids = Set(configured.map(\.id))
+        let startup = configured.map { original in
+            var folder = original
+            folder.paused = overrides[folder.id] ?? folder.paused
+            return folder
+        }
+        return startup + saved.filter { $0.addedInWebUI && !ids.contains($0.folder.id) }.map(\.folder)
+    }
+
+    public func addWatchedFolder(_ folder: WatchedFolder, configured: [WatchedFolder]) throws {
+        let existing = try watchedFolders(configured: configured)
+        let path = folder.path
+        let overlaps = existing.contains { saved in
+            let root = URL(fileURLWithPath: saved.path).resolvingSymlinksInPath().standardizedFileURL.path
+            return root == path || root.hasPrefix(path + "/") || path.hasPrefix(root + "/")
+        }
+        guard !overlaps else { throw PlatformError.invalid("That folder overlaps an existing watch folder.") }
+        try saveFolder(FolderOverride(folder: folder, addedInWebUI: true))
+    }
+
+    public func setFolderPaused(_ id: String, paused: Bool, configured: [WatchedFolder]) throws -> WatchedFolder {
+        guard var folder = try watchedFolders(configured: configured).first(where: { $0.id == id }) else {
+            throw PlatformError.missing("Watch folder not found.")
+        }
+        if (folder.paused ?? false) != paused {
+            folder.paused = paused
+            try saveFolder(FolderOverride(folder: folder, addedInWebUI: !configured.contains(where: { $0.id == id })))
+        }
+        return folder
+    }
+
+    private func saveFolder(_ entry: FolderOverride) throws {
+        try write("""
+            INSERT INTO watch_folder_overrides(id,json) VALUES(?,?)
+            ON CONFLICT(id) DO UPDATE SET json=excluded.json
+            """, [entry.folder.id, try json(entry)])
+        changeContinuation.yield(())
+    }
+
+    public func importFromWatch(_ recording: Recording, configured: [WatchedFolder]) throws {
+        guard let folder = try watchedFolders(configured: configured).first(where: { $0.id == recording.folderID }),
+              folder.paused != true else { return }
+        try insert(recording)
+        try markDiscovered(path: recording.sourcePath, size: recording.fileSize,
+                           modified: recording.sourceModified, fingerprint: recording.fingerprint)
+    }
+    @discardableResult public func insert(_ recording: Recording) throws -> Bool {
+        if !(try query("SELECT id FROM recordings WHERE fingerprint=? OR path=?", [recording.fingerprint, recording.sourcePath])).isEmpty { return false }
+        try Self.execute(db, "BEGIN IMMEDIATE")
+        do {
+            try write("INSERT INTO recordings VALUES(?,?,?,?)", [recording.id.uuidString, recording.fingerprint, recording.sourcePath, try json(recording)])
+            let job = PersistentJob(recordingID: recording.id)
+            try write("INSERT INTO jobs VALUES(?,?,?)", [job.id.uuidString, recording.id.uuidString, try json(job)])
+            try Self.execute(db, "COMMIT"); changeContinuation.yield(()); return true
+        } catch { try Self.execute(db, "ROLLBACK"); throw error }
+    }
+    public func save(_ recording: Recording) throws { try write("UPDATE recordings SET json=? WHERE id=?", [try json(recording), recording.id.uuidString]); changeContinuation.yield(()) }
+    public func save(_ job: PersistentJob) throws { try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString]); changeContinuation.yield(()) }
+    private func insertJob(_ job: PersistentJob) throws {
+        try write("INSERT INTO jobs VALUES(?,NULLIF(?,''),?)", [job.id.uuidString, job.recordingID?.uuidString ?? "", try json(job)])
+    }
+
+    public func finishImport(_ imported: Recording, jobID: UUID, automaticHighlights: Bool) throws {
+        try Task.checkCancellation()
+        guard var job = try job(jobID), job.type == .mediaImport, job.state == .running,
+              job.recordingID == imported.id, imported.state == .ready else {
+            throw PlatformError.invalid("Import job is no longer running.")
+        }
+        job.state = .completed
+        job.progress = 1
+        job.completedAt = Date()
+        var ready = imported
+        if let current = try recording(ready.id) { ready.favorite = current.favorite }
+        try transaction {
+            try write("UPDATE recordings SET json=? WHERE id=?", [try json(ready), ready.id.uuidString])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), jobID.uuidString])
+            if automaticHighlights, ready.game == "the-finals", try activeReel(for: ready.id) == nil {
+                try insertJob(PersistentJob(recordingID: ready.id, priority: -1, type: .highlightReel))
+            }
+        }
+    }
+
+    public func enqueueReel(recordingID: UUID, range: ScanRange?, analysisSourceID: UUID? = nil) throws -> PersistentJob {
+        guard let recording = try recording(recordingID),
+              recording.state == .ready, let metadata = recording.metadata else {
+            throw PlatformError.invalid("Wait for the recording to finish importing.")
+        }
+        guard recording.game == "the-finals" else {
+            throw PlatformError.invalid("Automatic highlights currently support THE FINALS.")
+        }
+        var checkedRange = try range?.validated(for: metadata.duration)
+        if let analysisSourceID {
+            guard range == nil, let originalJob = try job(analysisSourceID), originalJob.state == .completed,
+                  let report = try reel(analysisSourceID), report.recordingID == recordingID,
+                  report.sourceFingerprint == recording.fingerprint else {
+                throw PlatformError.invalid("Choose a completed analysis of this recording without changing its scan range.")
+            }
+            checkedRange = try originalJob.scanRange?.validated(for: metadata.duration)
+        }
+        if let current = try activeReel(for: recordingID) {
+            guard current.scanRange == checkedRange, current.analysisSourceID == analysisSourceID else {
+                throw PlatformError.invalid("A different highlight job is already queued for this recording.")
+            }
+            return current
+        }
+        var queued = PersistentJob(recordingID: recordingID, priority: -1, type: .highlightReel, scanRange: checkedRange)
+        queued.analysisSourceID = analysisSourceID
+        try insertJob(queued)
+        changeContinuation.yield(())
+        return queued
+    }
+
+    private func activeReel(for recordingID: UUID) throws -> PersistentJob? {
+        try query("""
+            SELECT json FROM jobs WHERE recording_id=? AND json_extract(json,'$.type')='highlightReel'
+            AND json_extract(json,'$.state') IN ('queued','running') LIMIT 1
+            """, [recordingID.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) }
+    }
+
+    public func setJobProgress(_ id: UUID, _ progress: Double) throws {
+        guard var job = try job(id), job.state == .running,
+              progress.isFinite, progress > job.progress, progress < 1 else { return }
+        job.progress = progress
+        try save(job)
+    }
+
+    public func completeReel(_ report: ReelReport) throws {
+        try Task.checkCancellation()
+        guard var job = try job(report.jobID), job.type == .highlightReel, job.state == .running,
+              job.recordingID == report.recordingID else {
+            throw PlatformError.invalid("Highlight job is no longer running.")
+        }
+        job.state = .completed
+        job.progress = 1
+        job.completedAt = Date()
+        job.reelOutcome = report.artifact == nil ? .noEligibleCues : .exported
+        job.reelPosterTime = report.posterTime
+        job.reelTitle = report.identity?.title
+        if report.artifact != nil {
+            job.highlightCounts = HighlightCounts(cues: report.cues, segments: report.segments)
+        }
+        let source = try recording(report.recordingID)
+        let detectedMode = HUDCue.inferredFinalsMode(from: report.cues)
+        try transaction {
+            try write("INSERT INTO reels(job_id,json) VALUES(?,?)", [report.jobID.uuidString, try json(report)])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            if let detectedMode, source?.detectedGameMode != detectedMode, var updated = source {
+                updated.detectedGameMode = detectedMode
+                try write("UPDATE recordings SET json=? WHERE id=?", [try json(updated), updated.id.uuidString])
+            }
+        }
+    }
+
+    public func reel(_ jobID: UUID) throws -> ReelReport? {
+        try query("SELECT json FROM reels WHERE job_id=?", [jobID.uuidString]).first.map {
+            try decoder.decode(ReelReport.self, from: $0)
+        }
+    }
+
+    public func backfillReelCounts() throws {
+        let jobs = try query("""
+            SELECT jobs.json FROM jobs JOIN reels ON reels.job_id=jobs.id
+            WHERE json_extract(jobs.json, '$.reelOutcome')='exported'
+            AND (json_extract(jobs.json, '$.highlightCounts') IS NULL OR json_extract(jobs.json, '$.reelTitle') IS NULL)
+            """)
+        guard !jobs.isEmpty else { return }
+        try transaction {
+            for data in jobs {
+                var job = try decoder.decode(PersistentJob.self, from: data)
+                guard var report = try reel(job.id), report.artifact != nil else { continue }
+                if job.highlightCounts == nil {
+                    job.highlightCounts = HighlightCounts(cues: report.cues, segments: report.segments)
+                }
+                if report.identity == nil, let recording = try recording(report.recordingID) {
+                    report.identity = ReelIdentity(recording: recording, cues: report.cues, segments: report.segments)
+                    try write("UPDATE reels SET json=? WHERE job_id=?", [try json(report), job.id.uuidString])
+                }
+                job.reelTitle = report.identity?.title
+                try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            }
+        }
+    }
+
+    public func backfillRecordingModes() throws {
+        for var recording in try recordings() where recording.game == "the-finals" {
+            var changed = false
+            let linked = try recordingMatch(recording.id)?.mode?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mode = linked?.isEmpty == false ? linked : nil
+            if recording.linkedGameMode != mode {
+                recording.linkedGameMode = mode
+                changed = true
+            }
+            if recording.detectedGameMode == nil {
+                let data = try query("""
+                    SELECT json_extract(reels.json, '$.cues') FROM reels JOIN jobs ON jobs.id=reels.job_id
+                    WHERE jobs.recording_id=? AND EXISTS (
+                        SELECT 1 FROM json_each(reels.json, '$.cues')
+                        WHERE json_extract(value, '$.kind') IN ('cashoutComplete','cashoutSteal','stealStopped')
+                    ) ORDER BY jobs.rowid DESC
+                    """, [recording.id.uuidString])
+                for cues in data {
+                    if let inferred = try HUDCue.inferredFinalsMode(from: decoder.decode([HUDCue].self, from: cues)) {
+                        recording.detectedGameMode = inferred
+                        changed = true
+                        break
+                    }
+                }
+            }
+            if changed { try save(recording) }
+        }
+    }
+
+    public func hudProfiles() throws -> [HUDProfile] {
+        try query("SELECT json FROM hud_profiles ORDER BY id").map { try decoder.decode(HUDProfile.self, from: $0) }
+    }
+
+    public func saveHUDProfile(_ profile: HUDProfile) throws {
+        try profile.validateDraft()
+        try write("INSERT INTO hud_profiles(id,json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
+                  [profile.id, try json(profile)])
+    }
+
+    public func recordingMatch(_ id: UUID) throws -> MatchSnapshot? {
+        try query("SELECT json FROM recording_matches WHERE recording_id=?", [id.uuidString]).first.map {
+            try decoder.decode(MatchSnapshot.self, from: $0)
+        }
+    }
+
+    public func linkMatch(_ match: MatchSnapshot, to id: UUID) throws -> MatchSnapshot {
+        let validated = try match.validated()
+        guard var recording = try recording(id) else { throw PlatformError.missing("Recording unavailable.") }
+        let mode = validated.mode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        recording.linkedGameMode = mode?.isEmpty == false ? mode : nil
+        try transaction {
+            try write("""
+                INSERT INTO recording_matches(recording_id,json) VALUES(?,?)
+                ON CONFLICT(recording_id) DO UPDATE SET json=excluded.json
+                """, [id.uuidString, try json(validated)])
+            try write("UPDATE recordings SET json=? WHERE id=?", [try json(recording), id.uuidString])
+        }
+        return validated
+    }
+
+    public func unlinkMatch(from id: UUID) throws {
+        guard var recording = try recording(id) else { throw PlatformError.missing("Recording unavailable.") }
+        recording.linkedGameMode = nil
+        try transaction {
+            try write("DELETE FROM recording_matches WHERE recording_id=?", [id.uuidString])
+            try write("UPDATE recordings SET json=? WHERE id=?", [try json(recording), id.uuidString])
+        }
+    }
+
+    public func setRecordingTitle(_ id: UUID, title: String) throws -> Recording {
+        guard var recording = try recording(id) else { throw PlatformError.missing("Recording unavailable.") }
+        guard recording.state == .ready else { throw PlatformError.invalid("Wait for the recording to finish importing.") }
+        let clean = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !clean.isEmpty, clean.utf8.count <= 300,
+              !clean.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            throw PlatformError.invalid("Enter a recording name of up to 300 bytes.")
+        }
+        recording.title = clean
+        try save(recording)
+        return recording
+    }
+
+    public func updateRankedPlayer(_ id: UUID, snapshot: RankedPlayerSnapshot?, removingName: String? = nil) throws -> Recording {
+        guard var recording = try recording(id) else { throw PlatformError.missing("Recording unavailable.") }
+        guard recording.state == .ready, recording.game == "the-finals" else {
+            throw PlatformError.invalid("Ranked overlays require a ready THE FINALS recording.")
+        }
+        var snapshots = recording.rankedPlayers ?? []
+        if var replacement = try snapshot?.validated() {
+            replacement.capturedAt = Date()
+            if let index = snapshots.firstIndex(where: { $0.nameKey == replacement.nameKey }) {
+                snapshots[index] = replacement
+            } else {
+                guard snapshots.count < 32 else {
+                    throw PlatformError.invalid("A recording can have up to 32 ranked player snapshots.")
+                }
+                snapshots.append(replacement)
+            }
+        } else if let removingName {
+            let key = removingName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            snapshots.removeAll { $0.nameKey == key }
+        }
+        recording.rankedPlayers = snapshots.isEmpty ? nil : snapshots
+        try save(recording)
+        return recording
+    }
+
+    public func montageSources(in window: DateInterval, dateBasis: MontageDateBasis) throws -> [MontageSource] {
+        try recordings().compactMap { recording in
+            let date = dateBasis == .recorded ? recording.recordedAt : recording.importedAt
+            guard recording.state == .ready, date >= window.start, date < window.end else { return nil }
+            // Prefer a whole-recording analysis. A manual partial scan must not replace it.
+            let data = try query("""
+                SELECT reels.json FROM reels JOIN jobs ON reels.job_id=jobs.id
+                WHERE jobs.recording_id=? ORDER BY json_extract(jobs.json,'$.scanRange') IS NULL DESC, jobs.rowid DESC LIMIT 1
+                """, [recording.id.uuidString]).first
+            guard let data else { return nil }
+            let report = try decoder.decode(ReelReport.self, from: data)
+            guard report.sourceFingerprint == recording.fingerprint, !report.segments.isEmpty else { return nil }
+            return MontageSource(recording: recording, report: report)
+        }
+    }
+
+    public func enqueueMontage(_ plan: DailyMontagePlan) throws -> PersistentJob {
+        try enqueueMontage(plan, schedule: nil)
+    }
+
+    public func scheduleDiscordMontage(_ plan: DailyMontagePlan, day: String, webhookID: String, now: Date) throws {
+        guard try discordDelivery("daily-" + day) == nil else { return }
+        _ = try enqueueMontage(plan, schedule: (day, webhookID, now))
+    }
+
+    private func enqueueMontage(_ plan: DailyMontagePlan,
+                                schedule: (day: String, webhook: String, now: Date)?) throws -> PersistentJob {
+        guard !plan.clips.isEmpty else { throw PlatformError.invalid("No analyzed clips are available on that day.") }
+        let active = try query("""
+            SELECT json FROM jobs WHERE json_extract(json,'$.type')='dailyMontage'
+            AND json_extract(json,'$.state') IN ('queued','running') ORDER BY rowid DESC
+            """).map { try decoder.decode(PersistentJob.self, from: $0) }
+        if let current = active.first(where: { $0.montageRequest == plan.request }) {
+            if let schedule {
+                try transaction {
+                    try insertDiscordDelivery(DiscordDelivery(reelID: current.id, day: schedule.day, webhookID: schedule.webhook,
+                                                               scheduled: true, now: schedule.now))
+                }
+            }
+            return current
+        }
+        var job = PersistentJob(recordingID: nil, priority: -1, type: .dailyMontage)
+        job.montageRequest = plan.request
+        try transaction {
+            try insertJob(job)
+            try write("INSERT INTO montages(job_id,plan) VALUES(?,?)", [job.id.uuidString, try json(plan)])
+            if let schedule {
+                try insertDiscordDelivery(DiscordDelivery(reelID: job.id, day: schedule.day, webhookID: schedule.webhook,
+                                                           scheduled: true, now: schedule.now))
+            }
+        }
+        return job
+    }
+
+    public func discordDelivery(_ id: String) throws -> DiscordDelivery? {
+        try query("SELECT json FROM discord_deliveries WHERE id=?", [id]).first.map {
+            try decoder.decode(DiscordDelivery.self, from: $0)
+        }
+    }
+
+    public func discordDeliveries(pending: Bool = false) throws -> [DiscordDelivery] {
+        let sql = pending
+            ? "SELECT json FROM discord_deliveries WHERE json_extract(json,'$.state')='queued' ORDER BY rowid"
+            : "SELECT json FROM discord_deliveries ORDER BY rowid DESC LIMIT 25"
+        return try query(sql).map { try decoder.decode(DiscordDelivery.self, from: $0) }
+    }
+
+    public func enqueueDiscordDelivery(_ delivery: DiscordDelivery) throws -> DiscordDelivery {
+        let existing = try query("""
+            SELECT json FROM discord_deliveries WHERE reel_id=? AND json_extract(json,'$.webhookID')=? ORDER BY rowid
+            """, [delivery.reelID.uuidString, delivery.webhookID]).first.map { try decoder.decode(DiscordDelivery.self, from: $0) }
+        if let existing { return existing }
+        try transaction { try insertDiscordDelivery(delivery) }
+        return delivery
+    }
+
+    private func insertDiscordDelivery(_ delivery: DiscordDelivery) throws {
+        try write("INSERT INTO discord_deliveries VALUES (?,?,?)",
+                  [delivery.id, delivery.reelID.uuidString, try json(delivery)])
+    }
+
+    public func updateDiscordDelivery(_ delivery: DiscordDelivery) throws {
+        try transaction {
+            try write("UPDATE discord_deliveries SET json=? WHERE id=?", [try json(delivery), delivery.id])
+        }
+    }
+
+    public func recoverDiscordDeliveries() throws {
+        for row in try query("SELECT json FROM discord_deliveries WHERE json_extract(json,'$.state')='sending'") {
+            var delivery = try decoder.decode(DiscordDelivery.self, from: row)
+            delivery.state = .uncertain
+            delivery.detail = "The app stopped during delivery. Check the Discord channel for the post."
+            try updateDiscordDelivery(delivery)
+        }
+    }
+
+    public func montagePlan(_ id: UUID) throws -> DailyMontagePlan? {
+        try query("SELECT plan FROM montages WHERE job_id=?", [id.uuidString]).first.map {
+            try decoder.decode(DailyMontagePlan.self, from: $0)
+        }
+    }
+
+    public func montage(_ id: UUID) throws -> MontageReport? {
+        try query("SELECT report FROM montages WHERE job_id=? AND report IS NOT NULL", [id.uuidString]).first.map {
+            try decoder.decode(MontageReport.self, from: $0)
+        }
+    }
+
+    public func completeMontage(_ report: MontageReport) throws {
+        try Task.checkCancellation()
+        guard var job = try job(report.jobID), job.type == .dailyMontage, job.state == .running,
+              try montagePlan(job.id) == report.plan else {
+            throw PlatformError.invalid("The daily reel job is no longer running.")
+        }
+        job.state = .completed
+        job.progress = 1
+        job.completedAt = Date()
+        try transaction {
+            try write("UPDATE montages SET report=? WHERE job_id=?", [try json(report), job.id.uuidString])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+    }
+    public func observe(path: String, size: Int64, modified: Double, now: Double, stability: Double) throws -> Bool {
+        // Compare native SQLite numeric values. json_object() rounds doubles and cannot
+        // safely round-trip nanosecond file mtimes for exact stability comparisons.
+        let rows = try query("SELECT CAST(stable_since AS TEXT) FROM observations WHERE path=? AND size=? AND modified=?", [path, String(size), String(modified)])
+        if let data = rows.first, let since = Double(String(decoding: data, as: UTF8.self)) {
+            return size > 0 && now - since >= stability && now - modified >= stability
+        }
+        try write("INSERT OR REPLACE INTO observations VALUES(?,?,?,?)", [path, String(size), String(modified), String(now)])
+        return false
+    }
+    public func knownUnchanged(path: String, size: Int64, modified: Double) throws -> Bool {
+        !(try query("SELECT fingerprint FROM discovery_results WHERE path=? AND size=? AND modified=?", [path, String(size), String(modified)])).isEmpty
+    }
+    public func markDiscovered(path: String, size: Int64, modified: Double, fingerprint: String) throws {
+        try write("INSERT OR REPLACE INTO discovery_results VALUES(?,?,?,?)", [path, String(size), String(modified), fingerprint])
+    }
+    public func claimNext() throws -> PersistentJob? {
+        guard let data = try query("SELECT json FROM jobs WHERE json_extract(json, '$.state')='queued' ORDER BY CAST(json_extract(json, '$.priority') AS INTEGER) DESC, json_extract(json, '$.createdAt') ASC, rowid ASC LIMIT 1").first else { return nil }
+        var job = try decoder.decode(PersistentJob.self, from: data)
+        job.state = .running; job.startedAt = Date(); job.error = nil; try save(job); return job
+    }
+    public func recover() throws {
+        for var job in try jobs() where job.state == .running { job.state = .queued; job.progress = 0; job.startedAt = nil; try save(job) }
+        for var recording in try recordings() where recording.state == .processing { recording.state = .queued; try save(recording) }
+    }
+    public func retry(_ id: UUID) throws {
+        guard var job = try job(id), [.failed, .cancelled].contains(job.state) else { throw PlatformError.invalid("Only failed or cancelled jobs can be retried") }
+        if job.type == .highlightReel, let recordingID = job.recordingID, try activeReel(for: recordingID) != nil {
+            throw PlatformError.invalid("A highlight job is already queued for this recording.")
+        }
+        job.state = .queued; job.progress = 0; job.error = nil; job.completedAt = nil; job.startedAt = nil; job.retryCount += 1
+        try transaction {
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            if job.type == .mediaImport, let recordingID = job.recordingID, var r = try recording(recordingID) {
+                r.state = .queued; r.error = nil
+                try write("UPDATE recordings SET json=? WHERE id=?", [try json(r), r.id.uuidString])
+            }
+        }
+    }
+
+    public func cancelQueuedJob(_ id: UUID) throws {
+        guard var job = try job(id), job.state == .queued else { throw PlatformError.invalid("Job is not cancellable") }
+        job.state = .cancelled
+        job.completedAt = Date()
+        try transaction {
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            if job.type == .mediaImport, let recordingID = job.recordingID, var recording = try recording(recordingID) {
+                recording.state = .failed
+                recording.error = "Import cancelled. Retry to resume."
+                try write("UPDATE recordings SET json=? WHERE id=?", [try json(recording), recording.id.uuidString])
+            }
+        }
+    }
+    public func setFavorite(_ id: UUID, value: Bool) throws -> Recording {
+        guard var recording = try recording(id) else { throw PlatformError.missing("Recording not found") }; recording.favorite = value; try save(recording); return recording
+    }
+}

@@ -1,0 +1,2567 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		023F8F99CF3BA6004EEEAF14 /* Sources/StorageEngine/LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D81134F4224A28D69E51BC0 /* Sources/StorageEngine/LibraryStore.swift */; };
+		0523CE7C2FBDBF686C102842 /* Sources/VideoEngine/VideoProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210CC4283E8EAEC5784E3702 /* Sources/VideoEngine/VideoProcessor.swift */; };
+		073F2C4D8533C3234C06A8E7 /* MediaEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767120AEAC9081E9ED17253B /* MediaEngine.framework */; };
+		0764A7C8EFBDBD85B0C915E5 /* Sources/ServerCore/PhoneAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D66C3243E263D29235CD21D /* Sources/ServerCore/PhoneAccess.swift */; };
+		0DAB60FB91319E600C1FDB8A /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		0E9F16ED7CD42688CED6593D /* Vapor in Frameworks */ = {isa = PBXBuildFile; productRef = D16A376BD1AE93C00ADE1DE8 /* Vapor */; };
+		0FE79C6ED3C39B712DCC7F1F /* Sources/GamePluginKit/TheFinalsHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20674D2E4061B192E4715574 /* Sources/GamePluginKit/TheFinalsHUD.swift */; };
+		1228142209CD2450C2C78459 /* Sources/Server/Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2563FFDE967508F6DB116E14 /* Sources/Server/Server.swift */; };
+		12391C85A3EAD35B18F6BBDD /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		125233B7CC1845A385CB6280 /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		13FB91101E4514BA850654AF /* Sources/MediaIngestion/Ingestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8526504DFB5B405BC464634 /* Sources/MediaIngestion/Ingestion.swift */; };
+		159DD07F1B23121E115903F3 /* Sources/VisionEngine/HUDInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26BAC7BF581A20B72B8DAF9 /* Sources/VisionEngine/HUDInspector.swift */; };
+		16A24A1EE76B502DB8A5F236 /* ClipEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */; };
+		16E2865658A2796FADBCC4A4 /* Sources/SharedModels/Montages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38EA35530E5783F5B048603E /* Sources/SharedModels/Montages.swift */; };
+		182035A8B75CF59D2B3C801E /* Sources/VideoEngine/ReelExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CD4581FE599D4C600EE0B49 /* Sources/VideoEngine/ReelExporter.swift */; };
+		1D9A5BEB83D3567D34115A7E /* Sources/MediaEngine/DailyMontagePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD2C340B56AEC380ABFA90C3 /* Sources/MediaEngine/DailyMontagePipeline.swift */; };
+		209EAA6A3D614BBCAC9A81C2 /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		20A190EDEAAD3C9EF721965A /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		2233783F7B6AA6D06D47B295 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		25DEFB49FDD4EFCA8C30BFF3 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		2CFE64F86500FBF6248D9DC2 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		30C4A71E6034316ED60676D5 /* JobEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */; };
+		30E5F1C7356ACA970D47B751 /* Tests/ServerTests/ServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */; };
+		35C6CAA9A4F095B5F6780658 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
+		362DA79DDF44BFF93C438D9F /* Sources/VideoEngine/QuietCutAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */; };
+		380DF33687CFA4639EB2B05D /* Sources/DesignTokens/DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24FCA41119925563C268C740 /* Sources/DesignTokens/DesignTokens.swift */; };
+		389EA20DAC87DEF746222482 /* Sources/SharedModels/HUDProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4395631EBC0DC3A41F16E1F5 /* Sources/SharedModels/HUDProfile.swift */; };
+		3DF56F64D09865AB9A66B004 /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
+		3F567281CC9DA5D3A20ABB7C /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		439BD98C0084D341D898C2FD /* Sources/JobEngine/JobWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A979E19DD290D75A2C640D /* Sources/JobEngine/JobWorker.swift */; };
+		43BCCC809E695E074BA5707E /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		450CD0CD22739EE30BDD8951 /* Sources/MediaIngestion/FolderNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ABFAC5536CBAC2666AD0F7D /* Sources/MediaIngestion/FolderNotifications.swift */; };
+		45DF3EDFB3C71E1AA8A22107 /* MediaIngestion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */; };
+		4619BABB1076049FDDF24D86 /* Apps/AppleClient/HighlighterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C8CB7FC072705FA6675B83 /* Apps/AppleClient/HighlighterApp.swift */; };
+		4A87E6CF907544B741C77035 /* VisionEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B308A37675BFFDD2784BCCE /* VisionEngine.framework */; };
+		4DE4B0B10960EBEF3B0F5B1B /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
+		5069FBBC30C2B4E600022068 /* Highlighter.icon in Resources */ = {isa = PBXBuildFile; fileRef = 5069FBBB30C2B4E600022068 /* Highlighter.icon */; };
+		51A466BB6A6B64FC155F8234 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
+		525ACB39E5A02A909A1086FD /* Sources/GamePluginKit/GamePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442427369A2A73F00AB6B359 /* Sources/GamePluginKit/GamePlugin.swift */; };
+		52F71444FEBF0C967EBF9BC0 /* Vapor in Frameworks */ = {isa = PBXBuildFile; productRef = 0E2572EFB975F04CC81621D8 /* Vapor */; };
+		54C8094E7BA826DBAED431EE /* Sources/SharedModels/MatchReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A328775B7A56115C54A08000 /* Sources/SharedModels/MatchReview.swift */; };
+		5D0B2B04AD6FE35051E24FCE /* Sources/ServerCore/ServerCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3EC0B96022741E5282628E /* Sources/ServerCore/ServerCore.swift */; };
+		5E8EFBAB430118856F4DAB14 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		60B5F515A0B914E08C329D5F /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		6120946C3133C1619C7B08DB /* Sources/VisionEngine/FrameAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4F2EE675CD09C0C010700A /* Sources/VisionEngine/FrameAnalyzer.swift */; };
+		65C55AD033897224B9F869F0 /* ServerCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3FA0A9FAC6D2C29D715EDF0F /* ServerCore.framework */; };
+		66CEE7967E226F55A54835A5 /* Tests/CoreTests/FinalsPlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 296B3187DAFCA2334EFBC9AD /* Tests/CoreTests/FinalsPlayTests.swift */; };
+		6768374BF42E530B9EA4F494 /* Sources/SharedModels/Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F091D0A8593A385CD4CDB5F /* Sources/SharedModels/Models.swift */; };
+		6A1D5A1162706645D0E12D55 /* Tests/CoreTests/CoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20111E7F5D91FD5C57CBE1B6 /* Tests/CoreTests/CoreTests.swift */; };
+		6AB6C8FD97D2EF17373CC607 /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
+		6B0FD884DB5FC2EAFFF1CD8A /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		6BA17B83DA7DC18D478387AC /* VisionEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B308A37675BFFDD2784BCCE /* VisionEngine.framework */; };
+		70577A99C4D51DD9561F0B05 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		7D26A4FCF5C5AB2918812406 /* WebUI/dist in Resources */ = {isa = PBXBuildFile; fileRef = EF1CACE6FD39EC4370BCB374 /* WebUI/dist */; };
+		7E36ED877FD98479BF926427 /* JobEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */; };
+		7F70A3AF03F9EFC033CA8FC1 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		8036543B10AF2D28ACAF7569 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
+		8331CD26AF39665ABEB534BA /* ClipEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */; };
+		85A9047A213AD315F6B4B8A1 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
+		85C66F9BB3200E9431F726D9 /* Sources/MediaEngine/ArenyzeMatches.swift in Sources */ = {isa = PBXBuildFile; fileRef = A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */; };
+		86498F51CFFF37A15DD0B90F /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		8B2CD803B701303811448D36 /* Sources/EventEngine/HighlightScoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A698F75BA5F1C73D1128A20 /* Sources/EventEngine/HighlightScoring.swift */; };
+		8D4EE4FFAE659D2DF09E354C /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		9045F5A24F4FC4A7DF5429BC /* VisionEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B308A37675BFFDD2784BCCE /* VisionEngine.framework */; };
+		91C1FF8166507E02B1C2BF38 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		95C308E087EF8669DC5875A0 /* Sources/SharedModels/Highlights.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C98C3C47657D15FE3AEC4C9 /* Sources/SharedModels/Highlights.swift */; };
+		95EB809BA95DACD3F165746E /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
+		98270F5148E4C7504FC09504 /* Sources/MediaAnalyzer/MediaAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 589A6C3FC5B71A21FFC81E7E /* Sources/MediaAnalyzer/MediaAnalyzer.swift */; };
+		99B702D0F1A2A790009703B1 /* Sources/ClipEngine/ClipBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43349805DCC1E1CDEC6B0F9 /* Sources/ClipEngine/ClipBuilder.swift */; };
+		9ADE8827C044415BEBEC86C4 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
+		9CFC6E6648750B9F5BE88B68 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		A1260A895448064B56B097F1 /* Sources/VideoEngine/ReelGraphics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6311794CF887CA55D86F688B /* Sources/VideoEngine/ReelGraphics.swift */; };
+		A19E0AC0E8CFC675B86E6DCD /* MediaEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767120AEAC9081E9ED17253B /* MediaEngine.framework */; };
+		A36709624F4905AB3065004D /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		A646BF8F95959DDB0C19463E /* Sources/MediaEngine/StagedReel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C67C3298469D46E54D9592B /* Sources/MediaEngine/StagedReel.swift */; };
+		A646EBCB36CEDCB90A002DAE /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		A78E09CBC8FBF7AF7B1B4501 /* NIOSSL in Frameworks */ = {isa = PBXBuildFile; productRef = D1F7749B20436338DFC43BC8 /* NIOSSL */; };
+		AB497E7E973B1143A977F539 /* Sources/ClipEngine/FinalsPlayPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26B50E6FBFBB112B7D2F2D3 /* Sources/ClipEngine/FinalsPlayPlanner.swift */; };
+		AD9AC62BDB693BCA2BA39D96 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		AF55AA7B3B49C9EDD0D2E817 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
+		B1B7159F3097F5CF59006A88 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		B4B09D866DB36400DDB41E5E /* ClipEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */; };
+		B5BC238A98ED5FE4A2B45007 /* Sources/VideoEngine/DiscordAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4743D9455FCAE090A8B99F87 /* Sources/VideoEngine/DiscordAttachment.swift */; };
+		B6656A22D97630410A37FE06 /* Sources/ClipEngine/DailyMontagePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03ABB7F12DE39179F10BE66A /* Sources/ClipEngine/DailyMontagePlanner.swift */; };
+		B686D1401208F62793B01C61 /* ServerCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3FA0A9FAC6D2C29D715EDF0F /* ServerCore.framework */; };
+		B7F39EF9E7F8DE3AF0623C2D /* highlighter-server in Embed Server */ = {isa = PBXBuildFile; fileRef = F01E8A1995EDF84429D1DBE4 /* highlighter-server */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		BC93C47F08CC95DF7C5F362D /* Sources/SharedModels/Publishing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32E39D5729E4AAEDCC1211D /* Sources/SharedModels/Publishing.swift */; };
+		BF1E2416FF06B9C7710A6214 /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		C6A5235D88FA66BA95DFBFD8 /* JobEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */; };
+		CBD3641D6AB9AB8DFA53D8C6 /* Sources/MediaEngine/ImportPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15C1E3D3DFB6AD83460076A5 /* Sources/MediaEngine/ImportPipeline.swift */; };
+		CF935A8C239C298ED4726D25 /* Vapor in Frameworks */ = {isa = PBXBuildFile; productRef = 58E78A21A94B56EB3146AEA1 /* Vapor */; };
+		D15F97449040A8252CF0DA4B /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
+		D197674FAC6CEE0D42FB81E0 /* Sources/APIClient/APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82062A64327530B5C3FD0418 /* Sources/APIClient/APIClient.swift */; };
+		D1A511760C3FCD23CE0B3186 /* ClipEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */; };
+		DC4AC2108AC9EE255D0BE2D9 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		DE52F0CCBF1551A782F77371 /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		E133E621804947ECD8DADC9E /* Sources/MediaEngine/DiscordPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48254C76E5874BCC432205B3 /* Sources/MediaEngine/DiscordPublisher.swift */; };
+		E2318425557B6514CB332B3D /* MediaIngestion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */; };
+		E31F914865166E9C4AD5E21F /* ClipEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */; };
+		E508E3B254DAAE8854987F64 /* JobEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */; };
+		E6ECDBFB695796F2D503D518 /* VaporTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 066E5831FBAAA7825BEA78A4 /* VaporTesting */; };
+		E8BC96234DBEB6FDCFA9D26D /* VisionEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B308A37675BFFDD2784BCCE /* VisionEngine.framework */; };
+		E995D0C72AB3D066E7E5AE44 /* Sources/VideoEngine/MontageExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F776F136306DCE44B22A40D /* Sources/VideoEngine/MontageExporter.swift */; };
+		E9A90F44B9D7E79B4CE532A1 /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		EA29789348B9485D90527EF9 /* Sources/MediaEngine/DiscordWebhook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E745DC0A03075C902D883C2 /* Sources/MediaEngine/DiscordWebhook.swift */; };
+		ECC1A8DEE947B98FDEF8BBB7 /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
+		ED41DBE1C2A420024ACFE374 /* VisionEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B308A37675BFFDD2784BCCE /* VisionEngine.framework */; };
+		EF33CC5112083C835A26CFBF /* MediaIngestion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */; };
+		F1CFE7B49C8EC9644E336DB8 /* Sources/MediaEngine/HighlightPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D210835ABF6C7335B176D35F /* Sources/MediaEngine/HighlightPipeline.swift */; };
+		F2B03B8C2D30F2CA031710C1 /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
+		F63D481B8F61F90ED741BA9D /* MediaIngestion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */; };
+		F9934DF07AB28E9120DDF83B /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
+		FA3711F4A9ACDDD0D9309619 /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
+		FEA710D5CA0B581B735D6161 /* MediaEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767120AEAC9081E9ED17253B /* MediaEngine.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		05597101D7024D7779092FCF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D68B38E4D4DFD3C5B65DEC85;
+			remoteInfo = JobEngine;
+		};
+		07CE225879F6B1872984C473 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A6306B9C1A9FC09494DAA68C;
+			remoteInfo = GamePluginKit;
+		};
+		0C5376743EF9FB1D8186D03F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 003491F29DB888E987151441;
+			remoteInfo = ServerCore;
+		};
+		11D6CC2A83F3098C86BE90D6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7684C151BF2C661D504E8038;
+			remoteInfo = MediaIngestion;
+		};
+		23A45541D970D62CD3F358B5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7B8545922B5ACBB90698942E;
+			remoteInfo = EventEngine;
+		};
+		253C41B65F0D1540189BC7D4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A6306B9C1A9FC09494DAA68C;
+			remoteInfo = GamePluginKit;
+		};
+		33A552E7EFF1635B1200C08F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 805C4E19AA03CD81C8A4A14E;
+			remoteInfo = VisionEngine;
+		};
+		34DE55D6D8E143540E36C170 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		3B2246B487D44983FB390AB3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 805C4E19AA03CD81C8A4A14E;
+			remoteInfo = VisionEngine;
+		};
+		4007F0582E6956ADF093AB08 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C26F85881C3391D9316C839;
+			remoteInfo = StorageEngine;
+		};
+		45EFB141040F4FCD845F6842 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		4D399F3510896D53229712D3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		5147C07E43012A936D8BB072 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		55535E1B3F055808BFA15730 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C26F85881C3391D9316C839;
+			remoteInfo = StorageEngine;
+		};
+		5679A2105E8111D3F710B8A8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		5F0CD005DB103B2D722B5EBA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		658428F54E6644B3B85705C8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7B8545922B5ACBB90698942E;
+			remoteInfo = EventEngine;
+		};
+		675B675548DE1ADAE864AB64 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		6B15E447D3130FC2B92F332A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3B83AFBE2CC2C7107ABB7D74;
+			remoteInfo = ClipEngine;
+		};
+		6C41194E5DCD7D1A643308B5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F26FC01C85E2C13D260A2011;
+			remoteInfo = VideoEngine;
+		};
+		6D1E234F0A11EE56DE10A7C7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F26FC01C85E2C13D260A2011;
+			remoteInfo = VideoEngine;
+		};
+		6DF4397AD654CEAD6AE13EF8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EB3351715A5B5E9F3F118D05;
+			remoteInfo = Server;
+		};
+		7B1A310467A8500395150354 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F2BDCEA75510A23F94780C45;
+			remoteInfo = MediaEngine;
+		};
+		7DE256B5BD80492EEC4EAFD2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7B8545922B5ACBB90698942E;
+			remoteInfo = EventEngine;
+		};
+		81AD9EED8FB5D6207DBA2DC2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C26F85881C3391D9316C839;
+			remoteInfo = StorageEngine;
+		};
+		823A5E9170683C4A50659FF4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3B83AFBE2CC2C7107ABB7D74;
+			remoteInfo = ClipEngine;
+		};
+		8A5D9207BC771E6994A738D8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 003491F29DB888E987151441;
+			remoteInfo = ServerCore;
+		};
+		9F7853B03F8ABF95B34C0A7D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 805C4E19AA03CD81C8A4A14E;
+			remoteInfo = VisionEngine;
+		};
+		A217C639564A457DA32F18DD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		A76F9433A69E9E0832D106C6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7684C151BF2C661D504E8038;
+			remoteInfo = MediaIngestion;
+		};
+		B2B07B0D8AF699713B48BF54 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7B8545922B5ACBB90698942E;
+			remoteInfo = EventEngine;
+		};
+		B61BFCBE3E28B9FF259BCB5F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		BF247E23DD324A8C337D8422 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F26FC01C85E2C13D260A2011;
+			remoteInfo = VideoEngine;
+		};
+		C127615770778C2D6D9CBA28 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A6306B9C1A9FC09494DAA68C;
+			remoteInfo = GamePluginKit;
+		};
+		C1C2EB4F16D3A33021BB52E5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		CF81E8374C3CFBB35E9370B1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C26F85881C3391D9316C839;
+			remoteInfo = StorageEngine;
+		};
+		D1E2FCCAB629934CA38B8279 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C26F85881C3391D9316C839;
+			remoteInfo = StorageEngine;
+		};
+		DDD44FE99716B9A54A272CE2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		DE66927A0AFBF8AD54AB5166 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		E62F453B06A165EBFDAA65B0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F5FA131AC5F161B617F52025;
+			remoteInfo = SharedModels;
+		};
+		F2962BAEB3CCDDFC8549A537 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D68B38E4D4DFD3C5B65DEC85;
+			remoteInfo = JobEngine;
+		};
+		F878DC65EDDD33B9B6DACC8D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F26FC01C85E2C13D260A2011;
+			remoteInfo = VideoEngine;
+		};
+		FA34F77E4009D3624411C35D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A6306B9C1A9FC09494DAA68C;
+			remoteInfo = GamePluginKit;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		3A044DD93814029CBCE9C648 /* Embed Server */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				B7F39EF9E7F8DE3AF0623C2D /* highlighter-server in Embed Server */,
+			);
+			name = "Embed Server";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		03ABB7F12DE39179F10BE66A /* Sources/ClipEngine/DailyMontagePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ClipEngine/DailyMontagePlanner.swift; sourceTree = SOURCE_ROOT; };
+		06A979E19DD290D75A2C640D /* Sources/JobEngine/JobWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/JobEngine/JobWorker.swift; sourceTree = SOURCE_ROOT; };
+		083B577AD34B770A41368CC8 /* ServerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = ServerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/ServerTests/ServerTests.swift; sourceTree = SOURCE_ROOT; };
+		15C1E3D3DFB6AD83460076A5 /* Sources/MediaEngine/ImportPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/ImportPipeline.swift; sourceTree = SOURCE_ROOT; };
+		1ABFAC5536CBAC2666AD0F7D /* Sources/MediaIngestion/FolderNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaIngestion/FolderNotifications.swift; sourceTree = SOURCE_ROOT; };
+		1C98C3C47657D15FE3AEC4C9 /* Sources/SharedModels/Highlights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Highlights.swift; sourceTree = SOURCE_ROOT; };
+		20111E7F5D91FD5C57CBE1B6 /* Tests/CoreTests/CoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CoreTests/CoreTests.swift; sourceTree = SOURCE_ROOT; };
+		20674D2E4061B192E4715574 /* Sources/GamePluginKit/TheFinalsHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/GamePluginKit/TheFinalsHUD.swift; sourceTree = SOURCE_ROOT; };
+		210CC4283E8EAEC5784E3702 /* Sources/VideoEngine/VideoProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/VideoProcessor.swift; sourceTree = SOURCE_ROOT; };
+		24FCA41119925563C268C740 /* Sources/DesignTokens/DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DesignTokens/DesignTokens.swift; sourceTree = SOURCE_ROOT; };
+		2563FFDE967508F6DB116E14 /* Sources/Server/Server.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Server/Server.swift; sourceTree = SOURCE_ROOT; };
+		296B3187DAFCA2334EFBC9AD /* Tests/CoreTests/FinalsPlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CoreTests/FinalsPlayTests.swift; sourceTree = SOURCE_ROOT; };
+		2CD4581FE599D4C600EE0B49 /* Sources/VideoEngine/ReelExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/ReelExporter.swift; sourceTree = SOURCE_ROOT; };
+		38EA35530E5783F5B048603E /* Sources/SharedModels/Montages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Montages.swift; sourceTree = SOURCE_ROOT; };
+		3F091D0A8593A385CD4CDB5F /* Sources/SharedModels/Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Models.swift; sourceTree = SOURCE_ROOT; };
+		3FA0A9FAC6D2C29D715EDF0F /* ServerCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = ServerCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		4395631EBC0DC3A41F16E1F5 /* Sources/SharedModels/HUDProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/HUDProfile.swift; sourceTree = SOURCE_ROOT; };
+		442427369A2A73F00AB6B359 /* Sources/GamePluginKit/GamePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/GamePluginKit/GamePlugin.swift; sourceTree = SOURCE_ROOT; };
+		4743D9455FCAE090A8B99F87 /* Sources/VideoEngine/DiscordAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/DiscordAttachment.swift; sourceTree = SOURCE_ROOT; };
+		48254C76E5874BCC432205B3 /* Sources/MediaEngine/DiscordPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/DiscordPublisher.swift; sourceTree = SOURCE_ROOT; };
+		4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = StorageEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D81134F4224A28D69E51BC0 /* Sources/StorageEngine/LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/StorageEngine/LibraryStore.swift; sourceTree = SOURCE_ROOT; };
+		5069FBBB30C2B4E600022068 /* Highlighter.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Highlighter.icon; sourceTree = "<group>"; };
+		56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = ClipEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		589A6C3FC5B71A21FFC81E7E /* Sources/MediaAnalyzer/MediaAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaAnalyzer/MediaAnalyzer.swift; sourceTree = SOURCE_ROOT; };
+		5D66C3243E263D29235CD21D /* Sources/ServerCore/PhoneAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerCore/PhoneAccess.swift; sourceTree = SOURCE_ROOT; };
+		5E745DC0A03075C902D883C2 /* Sources/MediaEngine/DiscordWebhook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/DiscordWebhook.swift; sourceTree = SOURCE_ROOT; };
+		602638F63F5C3C6BC410E9CD /* media-analyzer */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "media-analyzer"; sourceTree = BUILT_PRODUCTS_DIR; };
+		62C8CB7FC072705FA6675B83 /* Apps/AppleClient/HighlighterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/AppleClient/HighlighterApp.swift; sourceTree = SOURCE_ROOT; };
+		6311794CF887CA55D86F688B /* Sources/VideoEngine/ReelGraphics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/ReelGraphics.swift; sourceTree = SOURCE_ROOT; };
+		6E4F2EE675CD09C0C010700A /* Sources/VisionEngine/FrameAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VisionEngine/FrameAnalyzer.swift; sourceTree = SOURCE_ROOT; };
+		6F776F136306DCE44B22A40D /* Sources/VideoEngine/MontageExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/MontageExporter.swift; sourceTree = SOURCE_ROOT; };
+		6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = MediaIngestion.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = JobEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		767120AEAC9081E9ED17253B /* MediaEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = MediaEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C67C3298469D46E54D9592B /* Sources/MediaEngine/StagedReel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/StagedReel.swift; sourceTree = SOURCE_ROOT; };
+		7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SharedModels.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = DesignTokens.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		82062A64327530B5C3FD0418 /* Sources/APIClient/APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/APIClient/APIClient.swift; sourceTree = SOURCE_ROOT; };
+		8A698F75BA5F1C73D1128A20 /* Sources/EventEngine/HighlightScoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/EventEngine/HighlightScoring.swift; sourceTree = SOURCE_ROOT; };
+		8AFD553F4E58C97EDD55E94F /* APIClient.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = APIClient.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		9B308A37675BFFDD2784BCCE /* VisionEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = VisionEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		A328775B7A56115C54A08000 /* Sources/SharedModels/MatchReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/MatchReview.swift; sourceTree = SOURCE_ROOT; };
+		A43349805DCC1E1CDEC6B0F9 /* Sources/ClipEngine/ClipBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ClipEngine/ClipBuilder.swift; sourceTree = SOURCE_ROOT; };
+		A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/ArenyzeMatches.swift; sourceTree = SOURCE_ROOT; };
+		AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = GamePluginKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		B26BAC7BF581A20B72B8DAF9 /* Sources/VisionEngine/HUDInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VisionEngine/HUDInspector.swift; sourceTree = SOURCE_ROOT; };
+		B6DABE8A60136DDEF5634983 /* Highlighter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Highlighter.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA110994C88FE472FE165D47 /* VideoEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = VideoEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA3EC0B96022741E5282628E /* Sources/ServerCore/ServerCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerCore/ServerCore.swift; sourceTree = SOURCE_ROOT; };
+		BD01AEFEF70D63EF505C52DC /* EventEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = EventEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		BD2C340B56AEC380ABFA90C3 /* Sources/MediaEngine/DailyMontagePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/DailyMontagePipeline.swift; sourceTree = SOURCE_ROOT; };
+		C32E39D5729E4AAEDCC1211D /* Sources/SharedModels/Publishing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Publishing.swift; sourceTree = SOURCE_ROOT; };
+		C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/QuietCutAudio.swift; sourceTree = SOURCE_ROOT; };
+		D210835ABF6C7335B176D35F /* Sources/MediaEngine/HighlightPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/HighlightPipeline.swift; sourceTree = SOURCE_ROOT; };
+		E26B50E6FBFBB112B7D2F2D3 /* Sources/ClipEngine/FinalsPlayPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ClipEngine/FinalsPlayPlanner.swift; sourceTree = SOURCE_ROOT; };
+		E8526504DFB5B405BC464634 /* Sources/MediaIngestion/Ingestion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaIngestion/Ingestion.swift; sourceTree = SOURCE_ROOT; };
+		EF1CACE6FD39EC4370BCB374 /* WebUI/dist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WebUI/dist; sourceTree = SOURCE_ROOT; };
+		F01E8A1995EDF84429D1DBE4 /* highlighter-server */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "highlighter-server"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FF068E8FA982BC0B6ED2AC5B /* CoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = CoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		081AA068CBACE8CB2886FA5B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				60B5F515A0B914E08C329D5F /* SharedModels.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1ABB585CE91C4A60EA488D59 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				86498F51CFFF37A15DD0B90F /* SharedModels.framework in Frameworks */,
+				12391C85A3EAD35B18F6BBDD /* StorageEngine.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		225177C3986438CF7F14DF26 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8D4EE4FFAE659D2DF09E354C /* SharedModels.framework in Frameworks */,
+				43BCCC809E695E074BA5707E /* StorageEngine.framework in Frameworks */,
+				45DF3EDFB3C71E1AA8A22107 /* MediaIngestion.framework in Frameworks */,
+				F2B03B8C2D30F2CA031710C1 /* VideoEngine.framework in Frameworks */,
+				FA3711F4A9ACDDD0D9309619 /* GamePluginKit.framework in Frameworks */,
+				E8BC96234DBEB6FDCFA9D26D /* VisionEngine.framework in Frameworks */,
+				51A466BB6A6B64FC155F8234 /* EventEngine.framework in Frameworks */,
+				D1A511760C3FCD23CE0B3186 /* ClipEngine.framework in Frameworks */,
+				FEA710D5CA0B581B735D6161 /* MediaEngine.framework in Frameworks */,
+				C6A5235D88FA66BA95DFBFD8 /* JobEngine.framework in Frameworks */,
+				B686D1401208F62793B01C61 /* ServerCore.framework in Frameworks */,
+				CF935A8C239C298ED4726D25 /* Vapor in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		31FFAFB7BC2DC521A308843E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DE52F0CCBF1551A782F77371 /* SharedModels.framework in Frameworks */,
+				2CFE64F86500FBF6248D9DC2 /* StorageEngine.framework in Frameworks */,
+				EF33CC5112083C835A26CFBF /* MediaIngestion.framework in Frameworks */,
+				6AB6C8FD97D2EF17373CC607 /* VideoEngine.framework in Frameworks */,
+				BF1E2416FF06B9C7710A6214 /* GamePluginKit.framework in Frameworks */,
+				6BA17B83DA7DC18D478387AC /* VisionEngine.framework in Frameworks */,
+				D15F97449040A8252CF0DA4B /* EventEngine.framework in Frameworks */,
+				16A24A1EE76B502DB8A5F236 /* ClipEngine.framework in Frameworks */,
+				A19E0AC0E8CFC675B86E6DCD /* MediaEngine.framework in Frameworks */,
+				30C4A71E6034316ED60676D5 /* JobEngine.framework in Frameworks */,
+				52F71444FEBF0C967EBF9BC0 /* Vapor in Frameworks */,
+				A78E09CBC8FBF7AF7B1B4501 /* NIOSSL in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		32691D5C96B717FDB395D123 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AD9AC62BDB693BCA2BA39D96 /* SharedModels.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3CFB7C79B7B6A05EB7A0303A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F9934DF07AB28E9120DDF83B /* SharedModels.framework in Frameworks */,
+				70577A99C4D51DD9561F0B05 /* StorageEngine.framework in Frameworks */,
+				3DF56F64D09865AB9A66B004 /* VideoEngine.framework in Frameworks */,
+				A36709624F4905AB3065004D /* GamePluginKit.framework in Frameworks */,
+				4A87E6CF907544B741C77035 /* VisionEngine.framework in Frameworks */,
+				AF55AA7B3B49C9EDD0D2E817 /* EventEngine.framework in Frameworks */,
+				E31F914865166E9C4AD5E21F /* ClipEngine.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4A32027D5AA13981B4D00A2A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A646EBCB36CEDCB90A002DAE /* SharedModels.framework in Frameworks */,
+				ECC1A8DEE947B98FDEF8BBB7 /* VideoEngine.framework in Frameworks */,
+				20A190EDEAAD3C9EF721965A /* GamePluginKit.framework in Frameworks */,
+				ED41DBE1C2A420024ACFE374 /* VisionEngine.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6CA432E3AF20579E0264C5F7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9CFC6E6648750B9F5BE88B68 /* SharedModels.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		728345710D48024DDCED8986 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1B7159F3097F5CF59006A88 /* SharedModels.framework in Frameworks */,
+				85A9047A213AD315F6B4B8A1 /* EventEngine.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7308F9A4A215FF6D0060AEFF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DC4AC2108AC9EE255D0BE2D9 /* SharedModels.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		768BF9A50F60352A88DB5846 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7F70A3AF03F9EFC033CA8FC1 /* SharedModels.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7ADB26CE578B007EE90F69AF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2233783F7B6AA6D06D47B295 /* SharedModels.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C3DDC7224623EF72F78844B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				91C1FF8166507E02B1C2BF38 /* SharedModels.framework in Frameworks */,
+				5E8EFBAB430118856F4DAB14 /* StorageEngine.framework in Frameworks */,
+				F63D481B8F61F90ED741BA9D /* MediaIngestion.framework in Frameworks */,
+				7E36ED877FD98479BF926427 /* JobEngine.framework in Frameworks */,
+				9ADE8827C044415BEBEC86C4 /* EventEngine.framework in Frameworks */,
+				B4B09D866DB36400DDB41E5E /* ClipEngine.framework in Frameworks */,
+				E9A90F44B9D7E79B4CE532A1 /* GamePluginKit.framework in Frameworks */,
+				95EB809BA95DACD3F165746E /* VideoEngine.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7FBEC8837F64C69586E67707 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3F567281CC9DA5D3A20ABB7C /* SharedModels.framework in Frameworks */,
+				125233B7CC1845A385CB6280 /* GamePluginKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		96FC0F0919EE2A6A54F7A2D4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6B0FD884DB5FC2EAFFF1CD8A /* SharedModels.framework in Frameworks */,
+				8036543B10AF2D28ACAF7569 /* StorageEngine.framework in Frameworks */,
+				E2318425557B6514CB332B3D /* MediaIngestion.framework in Frameworks */,
+				4DE4B0B10960EBEF3B0F5B1B /* VideoEngine.framework in Frameworks */,
+				209EAA6A3D614BBCAC9A81C2 /* GamePluginKit.framework in Frameworks */,
+				9045F5A24F4FC4A7DF5429BC /* VisionEngine.framework in Frameworks */,
+				35C6CAA9A4F095B5F6780658 /* EventEngine.framework in Frameworks */,
+				8331CD26AF39665ABEB534BA /* ClipEngine.framework in Frameworks */,
+				073F2C4D8533C3234C06A8E7 /* MediaEngine.framework in Frameworks */,
+				E508E3B254DAAE8854987F64 /* JobEngine.framework in Frameworks */,
+				65C55AD033897224B9F869F0 /* ServerCore.framework in Frameworks */,
+				0E9F16ED7CD42688CED6593D /* Vapor in Frameworks */,
+				E6ECDBFB695796F2D503D518 /* VaporTesting in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAABA5FF9C5C48EB40139595 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0DAB60FB91319E600C1FDB8A /* SharedModels.framework in Frameworks */,
+				25DEFB49FDD4EFCA8C30BFF3 /* StorageEngine.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D70A7228A863C49329B01C42 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F080B490E10962C3A3DBCE0B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		09C3E15708BCD18A4E21C302 /* SharedModels */ = {
+			isa = PBXGroup;
+			children = (
+				4395631EBC0DC3A41F16E1F5 /* Sources/SharedModels/HUDProfile.swift */,
+				1C98C3C47657D15FE3AEC4C9 /* Sources/SharedModels/Highlights.swift */,
+				A328775B7A56115C54A08000 /* Sources/SharedModels/MatchReview.swift */,
+				3F091D0A8593A385CD4CDB5F /* Sources/SharedModels/Models.swift */,
+				38EA35530E5783F5B048603E /* Sources/SharedModels/Montages.swift */,
+				C32E39D5729E4AAEDCC1211D /* Sources/SharedModels/Publishing.swift */,
+			);
+			name = SharedModels;
+			sourceTree = "<group>";
+		};
+		0D5F5D6226AD6AF6A2FFD7DA /* APIClient */ = {
+			isa = PBXGroup;
+			children = (
+				82062A64327530B5C3FD0418 /* Sources/APIClient/APIClient.swift */,
+			);
+			name = APIClient;
+			sourceTree = "<group>";
+		};
+		1E78B559816E575FC0BDB29C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */,
+				7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */,
+				8AFD553F4E58C97EDD55E94F /* APIClient.framework */,
+				AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */,
+				4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */,
+				BA110994C88FE472FE165D47 /* VideoEngine.framework */,
+				9B308A37675BFFDD2784BCCE /* VisionEngine.framework */,
+				BD01AEFEF70D63EF505C52DC /* EventEngine.framework */,
+				56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */,
+				767120AEAC9081E9ED17253B /* MediaEngine.framework */,
+				6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */,
+				6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */,
+				3FA0A9FAC6D2C29D715EDF0F /* ServerCore.framework */,
+				F01E8A1995EDF84429D1DBE4 /* highlighter-server */,
+				602638F63F5C3C6BC410E9CD /* media-analyzer */,
+				B6DABE8A60136DDEF5634983 /* Highlighter.app */,
+				FF068E8FA982BC0B6ED2AC5B /* CoreTests.xctest */,
+				083B577AD34B770A41368CC8 /* ServerTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		246403323E5AEADA7FB3BBDD /* StorageEngine */ = {
+			isa = PBXGroup;
+			children = (
+				4D81134F4224A28D69E51BC0 /* Sources/StorageEngine/LibraryStore.swift */,
+			);
+			name = StorageEngine;
+			sourceTree = "<group>";
+		};
+		2ACF4AA6F9AFE8644800DC47 /* Highlighter */ = {
+			isa = PBXGroup;
+			children = (
+				62C8CB7FC072705FA6675B83 /* Apps/AppleClient/HighlighterApp.swift */,
+				EF1CACE6FD39EC4370BCB374 /* WebUI/dist */,
+			);
+			name = Highlighter;
+			sourceTree = "<group>";
+		};
+		2EB2D8158FC6EF9EB19CB439 = {
+			isa = PBXGroup;
+			children = (
+				5069FBBB30C2B4E600022068 /* Highlighter.icon */,
+				09C3E15708BCD18A4E21C302 /* SharedModels */,
+				6097343A4C8A2DD178476E08 /* DesignTokens */,
+				0D5F5D6226AD6AF6A2FFD7DA /* APIClient */,
+				83A0E496AC437CC92C3CC433 /* GamePluginKit */,
+				246403323E5AEADA7FB3BBDD /* StorageEngine */,
+				F6D351ED988A3A6BB4DD6BBE /* VideoEngine */,
+				4C70CCA278595F7A18D4FD26 /* VisionEngine */,
+				550AB7208E83216ACB21EA04 /* EventEngine */,
+				F56048C9A9276FA817152768 /* ClipEngine */,
+				ACFD14A5B20910585D48D7A3 /* MediaEngine */,
+				DEB6D987D840934A4428FD4A /* MediaIngestion */,
+				3B5DD087AD5A453035CF709D /* JobEngine */,
+				F40D945C9767E53232251E89 /* ServerCore */,
+				A08619829AFFADA22E0FE0A8 /* Server */,
+				49F0D27EED74DA69E4C905C4 /* MediaAnalyzer */,
+				2ACF4AA6F9AFE8644800DC47 /* Highlighter */,
+				49C549597F079A99F1CE0098 /* CoreTests */,
+				9C5D48EAC675E79150BDBE40 /* ServerTests */,
+				1E78B559816E575FC0BDB29C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		3B5DD087AD5A453035CF709D /* JobEngine */ = {
+			isa = PBXGroup;
+			children = (
+				06A979E19DD290D75A2C640D /* Sources/JobEngine/JobWorker.swift */,
+			);
+			name = JobEngine;
+			sourceTree = "<group>";
+		};
+		49C549597F079A99F1CE0098 /* CoreTests */ = {
+			isa = PBXGroup;
+			children = (
+				20111E7F5D91FD5C57CBE1B6 /* Tests/CoreTests/CoreTests.swift */,
+				296B3187DAFCA2334EFBC9AD /* Tests/CoreTests/FinalsPlayTests.swift */,
+			);
+			name = CoreTests;
+			sourceTree = "<group>";
+		};
+		49F0D27EED74DA69E4C905C4 /* MediaAnalyzer */ = {
+			isa = PBXGroup;
+			children = (
+				589A6C3FC5B71A21FFC81E7E /* Sources/MediaAnalyzer/MediaAnalyzer.swift */,
+			);
+			name = MediaAnalyzer;
+			sourceTree = "<group>";
+		};
+		4C70CCA278595F7A18D4FD26 /* VisionEngine */ = {
+			isa = PBXGroup;
+			children = (
+				6E4F2EE675CD09C0C010700A /* Sources/VisionEngine/FrameAnalyzer.swift */,
+				B26BAC7BF581A20B72B8DAF9 /* Sources/VisionEngine/HUDInspector.swift */,
+			);
+			name = VisionEngine;
+			sourceTree = "<group>";
+		};
+		550AB7208E83216ACB21EA04 /* EventEngine */ = {
+			isa = PBXGroup;
+			children = (
+				8A698F75BA5F1C73D1128A20 /* Sources/EventEngine/HighlightScoring.swift */,
+			);
+			name = EventEngine;
+			sourceTree = "<group>";
+		};
+		6097343A4C8A2DD178476E08 /* DesignTokens */ = {
+			isa = PBXGroup;
+			children = (
+				24FCA41119925563C268C740 /* Sources/DesignTokens/DesignTokens.swift */,
+			);
+			name = DesignTokens;
+			sourceTree = "<group>";
+		};
+		83A0E496AC437CC92C3CC433 /* GamePluginKit */ = {
+			isa = PBXGroup;
+			children = (
+				442427369A2A73F00AB6B359 /* Sources/GamePluginKit/GamePlugin.swift */,
+				20674D2E4061B192E4715574 /* Sources/GamePluginKit/TheFinalsHUD.swift */,
+			);
+			name = GamePluginKit;
+			sourceTree = "<group>";
+		};
+		9C5D48EAC675E79150BDBE40 /* ServerTests */ = {
+			isa = PBXGroup;
+			children = (
+				0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */,
+			);
+			name = ServerTests;
+			sourceTree = "<group>";
+		};
+		A08619829AFFADA22E0FE0A8 /* Server */ = {
+			isa = PBXGroup;
+			children = (
+				2563FFDE967508F6DB116E14 /* Sources/Server/Server.swift */,
+			);
+			name = Server;
+			sourceTree = "<group>";
+		};
+		ACFD14A5B20910585D48D7A3 /* MediaEngine */ = {
+			isa = PBXGroup;
+			children = (
+				A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */,
+				BD2C340B56AEC380ABFA90C3 /* Sources/MediaEngine/DailyMontagePipeline.swift */,
+				48254C76E5874BCC432205B3 /* Sources/MediaEngine/DiscordPublisher.swift */,
+				5E745DC0A03075C902D883C2 /* Sources/MediaEngine/DiscordWebhook.swift */,
+				D210835ABF6C7335B176D35F /* Sources/MediaEngine/HighlightPipeline.swift */,
+				15C1E3D3DFB6AD83460076A5 /* Sources/MediaEngine/ImportPipeline.swift */,
+				7C67C3298469D46E54D9592B /* Sources/MediaEngine/StagedReel.swift */,
+			);
+			name = MediaEngine;
+			sourceTree = "<group>";
+		};
+		DEB6D987D840934A4428FD4A /* MediaIngestion */ = {
+			isa = PBXGroup;
+			children = (
+				1ABFAC5536CBAC2666AD0F7D /* Sources/MediaIngestion/FolderNotifications.swift */,
+				E8526504DFB5B405BC464634 /* Sources/MediaIngestion/Ingestion.swift */,
+			);
+			name = MediaIngestion;
+			sourceTree = "<group>";
+		};
+		F40D945C9767E53232251E89 /* ServerCore */ = {
+			isa = PBXGroup;
+			children = (
+				5D66C3243E263D29235CD21D /* Sources/ServerCore/PhoneAccess.swift */,
+				BA3EC0B96022741E5282628E /* Sources/ServerCore/ServerCore.swift */,
+			);
+			name = ServerCore;
+			sourceTree = "<group>";
+		};
+		F56048C9A9276FA817152768 /* ClipEngine */ = {
+			isa = PBXGroup;
+			children = (
+				A43349805DCC1E1CDEC6B0F9 /* Sources/ClipEngine/ClipBuilder.swift */,
+				03ABB7F12DE39179F10BE66A /* Sources/ClipEngine/DailyMontagePlanner.swift */,
+				E26B50E6FBFBB112B7D2F2D3 /* Sources/ClipEngine/FinalsPlayPlanner.swift */,
+			);
+			name = ClipEngine;
+			sourceTree = "<group>";
+		};
+		F6D351ED988A3A6BB4DD6BBE /* VideoEngine */ = {
+			isa = PBXGroup;
+			children = (
+				4743D9455FCAE090A8B99F87 /* Sources/VideoEngine/DiscordAttachment.swift */,
+				6F776F136306DCE44B22A40D /* Sources/VideoEngine/MontageExporter.swift */,
+				C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */,
+				2CD4581FE599D4C600EE0B49 /* Sources/VideoEngine/ReelExporter.swift */,
+				6311794CF887CA55D86F688B /* Sources/VideoEngine/ReelGraphics.swift */,
+				210CC4283E8EAEC5784E3702 /* Sources/VideoEngine/VideoProcessor.swift */,
+			);
+			name = VideoEngine;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		003491F29DB888E987151441 /* ServerCore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CADD1D7E25DEC3A5AE66EC21 /* Build configuration list for PBXNativeTarget "ServerCore" */;
+			buildPhases = (
+				2B567CB457757A4236897C29 /* Sources */,
+				31FFAFB7BC2DC521A308843E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0563FE4C12D75C02B5F204D3 /* PBXTargetDependency */,
+				5310B31A99F9F8EEB6F1BD02 /* PBXTargetDependency */,
+				319E65A2237966C42F1C8656 /* PBXTargetDependency */,
+				823F7CBFECF417B8285C8CB8 /* PBXTargetDependency */,
+				CEAC4A201027D3F749F0A1C8 /* PBXTargetDependency */,
+				EAD67EB91F8B77C5C100E512 /* PBXTargetDependency */,
+				B04C6F95200EBACA783627D9 /* PBXTargetDependency */,
+				06D23D6E3095CFD7289D9B39 /* PBXTargetDependency */,
+			);
+			name = ServerCore;
+			packageProductDependencies = (
+				0E2572EFB975F04CC81621D8 /* Vapor */,
+				D1F7749B20436338DFC43BC8 /* NIOSSL */,
+			);
+			productName = ServerCore;
+			productReference = 3FA0A9FAC6D2C29D715EDF0F /* ServerCore.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		0A1559A377EB094AE6298577 /* CoreTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 620E3839E12281AA1FF3DBA8 /* Build configuration list for PBXNativeTarget "CoreTests" */;
+			buildPhases = (
+				F653DB5612C95B3246AD68F9 /* Sources */,
+				7C3DDC7224623EF72F78844B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				04AF97BB27064A89EF11D815 /* PBXTargetDependency */,
+				0FC60795B71DE3DFDCFDDFF2 /* PBXTargetDependency */,
+				34440CF32EB537BD4AF0738A /* PBXTargetDependency */,
+				C66F0B1F64F80CB0063B4F97 /* PBXTargetDependency */,
+				08DD80F7EDC0E9113B78460C /* PBXTargetDependency */,
+				82481912B51FE894BE50B628 /* PBXTargetDependency */,
+				B2953BDE82B58C09CC1CA9C2 /* PBXTargetDependency */,
+			);
+			name = CoreTests;
+			packageProductDependencies = (
+			);
+			productName = CoreTests;
+			productReference = FF068E8FA982BC0B6ED2AC5B /* CoreTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		3B83AFBE2CC2C7107ABB7D74 /* ClipEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 657CA323C81E6618C4DF403B /* Build configuration list for PBXNativeTarget "ClipEngine" */;
+			buildPhases = (
+				A66C18DDF15EE116FAA7F1DA /* Sources */,
+				728345710D48024DDCED8986 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				79ED791F2A894C1C99803172 /* PBXTargetDependency */,
+				562F5FDBA690F197EA06516B /* PBXTargetDependency */,
+			);
+			name = ClipEngine;
+			packageProductDependencies = (
+			);
+			productName = ClipEngine;
+			productReference = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		6B3C3BD34EA2EEE5AB5390C6 /* ServerTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 448AFA206BFB79FCAF181FC1 /* Build configuration list for PBXNativeTarget "ServerTests" */;
+			buildPhases = (
+				A1908F9649B49C3606A7DEC8 /* Sources */,
+				96FC0F0919EE2A6A54F7A2D4 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E72D94B6EFD5E19D0CD36CB3 /* PBXTargetDependency */,
+			);
+			name = ServerTests;
+			packageProductDependencies = (
+				D16A376BD1AE93C00ADE1DE8 /* Vapor */,
+				066E5831FBAAA7825BEA78A4 /* VaporTesting */,
+			);
+			productName = ServerTests;
+			productReference = 083B577AD34B770A41368CC8 /* ServerTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		6F2EBE8EC94C6145E63E2F4A /* Highlighter */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 243A89142A576EED395C48EA /* Build configuration list for PBXNativeTarget "Highlighter" */;
+			buildPhases = (
+				444F0BFB2FF7AF1FFCC20BF0 /* Sources */,
+				7308F9A4A215FF6D0060AEFF /* Frameworks */,
+				CBFD25C895325A23EA903750 /* Resources */,
+				3A044DD93814029CBCE9C648 /* Embed Server */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2C525DC29E4B9733E4E3D6EF /* PBXTargetDependency */,
+				E0B93323803A4730497D89DB /* PBXTargetDependency */,
+			);
+			name = Highlighter;
+			packageProductDependencies = (
+			);
+			productName = Highlighter;
+			productReference = B6DABE8A60136DDEF5634983 /* Highlighter.app */;
+			productType = "com.apple.product-type.application";
+		};
+		7684C151BF2C661D504E8038 /* MediaIngestion */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D7E166656A4BCCE8DA214ADD /* Build configuration list for PBXNativeTarget "MediaIngestion" */;
+			buildPhases = (
+				9CCD07C163563C751D0C935C /* Sources */,
+				1ABB585CE91C4A60EA488D59 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				861C7A5270116A59157EB94D /* PBXTargetDependency */,
+				C9B84D034A5B231BE6F05BA5 /* PBXTargetDependency */,
+			);
+			name = MediaIngestion;
+			packageProductDependencies = (
+			);
+			productName = MediaIngestion;
+			productReference = 6F8C2BBA1E47EF713724A2B4 /* MediaIngestion.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		78938DE8DA737B640FCC5EA4 /* DesignTokens */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 414B0819011606201C9022CF /* Build configuration list for PBXNativeTarget "DesignTokens" */;
+			buildPhases = (
+				7930A764221CAF47FAAB02E7 /* Sources */,
+				D70A7228A863C49329B01C42 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DesignTokens;
+			packageProductDependencies = (
+			);
+			productName = DesignTokens;
+			productReference = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		7B8545922B5ACBB90698942E /* EventEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 38229057C582DB4EB226B1C0 /* Build configuration list for PBXNativeTarget "EventEngine" */;
+			buildPhases = (
+				A563B1F1988B356BD3319957 /* Sources */,
+				081AA068CBACE8CB2886FA5B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C201C592A09B7554B356FBFD /* PBXTargetDependency */,
+			);
+			name = EventEngine;
+			packageProductDependencies = (
+			);
+			productName = EventEngine;
+			productReference = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		805C4E19AA03CD81C8A4A14E /* VisionEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 47D5F725E69C578E29DCF310 /* Build configuration list for PBXNativeTarget "VisionEngine" */;
+			buildPhases = (
+				111DE2D46A523FA32B0212DD /* Sources */,
+				7FBEC8837F64C69586E67707 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6E64A71C95E30C7432A1CBF0 /* PBXTargetDependency */,
+				567B7045C230583ADAC42E23 /* PBXTargetDependency */,
+			);
+			name = VisionEngine;
+			packageProductDependencies = (
+			);
+			productName = VisionEngine;
+			productReference = 9B308A37675BFFDD2784BCCE /* VisionEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		96D2404D7B555BA4A629DF96 /* APIClient */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 36F5761C751E0547C1585EB9 /* Build configuration list for PBXNativeTarget "APIClient" */;
+			buildPhases = (
+				DFB340036571B42449BCA924 /* Sources */,
+				7ADB26CE578B007EE90F69AF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9E6A86D0487B71E1EA9DCD1E /* PBXTargetDependency */,
+			);
+			name = APIClient;
+			packageProductDependencies = (
+			);
+			productName = APIClient;
+			productReference = 8AFD553F4E58C97EDD55E94F /* APIClient.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		9C26F85881C3391D9316C839 /* StorageEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 41932F0A9D0C610FA291E43F /* Build configuration list for PBXNativeTarget "StorageEngine" */;
+			buildPhases = (
+				F392B1DC51BEC4421B44A84A /* Sources */,
+				32691D5C96B717FDB395D123 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0F588CE10FED28E176F803D5 /* PBXTargetDependency */,
+			);
+			name = StorageEngine;
+			packageProductDependencies = (
+			);
+			productName = StorageEngine;
+			productReference = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		A6306B9C1A9FC09494DAA68C /* GamePluginKit */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4818A6F3137BA8BCC3DB7965 /* Build configuration list for PBXNativeTarget "GamePluginKit" */;
+			buildPhases = (
+				B945BB3D53FDED8FB8F21A52 /* Sources */,
+				6CA432E3AF20579E0264C5F7 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7CD4E31E0AE7166D77A7D01D /* PBXTargetDependency */,
+			);
+			name = GamePluginKit;
+			packageProductDependencies = (
+			);
+			productName = GamePluginKit;
+			productReference = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		CAD8EDE1743806C9C3AFD11E /* MediaAnalyzer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1D5A1CE91FA43B81F59B6AA8 /* Build configuration list for PBXNativeTarget "MediaAnalyzer" */;
+			buildPhases = (
+				C933F1B43ABE463A3021F050 /* Sources */,
+				4A32027D5AA13981B4D00A2A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F071E72C9DD084C682410172 /* PBXTargetDependency */,
+				311890F25B44BDBE54EFBE2D /* PBXTargetDependency */,
+				6312C2F69FAEA0C5F40FA5E7 /* PBXTargetDependency */,
+				D69B9E088106893D9D0D44CF /* PBXTargetDependency */,
+			);
+			name = MediaAnalyzer;
+			packageProductDependencies = (
+			);
+			productName = "media-analyzer";
+			productReference = 602638F63F5C3C6BC410E9CD /* media-analyzer */;
+			productType = "com.apple.product-type.tool";
+		};
+		D68B38E4D4DFD3C5B65DEC85 /* JobEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 31038D96755E47A952F94B7D /* Build configuration list for PBXNativeTarget "JobEngine" */;
+			buildPhases = (
+				1A0903BBFBE5D2F7A7135C6F /* Sources */,
+				BAABA5FF9C5C48EB40139595 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				CC3E820ADBCF3976B9D265E9 /* PBXTargetDependency */,
+				3400F8A0428E2901C97BC58C /* PBXTargetDependency */,
+			);
+			name = JobEngine;
+			packageProductDependencies = (
+			);
+			productName = JobEngine;
+			productReference = 6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		EB3351715A5B5E9F3F118D05 /* Server */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A8743CF13B238B2CB29352CC /* Build configuration list for PBXNativeTarget "Server" */;
+			buildPhases = (
+				BFD60E63DDA0E6E26A8B6EFC /* Sources */,
+				225177C3986438CF7F14DF26 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C4DA7A5853C352CF253E8779 /* PBXTargetDependency */,
+			);
+			name = Server;
+			packageProductDependencies = (
+				58E78A21A94B56EB3146AEA1 /* Vapor */,
+			);
+			productName = "highlighter-server";
+			productReference = F01E8A1995EDF84429D1DBE4 /* highlighter-server */;
+			productType = "com.apple.product-type.tool";
+		};
+		F26FC01C85E2C13D260A2011 /* VideoEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6885622E8FFC187661653C8C /* Build configuration list for PBXNativeTarget "VideoEngine" */;
+			buildPhases = (
+				227D024FF80F4304EBCA87B7 /* Sources */,
+				768BF9A50F60352A88DB5846 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5354ADD37954D378522AC175 /* PBXTargetDependency */,
+			);
+			name = VideoEngine;
+			packageProductDependencies = (
+			);
+			productName = VideoEngine;
+			productReference = BA110994C88FE472FE165D47 /* VideoEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		F2BDCEA75510A23F94780C45 /* MediaEngine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B3D2999BEFD346C0277452F2 /* Build configuration list for PBXNativeTarget "MediaEngine" */;
+			buildPhases = (
+				0F08E9A4239810717FB30F34 /* Sources */,
+				3CFB7C79B7B6A05EB7A0303A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2ED25B8EB24EEF538A053E2B /* PBXTargetDependency */,
+				5691111E414847BF99748546 /* PBXTargetDependency */,
+				71FBB4EE3E9B1BA866333964 /* PBXTargetDependency */,
+				D3E450326A69FF740A278A48 /* PBXTargetDependency */,
+				24D22DD3AF736D9A60F73296 /* PBXTargetDependency */,
+				1F9C74CFD7C261F9201673A5 /* PBXTargetDependency */,
+				95C89EA6F015A3A1E855B087 /* PBXTargetDependency */,
+			);
+			name = MediaEngine;
+			packageProductDependencies = (
+			);
+			productName = MediaEngine;
+			productReference = 767120AEAC9081E9ED17253B /* MediaEngine.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		F5FA131AC5F161B617F52025 /* SharedModels */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 71EDB5DF0F4C196C775A09CF /* Build configuration list for PBXNativeTarget "SharedModels" */;
+			buildPhases = (
+				A7C3E3A0F59A991EE8FC24AA /* Sources */,
+				F080B490E10962C3A3DBCE0B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SharedModels;
+			packageProductDependencies = (
+			);
+			productName = SharedModels;
+			productReference = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F6F4DA8D93E88A08220E03B7 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = NO;
+				LastUpgradeCheck = 2630;
+			};
+			buildConfigurationList = 5D7731714D3E69D68AA8D7ED /* Build configuration list for PBXProject "Highlighter" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 2EB2D8158FC6EF9EB19CB439;
+			packageReferences = (
+				50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */,
+				BCA0B3A33541CF0426216DAA /* XCRemoteSwiftPackageReference "swift-nio-ssl" */,
+			);
+			productRefGroup = 1E78B559816E575FC0BDB29C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F5FA131AC5F161B617F52025 /* SharedModels */,
+				78938DE8DA737B640FCC5EA4 /* DesignTokens */,
+				96D2404D7B555BA4A629DF96 /* APIClient */,
+				A6306B9C1A9FC09494DAA68C /* GamePluginKit */,
+				9C26F85881C3391D9316C839 /* StorageEngine */,
+				F26FC01C85E2C13D260A2011 /* VideoEngine */,
+				805C4E19AA03CD81C8A4A14E /* VisionEngine */,
+				7B8545922B5ACBB90698942E /* EventEngine */,
+				3B83AFBE2CC2C7107ABB7D74 /* ClipEngine */,
+				F2BDCEA75510A23F94780C45 /* MediaEngine */,
+				7684C151BF2C661D504E8038 /* MediaIngestion */,
+				D68B38E4D4DFD3C5B65DEC85 /* JobEngine */,
+				003491F29DB888E987151441 /* ServerCore */,
+				EB3351715A5B5E9F3F118D05 /* Server */,
+				CAD8EDE1743806C9C3AFD11E /* MediaAnalyzer */,
+				6F2EBE8EC94C6145E63E2F4A /* Highlighter */,
+				0A1559A377EB094AE6298577 /* CoreTests */,
+				6B3C3BD34EA2EEE5AB5390C6 /* ServerTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CBFD25C895325A23EA903750 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7D26A4FCF5C5AB2918812406 /* WebUI/dist in Resources */,
+				5069FBBC30C2B4E600022068 /* Highlighter.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0F08E9A4239810717FB30F34 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				85C66F9BB3200E9431F726D9 /* Sources/MediaEngine/ArenyzeMatches.swift in Sources */,
+				1D9A5BEB83D3567D34115A7E /* Sources/MediaEngine/DailyMontagePipeline.swift in Sources */,
+				E133E621804947ECD8DADC9E /* Sources/MediaEngine/DiscordPublisher.swift in Sources */,
+				EA29789348B9485D90527EF9 /* Sources/MediaEngine/DiscordWebhook.swift in Sources */,
+				F1CFE7B49C8EC9644E336DB8 /* Sources/MediaEngine/HighlightPipeline.swift in Sources */,
+				CBD3641D6AB9AB8DFA53D8C6 /* Sources/MediaEngine/ImportPipeline.swift in Sources */,
+				A646BF8F95959DDB0C19463E /* Sources/MediaEngine/StagedReel.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		111DE2D46A523FA32B0212DD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6120946C3133C1619C7B08DB /* Sources/VisionEngine/FrameAnalyzer.swift in Sources */,
+				159DD07F1B23121E115903F3 /* Sources/VisionEngine/HUDInspector.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1A0903BBFBE5D2F7A7135C6F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				439BD98C0084D341D898C2FD /* Sources/JobEngine/JobWorker.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		227D024FF80F4304EBCA87B7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B5BC238A98ED5FE4A2B45007 /* Sources/VideoEngine/DiscordAttachment.swift in Sources */,
+				E995D0C72AB3D066E7E5AE44 /* Sources/VideoEngine/MontageExporter.swift in Sources */,
+				362DA79DDF44BFF93C438D9F /* Sources/VideoEngine/QuietCutAudio.swift in Sources */,
+				182035A8B75CF59D2B3C801E /* Sources/VideoEngine/ReelExporter.swift in Sources */,
+				A1260A895448064B56B097F1 /* Sources/VideoEngine/ReelGraphics.swift in Sources */,
+				0523CE7C2FBDBF686C102842 /* Sources/VideoEngine/VideoProcessor.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2B567CB457757A4236897C29 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0764A7C8EFBDBD85B0C915E5 /* Sources/ServerCore/PhoneAccess.swift in Sources */,
+				5D0B2B04AD6FE35051E24FCE /* Sources/ServerCore/ServerCore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		444F0BFB2FF7AF1FFCC20BF0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4619BABB1076049FDDF24D86 /* Apps/AppleClient/HighlighterApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7930A764221CAF47FAAB02E7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				380DF33687CFA4639EB2B05D /* Sources/DesignTokens/DesignTokens.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9CCD07C163563C751D0C935C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				450CD0CD22739EE30BDD8951 /* Sources/MediaIngestion/FolderNotifications.swift in Sources */,
+				13FB91101E4514BA850654AF /* Sources/MediaIngestion/Ingestion.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1908F9649B49C3606A7DEC8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				30E5F1C7356ACA970D47B751 /* Tests/ServerTests/ServerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A563B1F1988B356BD3319957 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8B2CD803B701303811448D36 /* Sources/EventEngine/HighlightScoring.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A66C18DDF15EE116FAA7F1DA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				99B702D0F1A2A790009703B1 /* Sources/ClipEngine/ClipBuilder.swift in Sources */,
+				B6656A22D97630410A37FE06 /* Sources/ClipEngine/DailyMontagePlanner.swift in Sources */,
+				AB497E7E973B1143A977F539 /* Sources/ClipEngine/FinalsPlayPlanner.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7C3E3A0F59A991EE8FC24AA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				389EA20DAC87DEF746222482 /* Sources/SharedModels/HUDProfile.swift in Sources */,
+				95C308E087EF8669DC5875A0 /* Sources/SharedModels/Highlights.swift in Sources */,
+				54C8094E7BA826DBAED431EE /* Sources/SharedModels/MatchReview.swift in Sources */,
+				6768374BF42E530B9EA4F494 /* Sources/SharedModels/Models.swift in Sources */,
+				16E2865658A2796FADBCC4A4 /* Sources/SharedModels/Montages.swift in Sources */,
+				BC93C47F08CC95DF7C5F362D /* Sources/SharedModels/Publishing.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B945BB3D53FDED8FB8F21A52 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				525ACB39E5A02A909A1086FD /* Sources/GamePluginKit/GamePlugin.swift in Sources */,
+				0FE79C6ED3C39B712DCC7F1F /* Sources/GamePluginKit/TheFinalsHUD.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BFD60E63DDA0E6E26A8B6EFC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1228142209CD2450C2C78459 /* Sources/Server/Server.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C933F1B43ABE463A3021F050 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				98270F5148E4C7504FC09504 /* Sources/MediaAnalyzer/MediaAnalyzer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DFB340036571B42449BCA924 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D197674FAC6CEE0D42FB81E0 /* Sources/APIClient/APIClient.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F392B1DC51BEC4421B44A84A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				023F8F99CF3BA6004EEEAF14 /* Sources/StorageEngine/LibraryStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F653DB5612C95B3246AD68F9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6A1D5A1162706645D0E12D55 /* Tests/CoreTests/CoreTests.swift in Sources */,
+				66CEE7967E226F55A54835A5 /* Tests/CoreTests/FinalsPlayTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		04AF97BB27064A89EF11D815 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9C26F85881C3391D9316C839 /* StorageEngine */;
+			targetProxy = D1E2FCCAB629934CA38B8279 /* PBXContainerItemProxy */;
+		};
+		0563FE4C12D75C02B5F204D3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 45EFB141040F4FCD845F6842 /* PBXContainerItemProxy */;
+		};
+		06D23D6E3095CFD7289D9B39 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7B8545922B5ACBB90698942E /* EventEngine */;
+			targetProxy = B2B07B0D8AF699713B48BF54 /* PBXContainerItemProxy */;
+		};
+		08DD80F7EDC0E9113B78460C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3B83AFBE2CC2C7107ABB7D74 /* ClipEngine */;
+			targetProxy = 823A5E9170683C4A50659FF4 /* PBXContainerItemProxy */;
+		};
+		0F588CE10FED28E176F803D5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = E62F453B06A165EBFDAA65B0 /* PBXContainerItemProxy */;
+		};
+		0FC60795B71DE3DFDCFDDFF2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7684C151BF2C661D504E8038 /* MediaIngestion */;
+			targetProxy = A76F9433A69E9E0832D106C6 /* PBXContainerItemProxy */;
+		};
+		1F9C74CFD7C261F9201673A5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3B83AFBE2CC2C7107ABB7D74 /* ClipEngine */;
+			targetProxy = 6B15E447D3130FC2B92F332A /* PBXContainerItemProxy */;
+		};
+		24D22DD3AF736D9A60F73296 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A6306B9C1A9FC09494DAA68C /* GamePluginKit */;
+			targetProxy = 253C41B65F0D1540189BC7D4 /* PBXContainerItemProxy */;
+		};
+		2C525DC29E4B9733E4E3D6EF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = DDD44FE99716B9A54A272CE2 /* PBXContainerItemProxy */;
+		};
+		2ED25B8EB24EEF538A053E2B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 5679A2105E8111D3F710B8A8 /* PBXContainerItemProxy */;
+		};
+		311890F25B44BDBE54EFBE2D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 805C4E19AA03CD81C8A4A14E /* VisionEngine */;
+			targetProxy = 9F7853B03F8ABF95B34C0A7D /* PBXContainerItemProxy */;
+		};
+		319E65A2237966C42F1C8656 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7684C151BF2C661D504E8038 /* MediaIngestion */;
+			targetProxy = 11D6CC2A83F3098C86BE90D6 /* PBXContainerItemProxy */;
+		};
+		3400F8A0428E2901C97BC58C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9C26F85881C3391D9316C839 /* StorageEngine */;
+			targetProxy = 81AD9EED8FB5D6207DBA2DC2 /* PBXContainerItemProxy */;
+		};
+		34440CF32EB537BD4AF0738A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D68B38E4D4DFD3C5B65DEC85 /* JobEngine */;
+			targetProxy = F2962BAEB3CCDDFC8549A537 /* PBXContainerItemProxy */;
+		};
+		5310B31A99F9F8EEB6F1BD02 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9C26F85881C3391D9316C839 /* StorageEngine */;
+			targetProxy = 55535E1B3F055808BFA15730 /* PBXContainerItemProxy */;
+		};
+		5354ADD37954D378522AC175 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = A217C639564A457DA32F18DD /* PBXContainerItemProxy */;
+		};
+		562F5FDBA690F197EA06516B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7B8545922B5ACBB90698942E /* EventEngine */;
+			targetProxy = 7DE256B5BD80492EEC4EAFD2 /* PBXContainerItemProxy */;
+		};
+		567B7045C230583ADAC42E23 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A6306B9C1A9FC09494DAA68C /* GamePluginKit */;
+			targetProxy = C127615770778C2D6D9CBA28 /* PBXContainerItemProxy */;
+		};
+		5691111E414847BF99748546 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9C26F85881C3391D9316C839 /* StorageEngine */;
+			targetProxy = 4007F0582E6956ADF093AB08 /* PBXContainerItemProxy */;
+		};
+		6312C2F69FAEA0C5F40FA5E7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A6306B9C1A9FC09494DAA68C /* GamePluginKit */;
+			targetProxy = FA34F77E4009D3624411C35D /* PBXContainerItemProxy */;
+		};
+		6E64A71C95E30C7432A1CBF0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 4D399F3510896D53229712D3 /* PBXContainerItemProxy */;
+		};
+		71FBB4EE3E9B1BA866333964 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F26FC01C85E2C13D260A2011 /* VideoEngine */;
+			targetProxy = 6D1E234F0A11EE56DE10A7C7 /* PBXContainerItemProxy */;
+		};
+		79ED791F2A894C1C99803172 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = DE66927A0AFBF8AD54AB5166 /* PBXContainerItemProxy */;
+		};
+		7CD4E31E0AE7166D77A7D01D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = B61BFCBE3E28B9FF259BCB5F /* PBXContainerItemProxy */;
+		};
+		823F7CBFECF417B8285C8CB8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F2BDCEA75510A23F94780C45 /* MediaEngine */;
+			targetProxy = 7B1A310467A8500395150354 /* PBXContainerItemProxy */;
+		};
+		82481912B51FE894BE50B628 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A6306B9C1A9FC09494DAA68C /* GamePluginKit */;
+			targetProxy = 07CE225879F6B1872984C473 /* PBXContainerItemProxy */;
+		};
+		861C7A5270116A59157EB94D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 5147C07E43012A936D8BB072 /* PBXContainerItemProxy */;
+		};
+		95C89EA6F015A3A1E855B087 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7B8545922B5ACBB90698942E /* EventEngine */;
+			targetProxy = 658428F54E6644B3B85705C8 /* PBXContainerItemProxy */;
+		};
+		9E6A86D0487B71E1EA9DCD1E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = C1C2EB4F16D3A33021BB52E5 /* PBXContainerItemProxy */;
+		};
+		B04C6F95200EBACA783627D9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 805C4E19AA03CD81C8A4A14E /* VisionEngine */;
+			targetProxy = 33A552E7EFF1635B1200C08F /* PBXContainerItemProxy */;
+		};
+		B2953BDE82B58C09CC1CA9C2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F26FC01C85E2C13D260A2011 /* VideoEngine */;
+			targetProxy = BF247E23DD324A8C337D8422 /* PBXContainerItemProxy */;
+		};
+		C201C592A09B7554B356FBFD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 675B675548DE1ADAE864AB64 /* PBXContainerItemProxy */;
+		};
+		C4DA7A5853C352CF253E8779 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 003491F29DB888E987151441 /* ServerCore */;
+			targetProxy = 0C5376743EF9FB1D8186D03F /* PBXContainerItemProxy */;
+		};
+		C66F0B1F64F80CB0063B4F97 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7B8545922B5ACBB90698942E /* EventEngine */;
+			targetProxy = 23A45541D970D62CD3F358B5 /* PBXContainerItemProxy */;
+		};
+		C9B84D034A5B231BE6F05BA5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9C26F85881C3391D9316C839 /* StorageEngine */;
+			targetProxy = CF81E8374C3CFBB35E9370B1 /* PBXContainerItemProxy */;
+		};
+		CC3E820ADBCF3976B9D265E9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 5F0CD005DB103B2D722B5EBA /* PBXContainerItemProxy */;
+		};
+		CEAC4A201027D3F749F0A1C8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D68B38E4D4DFD3C5B65DEC85 /* JobEngine */;
+			targetProxy = 05597101D7024D7779092FCF /* PBXContainerItemProxy */;
+		};
+		D3E450326A69FF740A278A48 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 805C4E19AA03CD81C8A4A14E /* VisionEngine */;
+			targetProxy = 3B2246B487D44983FB390AB3 /* PBXContainerItemProxy */;
+		};
+		D69B9E088106893D9D0D44CF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F5FA131AC5F161B617F52025 /* SharedModels */;
+			targetProxy = 34DE55D6D8E143540E36C170 /* PBXContainerItemProxy */;
+		};
+		E0B93323803A4730497D89DB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EB3351715A5B5E9F3F118D05 /* Server */;
+			targetProxy = 6DF4397AD654CEAD6AE13EF8 /* PBXContainerItemProxy */;
+		};
+		E72D94B6EFD5E19D0CD36CB3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 003491F29DB888E987151441 /* ServerCore */;
+			targetProxy = 8A5D9207BC771E6994A738D8 /* PBXContainerItemProxy */;
+		};
+		EAD67EB91F8B77C5C100E512 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F26FC01C85E2C13D260A2011 /* VideoEngine */;
+			targetProxy = F878DC65EDDD33B9B6DACC8D /* PBXContainerItemProxy */;
+		};
+		F071E72C9DD084C682410172 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F26FC01C85E2C13D260A2011 /* VideoEngine */;
+			targetProxy = 6C41194E5DCD7D1A643308B5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0068106AC961299D664B7CB8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.sharedmodels;
+				PRODUCT_NAME = SharedModels;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		09E2D008AA32288FB7FC3D12 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.designtokens;
+				PRODUCT_NAME = DesignTokens;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		11FB3854479EFB08B0929DDC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.eventengine;
+				PRODUCT_NAME = EventEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		12A6711AFABBBFF327236019 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.mediaengine;
+				PRODUCT_NAME = MediaEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		1D8C0C6B1D22EA8C7669B263 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_TESTABILITY = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CSQLite";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		27D0900212EE60F1DCEF0105 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.sharedmodels;
+				PRODUCT_NAME = SharedModels;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		292861786C6EC6D71CE056CC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.eventengine;
+				PRODUCT_NAME = EventEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		29A44F0C75F4F0CAF9CE3C13 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.mediaengine;
+				PRODUCT_NAME = MediaEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		29D95920CAB53F26FC0BACE7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.storageengine;
+				PRODUCT_NAME = StorageEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		321880E53986A9D61FD87DD5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.servertests;
+				PRODUCT_NAME = ServerTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		3797DD491C7B210E79B60DFA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.jobengine;
+				PRODUCT_NAME = JobEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		39C608DB415B2AE2510C0F23 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.coretests;
+				PRODUCT_NAME = CoreTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		3F2CE19C459719E2F31B6DD2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.gamepluginkit;
+				PRODUCT_NAME = GamePluginKit;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		42568BCD0F96D010C9AFBFE7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.jobengine;
+				PRODUCT_NAME = JobEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		4AE04A268646860C04C3BD54 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.server;
+				PRODUCT_NAME = "highlighter-server";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		4FB21C6BEBF61AB7ED52AA9C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.clipengine;
+				PRODUCT_NAME = ClipEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		68536E562DE4A1F5270B376E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.apiclient;
+				PRODUCT_NAME = APIClient;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		6DA8CCC7EB5A3F9CA17D5CA4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.coretests;
+				PRODUCT_NAME = CoreTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		6FE35462246D9532FFE42A7B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0.0;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.highlighter;
+				PRODUCT_NAME = Highlighter;
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		714187E18804494174FC8ED7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.apiclient;
+				PRODUCT_NAME = APIClient;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		7501986E82C3B57B4EB2219E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.mediaanalyzer;
+				PRODUCT_NAME = "media-analyzer";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		773C1783660918C258E386DD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.servercore;
+				PRODUCT_NAME = ServerCore;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		947669684411E00F1A73BA0D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.server;
+				PRODUCT_NAME = "highlighter-server";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		9DAE7FA334FE40D528BA4FE7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.gamepluginkit;
+				PRODUCT_NAME = GamePluginKit;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		A2FB9EA44D2BF6418093296E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.mediaanalyzer;
+				PRODUCT_NAME = "media-analyzer";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		A43F30A4CB16B71066753E04 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.visionengine;
+				PRODUCT_NAME = VisionEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		A71D479D2F3B15AE02A0C341 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0.0;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.highlighter;
+				PRODUCT_NAME = Highlighter;
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		BFD315016DE16320F7E2120C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CSQLite";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		C788063C9D4CDD1A1891AE3D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.clipengine;
+				PRODUCT_NAME = ClipEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		D7D01FA65DEF91F823DFA2CB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.videoengine;
+				PRODUCT_NAME = VideoEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		D91DED17244CE68D0AA16E20 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.servertests;
+				PRODUCT_NAME = ServerTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		DA0497F5E54B6A51A7243BF9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.storageengine;
+				PRODUCT_NAME = StorageEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		E76E6BD9D55BA310B1910C13 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.visionengine;
+				PRODUCT_NAME = VisionEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		F199A270C782E118C73A4DEF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.videoengine;
+				PRODUCT_NAME = VideoEngine;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		F32F56D2D2DA25A1ED303D95 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.mediaingestion;
+				PRODUCT_NAME = MediaIngestion;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		F7EA274E15754DB9435CAC5A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.servercore;
+				PRODUCT_NAME = ServerCore;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		FC455818EF41514659D1901F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.designtokens;
+				PRODUCT_NAME = DesignTokens;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		FFB4811183D312BC69D7AC88 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = local.highlighter.mediaingestion;
+				PRODUCT_NAME = MediaIngestion;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1D5A1CE91FA43B81F59B6AA8 /* Build configuration list for PBXNativeTarget "MediaAnalyzer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7501986E82C3B57B4EB2219E /* Debug */,
+				A2FB9EA44D2BF6418093296E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		243A89142A576EED395C48EA /* Build configuration list for PBXNativeTarget "Highlighter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6FE35462246D9532FFE42A7B /* Debug */,
+				A71D479D2F3B15AE02A0C341 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		31038D96755E47A952F94B7D /* Build configuration list for PBXNativeTarget "JobEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3797DD491C7B210E79B60DFA /* Debug */,
+				42568BCD0F96D010C9AFBFE7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		36F5761C751E0547C1585EB9 /* Build configuration list for PBXNativeTarget "APIClient" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				714187E18804494174FC8ED7 /* Debug */,
+				68536E562DE4A1F5270B376E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		38229057C582DB4EB226B1C0 /* Build configuration list for PBXNativeTarget "EventEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				292861786C6EC6D71CE056CC /* Debug */,
+				11FB3854479EFB08B0929DDC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		414B0819011606201C9022CF /* Build configuration list for PBXNativeTarget "DesignTokens" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FC455818EF41514659D1901F /* Debug */,
+				09E2D008AA32288FB7FC3D12 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		41932F0A9D0C610FA291E43F /* Build configuration list for PBXNativeTarget "StorageEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA0497F5E54B6A51A7243BF9 /* Debug */,
+				29D95920CAB53F26FC0BACE7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		448AFA206BFB79FCAF181FC1 /* Build configuration list for PBXNativeTarget "ServerTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				321880E53986A9D61FD87DD5 /* Debug */,
+				D91DED17244CE68D0AA16E20 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		47D5F725E69C578E29DCF310 /* Build configuration list for PBXNativeTarget "VisionEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A43F30A4CB16B71066753E04 /* Debug */,
+				E76E6BD9D55BA310B1910C13 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4818A6F3137BA8BCC3DB7965 /* Build configuration list for PBXNativeTarget "GamePluginKit" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3F2CE19C459719E2F31B6DD2 /* Debug */,
+				9DAE7FA334FE40D528BA4FE7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5D7731714D3E69D68AA8D7ED /* Build configuration list for PBXProject "Highlighter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BFD315016DE16320F7E2120C /* Debug */,
+				1D8C0C6B1D22EA8C7669B263 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		620E3839E12281AA1FF3DBA8 /* Build configuration list for PBXNativeTarget "CoreTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				39C608DB415B2AE2510C0F23 /* Debug */,
+				6DA8CCC7EB5A3F9CA17D5CA4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		657CA323C81E6618C4DF403B /* Build configuration list for PBXNativeTarget "ClipEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FB21C6BEBF61AB7ED52AA9C /* Debug */,
+				C788063C9D4CDD1A1891AE3D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6885622E8FFC187661653C8C /* Build configuration list for PBXNativeTarget "VideoEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F199A270C782E118C73A4DEF /* Debug */,
+				D7D01FA65DEF91F823DFA2CB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		71EDB5DF0F4C196C775A09CF /* Build configuration list for PBXNativeTarget "SharedModels" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0068106AC961299D664B7CB8 /* Debug */,
+				27D0900212EE60F1DCEF0105 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A8743CF13B238B2CB29352CC /* Build configuration list for PBXNativeTarget "Server" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4AE04A268646860C04C3BD54 /* Debug */,
+				947669684411E00F1A73BA0D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B3D2999BEFD346C0277452F2 /* Build configuration list for PBXNativeTarget "MediaEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				12A6711AFABBBFF327236019 /* Debug */,
+				29A44F0C75F4F0CAF9CE3C13 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CADD1D7E25DEC3A5AE66EC21 /* Build configuration list for PBXNativeTarget "ServerCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				773C1783660918C258E386DD /* Debug */,
+				F7EA274E15754DB9435CAC5A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D7E166656A4BCCE8DA214ADD /* Build configuration list for PBXNativeTarget "MediaIngestion" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FFB4811183D312BC69D7AC88 /* Debug */,
+				F32F56D2D2DA25A1ED303D95 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/vapor/vapor.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 4.121.0;
+			};
+		};
+		BCA0B3A33541CF0426216DAA /* XCRemoteSwiftPackageReference "swift-nio-ssl" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-nio-ssl.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.37.8;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		066E5831FBAAA7825BEA78A4 /* VaporTesting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */;
+			productName = VaporTesting;
+		};
+		0E2572EFB975F04CC81621D8 /* Vapor */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */;
+			productName = Vapor;
+		};
+		58E78A21A94B56EB3146AEA1 /* Vapor */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */;
+			productName = Vapor;
+		};
+		D16A376BD1AE93C00ADE1DE8 /* Vapor */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */;
+			productName = Vapor;
+		};
+		D1F7749B20436338DFC43BC8 /* NIOSSL */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BCA0B3A33541CF0426216DAA /* XCRemoteSwiftPackageReference "swift-nio-ssl" */;
+			productName = NIOSSL;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F6F4DA8D93E88A08220E03B7 /* Project object */;
+}

@@ -1,0 +1,12 @@
+{
+  "host": "127.0.0.1",
+  "port": 8797,
+  "storagePath": "./var",
+  "webRoot": "./WebUI/dist",
+  "watchedFolders": [],
+  "stabilitySeconds": 30,
+  "scanIntervalSeconds": 15,
+  "automaticHighlights": true,
+  "ffprobePath": "/opt/homebrew/bin/ffprobe",
+  "ffmpegPath": "/opt/homebrew/bin/ffmpeg"
+}

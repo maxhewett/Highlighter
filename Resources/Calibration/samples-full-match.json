@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "recordings": [
+    {
+      "relativePath": "Full Games/THE FINALS_replay_2026.10.25-21.29.mp4",
+      "sha256": "bfcb01ba9dbbc454c244825d6de11fe9ccf5c8ca80b6fc40cb765b84c1aed88c",
+      "durationSeconds": 900.063,
+      "profile": null,
+      "annotations": [
+        {
+          "type": "hudCue",
+          "kind": "centerTeamWipeBanner",
+          "timestampSeconds": 113.899,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "TEAM WIPE BONUS and earned points are visible below center."
+        },
+        {
+          "type": "hudCue",
+          "kind": "revivePrompt",
+          "timestampSeconds": 251.898,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "A REVIVE label marks a downed teammate. The HUD shows the available interaction."
+        },
+        {
+          "type": "hudCue",
+          "kind": "revivePrompt",
+          "timestampSeconds": 252.598,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "The same revive marker is visible as the player fires. A completed revive reward is absent."
+        },
+        {
+          "type": "hudCue",
+          "kind": "centerEliminationBanner",
+          "timestampSeconds": 883.446,
+          "perspective": "unknown",
+          "player": null,
+          "notes": "The center HUD shows ELIMINATED over the gameplay near the cashout marker."
+        }
+      ]
+    }
+  ]
+}

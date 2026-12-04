@@ -1,0 +1,17 @@
+.build/
+.swiftpm/
+.DS_Store
+WebUI/node_modules/
+WebUI/dist/
+var/
+Configuration/local.json
+*.sqlite*
+*.log
+Samples/
+*.xcuserstate
+xcuserdata/
+WebUI/*.tsbuildinfo
+
+Transfer/
+Apps/AppleClient/Highlighter.icns
+Documentation/ResumePrompt.txt

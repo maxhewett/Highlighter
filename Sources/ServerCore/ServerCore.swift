@@ -1,0 +1,507 @@
+import Foundation
+import Vapor
+import SharedModels
+import StorageEngine
+import MediaIngestion
+import MediaEngine
+import JobEngine
+import VideoEngine
+import VisionEngine
+
+extension Recording: @retroactive Content {}
+extension PersistentJob: @retroactive Content {}
+extension LibrarySnapshot: @retroactive Content {}
+extension ServerStatus: @retroactive Content {}
+extension WatchedFolder: @retroactive Content {}
+extension AddWatchedFolder: @retroactive Content {}
+extension FolderMonitor: @retroactive Content {}
+extension HardwareCapabilities: @retroactive Content {}
+extension ReelReport: @retroactive Content {}
+extension MontageReport: @retroactive Content {}
+extension DailyMontageRequest: @retroactive Content {}
+extension DiscordSettingsUpdate: @retroactive Content {}
+extension DiscordStatus: @retroactive Content {}
+extension DiscordDelivery: @retroactive Content {}
+extension DiscordWebhookConnection: @retroactive Content {}
+extension HUDProfile: @retroactive Content {}
+extension HUDInspectionRequest: @retroactive Content {}
+extension HUDInspection: @retroactive Content {}
+extension MatchReview: @retroactive Content {}
+extension MatchSnapshot: @retroactive Content {}
+extension MatchCandidate: @retroactive Content {}
+extension RankedPlayerSnapshot: @retroactive Content {}
+
+private struct ReelRequest: Content {
+    let range: ScanRange?
+    let analysisSourceID: UUID?
+}
+private struct FolderPauseRequest: Content { let paused: Bool }
+private struct MatchLookupRequest: Content { let embarkID: String }
+private struct RecordingTitleRequest: Content { let title: String }
+private struct DiscordCheckRequest: Content { let webhook: String? }
+private struct HUDProfiles: Content {
+    let reference: HUDProfile
+    let drafts: [HUDProfile]
+}
+
+private struct AccessMiddleware: AsyncMiddleware {
+    let phone: PhoneAccess?
+
+    public func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+        let host = request.headers.first(name: .host)?.lowercased() ?? ""
+        let origin = request.headers.first(name: .origin)
+        if let phone {
+            guard host == "\(phone.settings.address):\(phone.settings.port)" else {
+                throw Abort(.forbidden, reason: "Use the configured phone address.")
+            }
+            let isRead = [.GET, .HEAD].contains(request.method)
+            guard origin == phone.settings.url || (origin == nil && isRead) else {
+                throw Abort(.forbidden, reason: "Same-origin access required.")
+            }
+            if let sessions = phone.sessions {
+                let signIn = request.method == .POST && request.url.path == "/phone/sign-in"
+                let publicBrand = isRead && ["/brand/wordmark.png", "/brand/icon.png"].contains(request.url.path)
+                if !signIn, !publicBrand, !(await sessions.contains(PhoneAccess.token(request))) {
+                    if request.method == .GET, request.url.path == "/" {
+                        return headers(PhoneAccess.signInPage())
+                    }
+                    throw Abort(.unauthorized, reason: "Sign in to Highlighter.")
+                }
+            } else if let peer = request.remoteAddress?.ipAddress, !PhoneAccessConfiguration.isPrivateIPv4(peer) {
+                throw Abort(.forbidden, reason: "Phone access without an access code requires a private LAN connection.")
+            }
+        } else {
+            let local = ["localhost", "127.0.0.1", "[::1]"]
+            guard local.contains(host) || local.contains(where: { host.hasPrefix($0 + ":") }) else {
+                throw Abort(.forbidden, reason: "Local Host required.")
+            }
+            if let peer = request.remoteAddress?.ipAddress, peer != "127.0.0.1", peer != "::1" {
+                throw Abort(.forbidden, reason: "Local connection required.")
+            }
+            guard origin == nil || origin == "http://" + host || origin == "https://" + host else {
+                throw Abort(.forbidden, reason: "Cross-origin access denied.")
+            }
+        }
+        return headers(try await next.respond(to: request))
+    }
+
+    private func headers(_ response: Response) -> Response {
+        let socket = phone.map { "\($0.sessions == nil ? "ws" : "wss")://\($0.settings.address):\($0.settings.port)" }
+            ?? "ws://localhost:* ws://127.0.0.1:*"
+        response.headers.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
+        response.headers.replaceOrAdd(name: "Referrer-Policy", value: "same-origin")
+        response.headers.replaceOrAdd(name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' \(socket); style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if phone != nil { response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store") }
+        return response
+    }
+}
+actor ChangeHub {
+    private struct Connection {
+        let socket: WebSocket
+        let authorized: @Sendable () async -> Bool
+    }
+    private var sockets: [UUID: Connection] = [:]
+    private var closing = false
+
+    func add(_ socket: WebSocket, authorized: @escaping @Sendable () async -> Bool) async {
+        let allowed = await authorized()
+        guard !closing, allowed else {
+            socket.close(promise: nil)
+            return
+        }
+        let id = UUID(); sockets[id] = Connection(socket: socket, authorized: authorized)
+        socket.onClose.whenComplete { _ in Task { await self.remove(id) } }
+    }
+    private func remove(_ id: UUID) { sockets[id] = nil }
+    func broadcast() async {
+        let data = try? JSONCoding.encoder().encode(LibraryChange())
+        let message = String(decoding: data ?? Data(), as: UTF8.self)
+        for (id, connection) in sockets {
+            let allowed = await connection.authorized()
+            if connection.socket.isClosed || !allowed {
+                sockets[id] = nil
+                try? await connection.socket.close()
+            } else {
+                try? await connection.socket.send(message)
+            }
+        }
+    }
+
+    func close() async {
+        closing = true
+        let connected = sockets.values
+        sockets.removeAll()
+        for connection in connected { try? await connection.socket.close() }
+    }
+}
+private struct ChangeHubKey: StorageKey {
+    typealias Value = ChangeHub
+}
+private struct ChangeHubLifecycle: LifecycleHandler {
+    let hub: ChangeHub
+    func shutdownAsync(_ application: Application) async {
+        await hub.close()
+    }
+}
+/// Normalize a single inclusive byte range before delegating the file stream to Vapor.
+/// This clamps overlong ends/suffixes and returns RFC 9110's 416 for unsatisfied ranges.
+private func prepareRange(_ request: Request, size: Int64, modified: Double) throws -> Response? {
+    guard let raw = request.headers.first(name: .range) else { return nil }
+    if let validator = request.headers.first(name: "If-Range"), validator != "\"\(Int64(modified))-\(size)\"" {
+        request.headers.remove(name: .range); return nil
+    }
+    let parts = raw.split(separator: "=", omittingEmptySubsequences: false)
+    guard parts.count == 2 else { throw Abort(.badRequest, reason: "Malformed Range header") }
+    guard parts[0].lowercased() == "bytes", !parts[1].contains(",") else {
+        // Multiple ranges and other units are ignored; multipart byte responses are not implemented.
+        request.headers.remove(name: .range); return nil
+    }
+    let bounds = parts[1].split(separator: "-", omittingEmptySubsequences: false)
+    guard bounds.count == 2 else { throw Abort(.badRequest, reason: "Malformed byte range") }
+    func number(_ value: Substring) throws -> Int64? {
+        guard !value.isEmpty else { return nil }
+        guard value.utf8.allSatisfy({ (48...57).contains($0) }), let parsed = Int64(value) else { throw Abort(.badRequest, reason: "Invalid range offset") }
+        return parsed
+    }
+    let first = try number(bounds[0]), last = try number(bounds[1])
+    guard first != nil || last != nil else { throw Abort(.badRequest, reason: "Empty byte range") }
+    let start: Int64, end: Int64
+    if let first { start = first; end = min(last ?? (size - 1), size - 1) }
+    else { start = max(0, size - (last ?? 0)); end = size - 1 }
+    guard size > 0, start < size, start <= end else {
+        return Response(status: .rangeNotSatisfiable, headers: ["Content-Range": "bytes */\(size)", "Accept-Ranges": "bytes", "Cache-Control": "private, no-store"])
+    }
+    request.headers.range = HTTPHeaders.Range(unit: .bytes, ranges: [.within(start: Int(start), end: Int(end))])
+    return nil
+}
+
+private func streamExport(_ req: Request, storagePath: String, id: UUID, size expectedSize: Int64,
+                          downloadName: String) async throws -> Response {
+    let exports = URL(fileURLWithPath: storagePath).appendingPathComponent("exports")
+    let path = exports.appendingPathComponent(ReelReport.filename(jobID: id))
+    guard MediaPaths.contained(path.path, root: exports.path),
+          let (size, modified) = try? MediaPaths.signature(path), size == expectedSize else { throw Abort(.notFound) }
+    if let response = try prepareRange(req, size: size, modified: modified) { return response }
+    let response = try await req.fileio.asyncStreamFile(at: path.path)
+    response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+    if req.query[Bool.self, at: "download"] == true {
+        let safe = String(downloadName.prefix(128).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") ? $0 : "-" })
+        response.headers.replaceOrAdd(name: .contentDisposition, value: "attachment; filename=\"\(safe).mp4\"")
+    }
+    return response
+}
+
+private func highlightName(recording: Recording?, report: ReelReport) -> String {
+    func component(_ label: String?, limit: Int) -> String? {
+        guard let label else { return nil }
+        let words = label.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased().split { !$0.isASCII || !($0.isLetter || $0.isNumber) }
+        let safe = String(words.joined(separator: "-").prefix(limit)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return safe.isEmpty ? nil : safe
+    }
+    let date = ISO8601DateFormatter()
+    date.formatOptions = [.withFullDate]
+    date.timeZone = .current
+    let identity = report.identity ?? recording.map { ReelIdentity(recording: $0, cues: report.cues, segments: report.segments) }
+    let count = report.segments.count
+    let components: [String?] = [
+        recording.map { date.string(from: $0.recordedAt) },
+        component(identity?.mode, limit: 36) ?? "the-finals",
+        component(identity?.headline, limit: 36) ?? "highlights",
+        count == 1 ? "1-play" : "\(count)-plays",
+        String(report.jobID.uuidString.prefix(8)).lowercased(),
+    ]
+    return components.compactMap { $0 }.joined(separator: "-")
+}
+
+public func configure(_ app: Application, configuration c: ServerConfiguration, store: LibraryStore, ingestor: FolderIngestor,
+                      worker: JobWorker, discord: DiscordPublisher? = nil, phone: PhoneAccess? = nil,
+                      phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
+                      matchLookup: ArenyzeMatches? = nil) throws {
+    try c.validate()
+    ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
+    ContentConfiguration.global.use(decoder: JSONCoding.decoder(), for: .json)
+    app.http.server.configuration.hostname = phone?.settings.address ?? c.host
+    app.http.server.configuration.port = phone?.settings.port ?? c.port
+    app.http.server.configuration.tlsConfiguration = phone?.tls
+    app.routes.defaultMaxBodySize = "16kb"
+    app.middleware.use(AccessMiddleware(phone: phone))
+    app.middleware.use(FileMiddleware(publicDirectory: URL(fileURLWithPath: c.webRoot).standardizedFileURL.path))
+    phone?.registerAuthentication(on: app)
+    let changes = ChangeHub()
+    app.storage[ChangeHubKey.self] = changes
+    app.lifecycle.use(ChangeHubLifecycle(hub: changes))
+    let api = app.grouped("api", "v1")
+    let canManage = phone == nil || phone?.sessions != nil
+    @Sendable func requireManagementAccess() throws {
+        guard canManage else { throw Abort(.forbidden, reason: "Open Highlighter on the Mac or enable the phone access code to manage this setting.") }
+    }
+    api.get("status") { _ in ServerStatus(localOnly: phone == nil, phoneURL: phoneURL) }
+    api.get("capabilities") { _ async in await Task.detached(priority: .utility) { HardwareCapabilities.current() }.value }
+    api.get("library") { _ async throws -> LibrarySnapshot in
+        let recordings = try await store.recordings(); let jobs = try await store.jobs(); let errors = await ingestor.errors
+        return try await LibrarySnapshot(recordings: recordings, jobs: jobs, folders: ingestor.folders(), scanErrors: errors)
+    }
+    api.get("recordings") { _ async throws in try await store.recordings() }
+    api.get("jobs") { _ async throws in try await store.jobs() }
+    api.get("folders") { _ async throws in try await ingestor.folders() }
+    api.get("folders", "monitor") { _ async throws in
+        try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
+                                scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
+    }
+    api.post("folders") { req async throws -> WatchedFolder in
+        try requireManagementAccess()
+        let input = try req.content.decode(AddWatchedFolder.self)
+        do { return try await ingestor.add(input) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.post("folders", ":folder", "pause") { req async throws -> FolderMonitor in
+        try requireManagementAccess()
+        guard let folder = req.parameters.get("folder") else { throw Abort(.badRequest) }
+        let input = try req.content.decode(FolderPauseRequest.self)
+        do {
+            try await ingestor.setPaused(folder, paused: input.paused)
+            return try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
+                                           scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
+        } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+    }
+    api.post("scan") { _ async throws -> ServerStatus in
+        try requireManagementAccess()
+        await ingestor.scan()
+        return ServerStatus()
+    }
+    @Sendable func id(_ req: Request) throws -> UUID { guard let text = req.parameters.get("id"), let id = UUID(uuidString: text) else { throw Abort(.badRequest, reason: "Invalid UUID") }; return id }
+    @Sendable func matchRecording(_ req: Request) async throws -> Recording {
+        guard let recording = try await store.recording(id(req)) else { throw Abort(.notFound) }
+        guard recording.state == .ready, recording.game == "the-finals" else {
+            throw Abort(.conflict, reason: "Match review requires a ready THE FINALS recording.")
+        }
+        return recording
+    }
+    let match = api.grouped("recordings", ":id", "match")
+    match.get { req async throws -> MatchReview in
+        let recording = try await matchRecording(req)
+        return try await MatchReview(clock: RecordingMatchClock(recording: recording),
+                                     linkedMatch: store.recordingMatch(recording.id), lookupAvailable: canManage && matchLookup != nil)
+    }
+    match.put { req async throws -> MatchSnapshot in
+        let recording = try await matchRecording(req)
+        let input = try req.content.decode(MatchSnapshot.self)
+        do { return try await store.linkMatch(input, to: recording.id) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    match.delete { req async throws -> MatchReview in
+        let recording = try await matchRecording(req)
+        try await store.unlinkMatch(from: recording.id)
+        return MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil,
+                           lookupAvailable: canManage && matchLookup != nil)
+    }
+    match.post("lookup") { req async throws -> [MatchCandidate] in
+        try requireManagementAccess()
+        let recording = try await matchRecording(req)
+        guard let matchLookup else { throw Abort(.serviceUnavailable, reason: "Set the Arenyze API key on the Mac to enable lookup.") }
+        let input = try req.content.decode(MatchLookupRequest.self)
+        do {
+            let matches = try await matchLookup.recent(for: input.embarkID)
+            return MatchCandidate.ranked(matches, using: RecordingMatchClock(recording: recording))
+        } catch PlatformError.invalid(let reason) {
+            throw Abort(.badRequest, reason: reason)
+        } catch ArenyzeMatches.LookupError.unauthorized {
+            throw Abort(.badGateway, reason: "Arenyze rejected the configured API key.")
+        } catch ArenyzeMatches.LookupError.quota {
+            throw Abort(.tooManyRequests, reason: "Arenyze reached its request limit. Try again later.")
+        } catch ArenyzeMatches.LookupError.busy {
+            throw Abort(.conflict, reason: "A match lookup is already in progress.")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw Abort(.badGateway, reason: "Arenyze match history couldn't be read. Try again later.")
+        }
+    }
+    let calibration = api.grouped("calibration")
+    calibration.get("profiles") { _ async throws -> HUDProfiles in
+        try await HUDProfiles(reference: HUDInspector.referenceProfile, drafts: store.hudProfiles())
+    }
+    calibration.post("profiles") { req async throws -> HUDProfile in
+        let profile = try req.content.decode(HUDProfile.self)
+        do { try await store.saveHUDProfile(profile) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        return profile
+    }
+    calibration.post("profiles", "validate") { req throws -> HUDProfile in
+        let profile = try req.content.decode(HUDProfile.self)
+        do { try profile.validateDraft() }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        return profile
+    }
+    calibration.post("recordings", ":id", "inspect") { req async throws -> HUDInspection in
+        guard let recording = try await store.recording(id(req)) else { throw Abort(.notFound) }
+        guard recording.state == .ready, let metadata = recording.metadata else {
+            throw Abort(.conflict, reason: "Wait for this recording to finish importing.")
+        }
+        let input = try req.content.decode(HUDInspectionRequest.self)
+        guard input.time.isFinite, input.time >= 0, input.time < metadata.duration else {
+            throw Abort(.badRequest, reason: "Choose a time within the recording.")
+        }
+        do {
+            try HUDProfile(languages: input.languages ?? ["en-US"], regions: input.region.map { [$0] } ?? []).validateDraft()
+        } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        let url: URL
+        do { url = try await MediaPaths.authorized(recording, folders: ingestor.folders()) }
+        catch { throw Abort(.conflict, reason: error.localizedDescription) }
+        do { return try await inspector.inspect(input, at: url) }
+        catch HUDInspector.InspectionError.busy {
+            throw Abort(.tooManyRequests, reason: "Another frame is loading. Try again in a moment.")
+        } catch PlatformError.invalid(let reason) {
+            throw Abort(.badRequest, reason: reason)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            req.logger.warning("Calibration frame failed: \(error.localizedDescription)")
+            throw Abort(.unprocessableEntity, reason: "This frame could not be decoded or read. Try a nearby time or another recording.")
+        }
+    }
+    api.get("recordings", ":id") { req async throws -> Recording in guard let r = try await store.recording(id(req)) else { throw Abort(.notFound) }; return r }
+    api.put("recordings", ":id", "title") { req async throws -> Recording in
+        let input = try req.content.decode(RecordingTitleRequest.self)
+        do { return try await store.setRecordingTitle(id(req), title: input.title) }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.put("recordings", ":id", "ranked-players") { req async throws -> Recording in
+        let input = try req.content.decode(RankedPlayerSnapshot.self)
+        do { return try await store.updateRankedPlayer(id(req), snapshot: input) }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.delete("recordings", ":id", "ranked-players") { req async throws -> Recording in
+        guard let name = req.query[String.self, at: "name"] else { throw Abort(.badRequest) }
+        do { return try await store.updateRankedPlayer(id(req), snapshot: nil, removingName: name) }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.post("recordings", ":id", "favorite") { req async throws -> Recording in
+        guard let value = req.query[Bool.self, at: "value"] else { throw Abort(.badRequest) }; return try await store.setFavorite(id(req), value: value)
+    }
+    api.get("recordings", ":id", "stream") { req async throws -> Response in
+        guard let recording = try await store.recording(id(req)) else { throw Abort(.notFound) }
+        let path: String
+        do {
+            path = try await MediaPaths.authorized(recording, folders: ingestor.folders()).path
+        } catch { throw Abort(.conflict, reason: error.localizedDescription) }
+        if let response = try prepareRange(req, size: recording.fileSize, modified: recording.sourceModified) { return response }
+        // Stream bounded chunks without buffering the entire original.
+        let response = try await req.fileio.asyncStreamFile(at: path)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        return response
+    }
+    api.get("recordings", ":id", "thumbnail") { req async throws -> Response in
+        guard let r = try await store.recording(id(req)), r.thumbnail else { throw Abort(.notFound) }
+        return try await req.fileio.asyncStreamFile(at: URL(fileURLWithPath: c.storagePath).appendingPathComponent("thumbnails/\(r.id.uuidString).jpg").path)
+    }
+    api.post("recordings", ":id", "reels") { req async throws -> PersistentJob in
+        let recordingID = try id(req)
+        guard let recording = try await store.recording(recordingID) else { throw Abort(.notFound) }
+        do { _ = try await MediaPaths.authorized(recording, folders: ingestor.folders()) }
+        catch { throw Abort(.conflict, reason: error.localizedDescription) }
+        let input = req.body.data?.readableBytes ?? 0 > 0 ? try req.content.decode(ReelRequest.self) : nil
+        do { return try await store.enqueueReel(recordingID: recordingID, range: input?.range, analysisSourceID: input?.analysisSourceID) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.get("reels", ":id") { req async throws -> ReelReport in
+        guard let reel = try await store.reel(id(req)) else { throw Abort(.notFound) }
+        return reel
+    }
+    api.get("reels", ":id", "poster") { req async throws -> Response in
+        let reelID = try id(req)
+        guard try await store.reel(reelID)?.posterTime != nil else { throw Abort(.notFound) }
+        let root = URL(fileURLWithPath: c.storagePath).appendingPathComponent("reel-posters")
+        let poster = root.appendingPathComponent(reelID.uuidString + ".jpg")
+        guard MediaPaths.contained(poster.path, root: root.path),
+              let (size, _) = try? MediaPaths.signature(poster), size > 0 else { throw Abort(.notFound) }
+        return try await req.fileio.asyncStreamFile(at: poster.path)
+    }
+    api.get("reels", ":id", "video") { req async throws -> Response in
+        let reelID = try id(req)
+        guard let report = try await store.reel(reelID), let artifact = report.artifact else { throw Abort(.notFound) }
+        let recording = try await store.recording(report.recordingID)
+        return try await streamExport(req, storagePath: c.storagePath, id: reelID,
+                                      size: artifact.fileSize, downloadName: highlightName(recording: recording, report: report))
+    }
+    api.post("montages") { req async throws -> PersistentJob in
+        let input = try req.content.decode(DailyMontageRequest.self)
+        do { return try await DailyMontagePipeline.enqueue(input, in: store) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.get("montages", ":id") { req async throws -> MontageReport in
+        guard let report = try await store.montage(id(req)) else { throw Abort(.notFound) }
+        return report
+    }
+    api.get("montages", ":id", "video") { req async throws -> Response in
+        let montageID = try id(req)
+        guard let report = try await store.montage(montageID) else { throw Abort(.notFound) }
+        return try await streamExport(req, storagePath: c.storagePath, id: montageID,
+                                      size: report.artifact.fileSize, downloadName: "daily-highlights-" + report.plan.request.day)
+    }
+    if let discord {
+        let publishing = api.grouped("publishing", "discord")
+        publishing.get { _ async throws -> Response in
+            try requireManagementAccess()
+            do {
+                let status = try await discord.status()
+                let response = Response(headers: ["Cache-Control": "private, no-store"])
+                try response.content.encode(status)
+                return response
+            } catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        }
+        publishing.post("settings") { req async throws -> DiscordStatus in
+            try requireManagementAccess()
+            let input = try req.content.decode(DiscordSettingsUpdate.self)
+            do { return try await discord.update(input) }
+            catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        }
+        publishing.post("check") { req async throws -> DiscordWebhookConnection in
+            try requireManagementAccess()
+            let input = try req.content.decode(DiscordCheckRequest.self)
+            do { return try await discord.checkWebhook(input.webhook) }
+            catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        }
+        publishing.post("reels", ":id") { req async throws -> DiscordDelivery in
+            try requireManagementAccess()
+            do { return try await discord.queue(reelID: id(req)) }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+            catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        }
+        publishing.post("deliveries", ":delivery", "retry") { req async throws -> DiscordDelivery in
+            try requireManagementAccess()
+            guard let delivery = req.parameters.get("delivery") else { throw Abort(.badRequest) }
+            do { return try await discord.retry(delivery) }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        }
+    }
+    api.post("jobs", ":id", "retry") { req async throws -> ServerStatus in
+        do { try await store.retry(id(req)); return ServerStatus() }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
+    api.post("jobs", ":id", "cancel") { req async throws -> ServerStatus in
+        do { try await worker.cancel(id(req)); return ServerStatus() }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
+    api.webSocket("changes") { request, socket in
+        let token = PhoneAccess.token(request)
+        Task { await changes.add(socket) { await phone?.sessions?.contains(token) ?? true } }
+    }
+    app.get { req async throws -> Response in
+        let index = URL(fileURLWithPath: c.webRoot).appendingPathComponent("index.html").path
+        guard FileManager.default.fileExists(atPath: index) else { return Response(status: .serviceUnavailable, body: .init(string: "WebUI is not built. See README.md; API is available at /api/v1/status.")) }
+        return try await req.fileio.asyncStreamFile(at: index)
+    }
+}
+public func broadcastChanges(on app: Application) async {
+    await app.storage[ChangeHubKey.self]?.broadcast()
+}
+
+public func stopHTTPListener(on app: Application) async {
+    await app.storage[ChangeHubKey.self]?.close()
+    await app.server.shutdown()
+}

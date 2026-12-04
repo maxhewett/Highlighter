@@ -1,0 +1,635 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import VideoEngine
+import Testing
+import SharedModels
+import StorageEngine
+import MediaIngestion
+import JobEngine
+import EventEngine
+import ClipEngine
+import GamePluginKit
+
+@Test func discordScheduleUsesPreviousLocalDayAndDoesNotBackdateActivation() throws {
+    let clock = ISO8601DateFormatter()
+    var schedule = DiscordSchedule()
+    schedule.enabled = true
+    schedule.time = "09:30"
+    schedule.timeZone = "Pacific/Auckland"
+    let onTime = try #require(clock.date(from: "2026-12-04T20:30:00Z"))
+    let enabled = onTime.addingTimeInterval(-100)
+    let due = try #require(schedule.due(on: onTime, enabledSince: enabled))
+    #expect(due.day == "2026-12-04")
+    #expect(due.window.start == clock.date(from: "2026-12-03T11:00:00Z"))
+    #expect(due.window.end == clock.date(from: "2026-12-04T11:00:00Z"))
+    #expect(schedule.due(on: onTime.addingTimeInterval(-1), enabledSince: enabled) == nil)
+    #expect(schedule.due(on: onTime.addingTimeInterval(60), enabledSince: onTime.addingTimeInterval(1)) == nil)
+    #expect(schedule.nextPost(after: onTime) == clock.date(from: "2026-12-05T20:30:00Z"))
+    #expect(try WatchRoster.handles(["HUDName", "https://finals.id/player/HUDName%231234"]) == ["hudname"])
+}
+
+@Test func namedDailyRosterKeepsOnlyMatchingCues() throws {
+    let folder = WatchedFolder(id: "capture", path: "/tmp")
+    let recording = Recording(path: "/tmp/fixture.mp4", folder: folder, fingerprint: "fixture", fileSize: 1, modified: 1)
+    var teammate = HUDCue(kind: .teamWipe, timestamp: 4, evidence: "Fixture", ocrConfidence: 1, player: "ONE")
+    teammate.samples = 2
+    var other = HUDCue(kind: .cashoutComplete, timestamp: 16, evidence: "Fixture", ocrConfidence: 1, player: "TWO")
+    other.samples = 2
+    let reel = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+                          detector: "synthetic", detectorVersion: 1, range: ScanRange(start: 0, end: 25),
+                          decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [teammate, other],
+                          segments: [ReelSegment(start: 0, end: 22, cues: [teammate.id, other.id])], artifact: nil)
+    let request = try DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                         transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 30,
+                                         players: ["ONE#1234"]).validated().request
+    let plan = DailyMontagePlanner.plan(request: request, sources: [MontageSource(recording: recording, report: reel)])
+    let clip = try #require(plan.clips.first)
+    #expect(plan.clips.count == 1)
+    #expect(clip.caption?.player == "ONE")
+    #expect(clip.end < other.firstSeen)
+}
+
+private func temporary() throws -> URL { let url = FileManager.default.temporaryDirectory.appendingPathComponent("HighlighterTests-" + UUID().uuidString); try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true); return url }
+private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { Recording(path: root.appendingPathComponent("game.mp4").path, folder: WatchedFolder(id: "test", path: root.path), fingerprint: fingerprint, fileSize: 10, modified: 1) }
+
+@Test func dailyReelRendersAfterMixedResolutionTransition() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let small = root.appendingPathComponent("synthetic-720p-red.mp4")
+    let large = root.appendingPathComponent("synthetic-1080p-green.mp4")
+    try await writeSolidVideo(to: small, width: 1280, height: 720, pixel: 0xFFFF0000)
+    try await writeSolidVideo(to: large, width: 1920, height: 1080, pixel: 0xFF00FF00)
+    let range = ScanRange(start: 0, end: 1.5)
+    let inputs = [MontageInput(source: small, range: range), MontageInput(source: large, range: range)]
+
+    for transition: MontageTransition in [.cut, .crossfade, .slide, .stinger] {
+        let output = root.appendingPathComponent("synthetic-\(transition.rawValue).mp4")
+        let options = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                          transition: transition, transitionSeconds: 0.5,
+                                          title: transition == .cut ? nil : "Synthetic test title", maxSeconds: 45)
+        let artifact = try await MontageExporter.render(inputs: inputs, options: options, destination: output)
+        #expect(artifact.videoCodec == "avc1")
+        #expect(artifact.height == 1080)
+        #expect(artifact.audioTracks == 0)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+        generator.maximumSize = CGSize(width: 64, height: 36)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let first = try await generator.image(at: CMTime(value: 15, timescale: 30)).image
+        let second = try await generator.image(at: CMTime(value: 63, timescale: 30)).image
+        let red = try centerPixel(first)
+        let green = try centerPixel(second)
+        #expect(red[0] > 160 && red[1] < 80 && red[2] < 80, "\(transition): first clip should still be red")
+        #expect(green[0] < 80 && green[1] > 160 && green[2] < 80, "\(transition): second clip should still be green")
+    }
+}
+
+@Test func brandedHardCutKeepsTheSourceAndRendersTheCornerGlyph() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("synthetic-blue.mp4")
+    let output = root.appendingPathComponent("synthetic-watermark.mp4")
+    try await writeSolidVideo(to: source, width: 1280, height: 720, pixel: 0xFF0000FF)
+    let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let theme = ReelTheme(glyph: project.appendingPathComponent("WebUI/public/brand/glyph.png"))
+    let artifact = try await ReelExporter.render(source: source, segments: [.init(start: 0, end: 1.5, cues: [])],
+                                                 destination: output, theme: theme)
+    #expect(artifact.width == 1280 && artifact.height == 720)
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+    let frame = try await generator.image(at: CMTime(value: 1, timescale: 2)).image
+    let blue = try centerPixel(frame)
+    #expect(blue[0] < 40 && blue[1] < 40 && blue[2] > 160)
+    var foundWhite = false
+    for x in stride(from: 1222, to: 1242, by: 3) {
+        for y in stride(from: 38, to: 57, by: 3) {
+            let mark = try pixel(frame, at: CGPoint(x: x, y: y))
+            if mark.prefix(3).allSatisfy({ $0 > 165 }) { foundWhite = true }
+        }
+    }
+    #expect(foundWhite)
+}
+
+private func writeSolidVideo(to url: URL, width: Int, height: Int, pixel: UInt32) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+    ])
+    try #require(writer.canAdd(input))
+    writer.add(input)
+    try #require(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+    let pool = try #require(adaptor.pixelBufferPool)
+    var buffer: CVPixelBuffer?
+    try #require(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess)
+    let frame = try #require(buffer)
+    CVPixelBufferLockBaseAddress(frame, [])
+    let count = CVPixelBufferGetBytesPerRow(frame) * height / MemoryLayout<UInt32>.stride
+    CVPixelBufferGetBaseAddress(frame)?.assumingMemoryBound(to: UInt32.self).initialize(repeating: pixel, count: count)
+    CVPixelBufferUnlockBaseAddress(frame, [])
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(15))
+    for index in 0..<30 {
+        while !input.isReadyForMoreMediaData {
+            try #require(writer.status == .writing && clock.now < deadline)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(adaptor.append(frame, withPresentationTime: CMTime(value: Int64(index), timescale: 15)))
+    }
+    writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
+    input.markAsFinished()
+    await writer.finishWriting()
+    try #require(writer.status == .completed)
+}
+
+private func centerPixel(_ image: CGImage) throws -> [UInt8] {
+    try pixel(image, at: CGPoint(x: image.width / 2, y: image.height / 2))
+}
+
+private func pixel(_ image: CGImage, at point: CGPoint) throws -> [UInt8] {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    try pixel.withUnsafeMutableBytes { bytes in
+        let context = try #require(CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                             bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let sample = CGRect(origin: point, size: CGSize(width: 1, height: 1))
+        context.draw(try #require(image.cropping(to: sample)), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+    return pixel
+}
+
+@Test func persistenceMigrationAndDuplicateImportAreAtomic() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let r = recording(root); let inserted = try await store.insert(r); #expect(inserted)
+    var same = recording(root, fingerprint: "abc"); same.sourcePath += ".duplicate"
+    let duplicate = try await store.insert(same); #expect(!duplicate)
+    let records = try await store.recordings(); let jobs = try await store.jobs(); #expect(records.count == 1); #expect(jobs.count == 1)
+    let reopened = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let persisted = try await reopened.recording(r.id); #expect(persisted?.id == r.id); #expect(persisted?.fingerprint == r.fingerprint); #expect(persisted?.fileSize == r.fileSize)
+}
+@Test func fileStabilitySurvivesReopenAndResetsOnChange() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let path = root.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: path)
+    let first = try await store.observe(path: "recording", size: 10, modified: 90, now: 100, stability: 10); #expect(!first)
+    let reopened = try LibraryStore(path: path)
+    let stable = try await reopened.observe(path: "recording", size: 10, modified: 90, now: 110, stability: 10); #expect(stable)
+    let changed = try await reopened.observe(path: "recording", size: 11, modified: 111, now: 111, stability: 10); #expect(!changed)
+    let tooSoon = try await reopened.observe(path: "recording", size: 11, modified: 111, now: 115, stability: 10); #expect(!tooSoon)
+}
+@Test func interruptedJobRecoversAndRetryPreservesHistory() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    try await store.insert(recording(root))
+    let first = try #require(await store.claimNext()); #expect(first.state == .running)
+    try await store.recover()
+    var recovered = try #require(await store.claimNext()); #expect(recovered.id == first.id)
+    recovered.state = .failed; recovered.error = "fixture failure"; try await store.save(recovered)
+    try await store.retry(recovered.id)
+    let retried = try #require(await store.job(recovered.id)); #expect(retried.state == .queued); #expect(retried.retryCount == 1); #expect(retried.error == nil)
+}
+@Test func recursiveIngestionDeduplicatesAndDoesNotMoveSources() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let input = root.appendingPathComponent("input"); try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+    let media = input.appendingPathComponent("synthetic.mp4"); try Data("synthetic bytes, not a real movie".utf8).write(to: media)
+    try FileManager.default.copyItem(at: media, to: input.appendingPathComponent("duplicate.mov"))
+    var config = ServerConfiguration(); config.watchedFolders = [WatchedFolder(id: "test", path: input.path)]; config.stabilitySeconds = 1
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path); let ingestor = FolderIngestor(store: store, configuration: config)
+    await ingestor.scan(now: Date().addingTimeInterval(2)); #expect(try await store.recordings().isEmpty)
+    await ingestor.scan(now: Date().addingTimeInterval(4)); #expect(try await store.recordings().count == 1); #expect(FileManager.default.fileExists(atPath: media.path))
+    #expect(await ingestor.errors.isEmpty)
+}
+@Test func sourceContainmentRejectsTraversalSiblingAndSymlink() throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let input = root.appendingPathComponent("input"); try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+    let outside = root.appendingPathComponent("private.mp4"); try Data([1]).write(to: outside)
+    let link = input.appendingPathComponent("escape.mp4"); try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+    #expect(!MediaPaths.contained(link.path, root: input.path)); #expect(!MediaPaths.contained(input.path + "-other/file.mp4", root: input.path)); #expect(!MediaPaths.contained(input.path + "/../private.mp4", root: input.path))
+}
+@Test func fingerprintUsesContentsAndDetectsChange() throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("video"); try Data([1,2,3]).write(to: file); let a = try MediaPaths.fingerprint(file)
+    try Data([1,2,4]).write(to: file); #expect(try MediaPaths.fingerprint(file) != a)
+}
+@Test func groupingScoresConfidenceAndClampsBoundaries() throws {
+    var preferences = ClippingPreferences(); preferences.before = 8; preferences.after = 5
+    let event = GameplayEvent(kind: "elimination", timestamp: 1, confidence: 0.9)
+    let clips = try ClipBuilder.build(events: [event,event,GameplayEvent(kind: "elimination", timestamp: 4, confidence: 0.8),GameplayEvent(kind: "elimination", timestamp: 5, confidence: 0.1)], duration: 10, preferences: preferences)
+    #expect(clips.count == 1); #expect(clips[0].start == 0); #expect(clips[0].end <= 10); #expect(clips[0].events.count == 2); #expect(abs(clips[0].score - 3.2) < 0.001)
+    #expect(throws: (any Error).self) { try ClipBuilder.build(events: [], duration: .nan) }
+    #expect(!ClipBuilder.canDeleteSource(retainedVirtualClips: 2, validatedIndependentReplacements: 1))
+}
+@Test func profilesRequireValidRegionsAndExplicitCalibration() throws {
+    let invalid = HUDProfile(regions: [HUDRegion(id: "bad", x: 0.9, y: 0, width: 0.2, height: 1)])
+    #expect(throws: (any Error).self) { try invalid.validate() }
+    #expect(TheFinalsPlugin().profile.regions.isEmpty); #expect(!TheFinalsPlugin().profile.calibrated)
+    var configuration = ServerConfiguration(); configuration.host = "0.0.0.0"
+    #expect(throws: (any Error).self) { try configuration.validate() }
+}
+
+@Test func queuedCancellationAndPriorityOrdering() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("queue.sqlite").path)
+    let a = recording(root); var b = recording(root, fingerprint: "second"); b.sourcePath += ".second"
+    try await store.insert(a); try await store.insert(b)
+    var jobs = try await store.jobs(); let bIndex = try #require(jobs.firstIndex { $0.recordingID == b.id }); jobs[bIndex].priority = 5; try await store.save(jobs[bIndex])
+    let claimed = try #require(await store.claimNext()); #expect(claimed.recordingID == b.id)
+    let aJob = try #require(jobs.first { $0.recordingID == a.id })
+    let worker = JobWorker(store: store) { _ in }
+    try await worker.cancel(aJob.id)
+    let cancelled = try #require(await store.job(aJob.id)); #expect(cancelled.state == .cancelled)
+    #expect(try await store.claimNext() == nil)
+}
+
+@Test func shutdownCancelsActiveWorkAndLeavesQueuedWorkUntouched() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("shutdown.sqlite").path)
+    try await store.insert(recording(root))
+    var second = recording(root, fingerprint: "second"); second.sourcePath += ".second"; try await store.insert(second)
+    let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let worker = JobWorker(store: store) { _ in signal.continuation.yield(()); try await Task.sleep(for: .seconds(30)) }
+    let execution = Task { try await worker.tick() }
+    var iterator = signal.stream.makeAsyncIterator(); _ = await iterator.next()
+    await worker.shutdown(); try await execution.value
+    try await worker.tick()
+    let jobs = try await store.jobs()
+    #expect(jobs.filter { $0.state == .cancelled }.count == 1)
+    #expect(jobs.filter { $0.state == .queued }.count == 1)
+    #expect(jobs.allSatisfy { $0.state != .running })
+}
+
+@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/ffmpeg") && FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/ffprobe"), "Requires optional Homebrew FFmpeg tools"))
+func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
+    let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("SYNTHETIC-COMPATIBILITY-FIXTURE.mkv")
+    let process = Process(); process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
+    process.arguments = ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=10:d=1", "-c:v", "libx264", "-threads", "1", source.path]
+    let errors = Pipe(); process.standardError = errors; process.standardOutput = FileHandle.nullDevice
+    try process.run(); let output = errors.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw PlatformError.media(String(decoding: output, as: UTF8.self)) }
+    let fingerprint = try MediaPaths.fingerprint(source)
+    let video = VideoProcessor(ffprobe: "/opt/homebrew/bin/ffprobe", ffmpeg: "/opt/homebrew/bin/ffmpeg")
+    let metadata = try await video.metadata(url: source)
+    #expect(metadata.width == 320 && metadata.height == 180)
+    #expect(metadata.duration > 0 && metadata.duration < 2)
+    #expect(!metadata.playbackCompatible)
+    let thumbnail = root.appendingPathComponent("thumbnail.jpg")
+    try await video.thumbnail(url: source, duration: metadata.duration, destination: thumbnail)
+    let imageSource = try #require(CGImageSourceCreateWithURL(thumbnail as CFURL, nil))
+    #expect(CGImageSourceCreateImageAtIndex(imageSource, 0, nil) != nil)
+    #expect(try MediaPaths.fingerprint(source) == fingerprint)
+}
+
+@Test func repeatedHUDCuesStayGroupedAndSpectatorCuesStayOutOfReels() throws {
+    var tracker = TheFinalsHUDTracker()
+    let center = TheFinalsHUDTracker.center
+    let death = TheFinalsHUDTracker.death
+    let footer = TheFinalsHUDTracker.spectator
+
+    // Synthetic OCR strings exercise attribution and grouping without claiming a gameplay observation.
+    tracker.observe(at: 0, readings: [center: HUDReading(text: "ELIMINATED RIVAL", confidence: 0.9)])
+    tracker.observe(at: 0.4, readings: [center: HUDReading(text: "ELIMINATED RIVAL", confidence: 0.95)])
+    tracker.observe(at: 0.8, readings: [:])
+    tracker.observe(at: 1.2, readings: [center: HUDReading(text: "ELIMINATED RIVAL", confidence: 0.9)])
+    tracker.observe(at: 3, readings: [
+        center: HUDReading(text: "ELIMINATED OTHER", confidence: 0.9),
+        death: HUDReading(text: "ELIMINATED BY", confidence: 0.9)
+    ])
+    tracker.observe(at: 3.4, readings: [
+        center: HUDReading(text: "ELIMINATED OTHER", confidence: 0.9),
+        footer: HUDReading(text: "RESPAWN AVAILABLE IN 23", confidence: 0.95)
+    ])
+    tracker.observe(at: 3.8, readings: [center: HUDReading(text: "ELIMINATED BY", confidence: 1)])
+    tracker.observe(at: 5.5, readings: [center: HUDReading(text: "CASHOUT COMPLETE BONUS", confidence: 1)])
+    tracker.observe(at: 5.9, readings: [center: HUDReading(text: "CASHOUTCOMPLETE BONUS", confidence: 1)])
+
+    let cues = tracker.cues
+    #expect(cues.filter { $0.kind == .elimination }.count == 2)
+    let first = try #require(cues.first { $0.firstSeen == 0 })
+    #expect(first.samples == 3)
+    #expect(first.lastSeen == 1.2)
+    #expect(first.perspective == .unknown)
+    let spectator = try #require(cues.first { $0.firstSeen == 3 && $0.kind == .elimination })
+    #expect(spectator.perspective == .spectator)
+    #expect(spectator.deathOverlay)
+    #expect(cues.filter(\.suitableForReel).map(\.kind) == [.elimination, .cashoutComplete])
+}
+
+@Test func roughOCRPromptsConfirmationWithoutBeingTreatedAsAnEvent() {
+    #expect(TheFinalsHUDTracker.needsPreciseRead("EIIMINA TED 151N£5", regionID: TheFinalsHUDTracker.center))
+    #expect(TheFinalsHUDTracker.needsPreciseRead("RE5PAWNA VAIIABIEIN25", regionID: TheFinalsHUDTracker.spectator))
+    #expect(!TheFinalsHUDTracker.needsPreciseRead("SCOUTING TALENT + 20 FANS", regionID: TheFinalsHUDTracker.center))
+    #expect(TheFinalsHUDTracker.centerKind("EIIMINA TED") == nil)
+}
+
+@Test func objectiveCuesUseConfirmedCashChangesAndFavorTeamWipes() throws {
+    var tracker = TheFinalsHUDTracker()
+    let center = TheFinalsHUDTracker.center
+    let scoreboard = TheFinalsHUDTracker.scoreboard
+    func reading(_ text: String) -> HUDReading { HUDReading(text: text, confidence: 0.95) }
+    tracker.observe(at: 0, readings: [scoreboard: reading("28341"), center: reading("HOLD TO STEAL")])
+    tracker.observe(at: 0.8, readings: [scoreboard: reading("28341")])
+    tracker.observe(at: 1.6, readings: [scoreboard: reading("28841")])
+    tracker.observe(at: 2.4, readings: [scoreboard: reading("28841")])
+    tracker.observe(at: 3.2, readings: [scoreboard: reading("46841"), center: reading("CASHOUT COMPLETE BONUS"),
+                                      TheFinalsHUDTracker.death: reading("ELIMINATED BY")])
+    tracker.observe(at: 3.6, readings: [center: reading("CASHOUT COMPLETE BONUS")])
+    tracker.observe(at: 4, readings: [scoreboard: reading("46841")])
+    let cashout = try #require(tracker.cues.first { $0.kind == .cashoutComplete })
+    #expect(tracker.cues.map(\.kind).sorted(by: { $0.rawValue < $1.rawValue }) == [.cashoutComplete, .death])
+    #expect(cashout.cashGain == 18000)
+    #expect(cashout.deathOverlay)
+    #expect(cashout.player == nil)
+    #expect(cashout.suitableForReel)
+    #expect(TheFinalsHUDTracker.centerKind("CASHOUT STOLEN") == .cashoutSteal)
+    #expect(TheFinalsHUDTracker.centerKind("STOPPED A STEAL") == .stealStopped)
+    #expect(TheFinalsHUDTracker.centerKind("HOLD TO STEAL") == nil)
+    let wipe = GameplayEvent(kind: "teamWipe", timestamp: 0, confidence: 1)
+    let triples = (0..<3).map { GameplayEvent(kind: "elimination", timestamp: Double($0), confidence: 1) }
+    var preferences = ClippingPreferences()
+    preferences.weights = HighlightScoring.finalsWeights
+    #expect(HighlightScoring.score([wipe], preferences: preferences) > HighlightScoring.score(triples, preferences: preferences))
+}
+
+@Test func attributedSpectatorCueRequiresRepeatedName() throws {
+    var tracker = TheFinalsHUDTracker()
+    let center = TheFinalsHUDTracker.center
+    let name = TheFinalsHUDTracker.spectatedPlayer
+    let footer = TheFinalsHUDTracker.spectator
+    let death = TheFinalsHUDTracker.death
+    let who = HUDReading(text: "SAMPLE_HANDLE", confidence: 0.95,
+                         lines: [HUDTextLine(text: "SAMPLE_HANDLE", x: 0.38, y: 0.48, confidence: 0.95)])
+    let readings = [
+        center: HUDReading(text: "ELIMINATED RIVAL", confidence: 0.95), name: who,
+        footer: HUDReading(text: "RESPAWN AVAILABLE IN 10", confidence: 0.99),
+        death: HUDReading(text: "ELIMINATED BY", confidence: 0.95),
+    ]
+    tracker.observe(at: 0, readings: readings)
+    #expect(tracker.cues.first { $0.kind == .elimination }?.player == nil)
+    tracker.observe(at: 0.4, readings: readings)
+    let cue = try #require(tracker.cues.first { $0.kind == .elimination })
+    #expect(cue.perspective == .spectator)
+    #expect(cue.player == "SAMPLE_HANDLE")
+    #expect(cue.suitableForReel)
+    #expect(tracker.cues.first { $0.kind == .death }?.suitableForReel == false)
+}
+
+@Test func reviveInteractionMarkerCannotTriggerAnAutomaticClip() throws {
+    var tracker = TheFinalsHUDTracker()
+    let center = TheFinalsHUDTracker.center
+    // Synthetic transcriptions cover the marker observed in the 15-minute match and the score banner shape.
+    let prompt = [center: HUDReading(text: "REVIVE", confidence: 1)]
+    tracker.observe(at: 0, readings: prompt)
+    tracker.observe(at: 0.4, readings: prompt)
+    let reward = [center: HUDReading(text: "REVIVE TEAMMATE REVIVE 200 + 200", confidence: 0.95)]
+    tracker.observe(at: 3, readings: reward)
+    tracker.observe(at: 3.4, readings: reward)
+
+    let excluded = try #require(tracker.cues.first)
+    #expect(excluded.kind == .revivePrompt)
+    #expect(!excluded.suitableForReel)
+    #expect(tracker.cues.filter(\.suitableForReel).map(\.kind) == [.revive])
+}
+
+@Test func automaticReelQueueAndReportPreserveTheImportedRecording() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("reels.sqlite").path
+    let store = try LibraryStore(path: database)
+    var imported = recording(root)
+    try await store.insert(imported)
+    let importJob = try #require(await store.claimNext())
+    #expect(importJob.type == .mediaImport)
+    imported.metadata = MediaMetadata(duration: 30, width: 1920, height: 1080, frameRate: 60, codec: "avc1")
+    imported.state = .ready
+    try await store.finishImport(imported, jobID: importJob.id, automaticHighlights: true)
+    let first = try await store.enqueueReel(recordingID: imported.id, range: nil)
+    let duplicate = try await store.enqueueReel(recordingID: imported.id, range: nil)
+    #expect(first.id == duplicate.id)
+
+    try await store.cancelQueuedJob(first.id)
+    #expect(try await store.recording(imported.id)?.state == .ready)
+    try await store.retry(first.id)
+    let running = try #require(await store.claimNext())
+    #expect(running.id == first.id)
+    try await store.setJobProgress(running.id, 0.4)
+    #expect(try await store.job(running.id)?.progress == 0.4)
+    let report = ReelReport(
+        jobID: running.id, recordingID: imported.id, sourceFingerprint: imported.fingerprint,
+        detector: "synthetic-test", detectorVersion: 1, range: ScanRange(start: 0, end: 30),
+        decodedFrames: 100, sampledFrames: 15, scanSeconds: 1, cues: [], segments: [], artifact: nil
+    )
+    try await store.completeReel(report)
+    let reopened = try LibraryStore(path: database)
+    #expect(try await reopened.job(importJob.id)?.state == .completed)
+    #expect(try await reopened.job(running.id)?.state == .completed)
+    #expect(try await reopened.job(running.id)?.reelOutcome == .noEligibleCues)
+    #expect(try await reopened.job(running.id)?.highlightCounts == nil)
+    #expect(try await reopened.reel(running.id)?.sourceFingerprint == imported.fingerprint)
+    #expect(try await reopened.recording(imported.id)?.state == .ready)
+    let updated = try await reopened.setRecordingTitle(imported.id, title: " Last-second    steal ")
+    #expect(updated.title == "Last-second steal")
+    #expect(updated.filename == imported.filename && updated.sourcePath == imported.sourcePath)
+    let edit = try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: running.id)
+    #expect(edit.analysisSourceID == running.id)
+    let sameEdit = try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: running.id)
+    #expect(sameEdit.id == edit.id)
+    await #expect(throws: PlatformError.self) {
+        try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: UUID())
+    }
+}
+
+@Test func exportedReelCountsAreDurableAndBackfilledFromRetainedCues() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("reels.sqlite").path
+    let store = try LibraryStore(path: database)
+    var imported = recording(root)
+    try await store.insert(imported)
+    let importJob = try #require(await store.claimNext())
+    imported.metadata = MediaMetadata(duration: 30, width: 1920, height: 1080, frameRate: 60, codec: "avc1")
+    imported.state = .ready
+    try await store.finishImport(imported, jobID: importJob.id, automaticHighlights: true)
+    let job = try #require(await store.claimNext())
+    func cue(_ kind: HUDCueKind, at time: Double) -> HUDCue {
+        var cue = HUDCue(kind: kind, timestamp: time, evidence: "Synthetic cue fixture", ocrConfidence: 1)
+        cue.samples = 2
+        return cue
+    }
+    let elimination = cue(.elimination, at: 4)
+    let wipe = cue(.teamWipe, at: 5)
+    let steal = cue(.cashoutSteal, at: 6)
+    let stop = cue(.stealStopped, at: 7)
+    let assist = cue(.assist, at: 8)
+    let death = cue(.death, at: 9)
+    let outside = cue(.elimination, at: 12)
+    let trimmed = cue(.elimination, at: 10)
+    let cues = [elimination, wipe, steal, stop, assist, death, outside, trimmed]
+    let report = ReelReport(
+        jobID: job.id, recordingID: imported.id, sourceFingerprint: imported.fingerprint,
+        detector: "synthetic-test", detectorVersion: 1, range: ScanRange(start: 0, end: 30),
+        decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: cues,
+        segments: [ReelSegment(start: 4, end: 8, cues: [elimination.id, wipe.id, steal.id, stop.id]),
+                   ReelSegment(start: 7, end: 10, cues: [stop.id, assist.id, death.id, trimmed.id])],
+        artifact: ReelArtifact(duration: 7, width: 1920, height: 1080, videoCodec: "avc1", audioTracks: 1, fileSize: 1)
+    )
+    try await store.completeReel(report)
+    var legacyJob = try #require(await store.job(job.id))
+    let counts = try #require(legacyJob.highlightCounts)
+    #expect(counts.eliminations == 1)
+    #expect(counts.teamWipes == 1)
+    #expect(counts.objectives == 2)
+    #expect(counts.assists == 1)
+    #expect(try await store.recording(imported.id)?.detectedGameMode == "Cashout")
+    _ = try await store.linkMatch(MatchSnapshot(embarkID: "Synthetic#1000", mode: "Quick Cash"), to: imported.id)
+    #expect(try await store.recording(imported.id)?.gameMode == "Quick Cash")
+    try await store.unlinkMatch(from: imported.id)
+    #expect(try await store.recording(imported.id)?.gameMode == "Cashout")
+
+    legacyJob.highlightCounts = nil
+    try await store.save(legacyJob)
+    let reopened = try LibraryStore(path: database)
+    try await reopened.backfillReelCounts()
+    try await reopened.backfillReelCounts()
+    #expect(try await reopened.job(job.id)?.highlightCounts == counts)
+    let titled = try #require(await reopened.reel(job.id)?.identity)
+    #expect(titled.headline == "Cashout Stolen")
+    #expect(titled.mode == "Cashout")
+    #expect(!titled.title.contains(imported.title))
+    #expect(try await reopened.job(job.id)?.reelTitle == titled.title)
+}
+
+@Test func rankedSnapshotsPersistAndOnlyCaptionTheNamedPerspective() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("ranked.sqlite").path
+    let store = try LibraryStore(path: database)
+    var imported = recording(root)
+    try await store.insert(imported)
+    let importJob = try #require(await store.claimNext())
+    imported.state = .ready
+    try await store.finishImport(imported, jobID: importJob.id, automaticHighlights: false)
+    let snapshot = RankedPlayerSnapshot(hudName: " FixtureOne ", embarkID: "FixtureOne#1234", score: 12345, league: "Fixture league")
+    _ = try await store.updateRankedPlayer(imported.id, snapshot: snapshot)
+    let reopened = try LibraryStore(path: database)
+    let profiles = try #require(await reopened.recording(imported.id)?.rankedPlayers)
+    let matching = HUDCue(kind: .elimination, timestamp: 10, evidence: "Synthetic cue fixture", ocrConfidence: 1,
+                          perspective: .spectator, player: "fixtureone")
+    let other = HUDCue(kind: .elimination, timestamp: 11, evidence: "Synthetic cue fixture", ocrConfidence: 1,
+                       perspective: .firstPerson, player: "FixtureOneX")
+    let unknown = HUDCue(kind: .elimination, timestamp: 12, evidence: "Synthetic cue fixture", ocrConfidence: 1,
+                         perspective: .unknown, player: "FixtureOne")
+    #expect(ReelCaption(cue: matching).withRankedPlayer(from: profiles).rankedPlayer?.score == snapshot.score)
+    #expect(profiles.first?.capturedAt != nil)
+    #expect(ReelCaption(cue: other).withRankedPlayer(from: profiles).rankedPlayer == nil)
+    #expect(ReelCaption(cue: unknown).withRankedPlayer(from: profiles).rankedPlayer == nil)
+    let updated = try await reopened.updateRankedPlayer(imported.id, snapshot: nil, removingName: "FIXTUREONE")
+    #expect(updated.rankedPlayers == nil)
+}
+
+@Test func montageDayUsesLocalCalendarAcrossDaylightSaving() throws {
+    let input = DailyMontageRequest(day: "2026-09-27", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                    transition: .cut, transitionSeconds: 0.5, title: "  Game  day  ", maxSeconds: 45)
+    let (request, window) = try input.validated()
+    #expect(window.duration == 23 * 3_600)
+    #expect(request.title == "Game day")
+    #expect(request.transitionSeconds == 0)
+    let invalid = DailyMontageRequest(day: "2026-02-30", timeZone: input.timeZone, dateBasis: .recorded,
+                                      transition: .crossfade, transitionSeconds: 0.5, title: nil, maxSeconds: 45)
+    #expect(throws: PlatformError.self) { try invalid.validated() }
+}
+
+@Test func playIntroCountsOnlyRetainedEventsAndAvoidsDoubleCredit() throws {
+    func fixture(_ kind: HUDCueKind, at time: Double, player: String = "Synthetic", cash: Int? = nil) -> HUDCue {
+        var cue = HUDCue(kind: kind, timestamp: time, evidence: "Synthetic fixture", ocrConfidence: 1,
+                         perspective: .spectator, player: player, cashGain: cash)
+        cue.samples = 2
+        return cue
+    }
+    let first = fixture(.elimination, at: 8)
+    let second = fixture(.elimination, at: 10)
+    var steal = fixture(.cashoutSteal, at: 12, cash: 10_000)
+    steal.cashGainObservedAt = 13
+    steal.roundSecondsRemaining = 4
+    var payout = fixture(.cashoutComplete, at: 13, cash: 10_000)
+    payout.cashGainObservedAt = 13
+    let outside = fixture(.elimination, at: 15, player: "Another fixture")
+    let caption = try #require(HighlightScoring.caption(for: [first, first, second, steal, payout, outside], from: 5, to: 15))
+    #expect(caption.player == "Synthetic")
+    #expect(caption.perspective == .spectator)
+    #expect(caption.play?.firstAction == 8)
+    #expect(caption.play?.eliminations == 2)
+    #expect(caption.play?.teamCashGain == 10_000)
+    #expect(caption.play?.roundSecondsRemaining == 4)
+
+    let mixed = try #require(HighlightScoring.caption(for: [first, second, outside], from: 5, to: 16))
+    #expect(mixed.player == nil)
+    #expect(mixed.play?.eliminations == 3)
+    #expect(mixed.play?.roundSecondsRemaining == nil)
+}
+
+@Test func roundClockRequiresNearbyConsistentCountdownReadings() {
+    #expect(TheFinalsHUDTracker.roundClockSeconds("14:38") == 878)
+    #expect(TheFinalsHUDTracker.roundClockSeconds("0:00") == 0)
+    #expect(TheFinalsHUDTracker.roundClockSeconds("0:64") == nil)
+    #expect(TheFinalsHUDTracker.roundClockSeconds("RESPAWN 0:04") == nil)
+    #expect(TheFinalsHUDTracker.confirmedRoundClock(before: (9.24, 5), at: (10, 4), after: (10.76, 3)) == 4)
+    #expect(TheFinalsHUDTracker.confirmedRoundClock(before: (9.24, 5), at: (10, 4), after: (10.76, 8)) == nil)
+    #expect(TheFinalsHUDTracker.confirmedRoundClock(before: nil, at: (10, 4), after: nil) == nil)
+}
+
+@Test func dailyMontageBalancesRecordingsAndPersistsItsQueuedInputs() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("montages.sqlite").path
+    let store = try LibraryStore(path: database)
+    let firstTime = ISO8601DateFormatter().date(from: "2026-12-03T11:00:00Z")!
+    let secondTime = ISO8601DateFormatter().date(from: "2026-12-04T10:59:59Z")!
+    let nextDay = ISO8601DateFormatter().date(from: "2026-12-04T11:00:00Z")!
+    for (index, date) in [firstTime, secondTime, nextDay].enumerated() {
+        var item = recording(root, fingerprint: "montage-fixture-\(index)")
+        item.sourcePath += ".\(index)"
+        try await store.insert(item)
+        let job = try #require(await store.claimNext())
+        item.recordedAt = date
+        item.importedAt = firstTime
+        item.state = .ready
+        item.metadata = MediaMetadata(duration: 120, width: 1920, height: 1080, frameRate: 60, codec: "avc1")
+        try await store.finishImport(item, jobID: job.id, automaticHighlights: false)
+        _ = try await store.enqueueReel(recordingID: item.id, range: nil)
+        let reel = try #require(await store.claimNext())
+        let report = ReelReport(
+            jobID: reel.id, recordingID: item.id, sourceFingerprint: item.fingerprint, detector: "fixture", detectorVersion: 1,
+            range: ScanRange(start: 0, end: 120), decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [],
+            segments: [ReelSegment(start: 10, end: 35, cues: []), ReelSegment(start: 50, end: 65, cues: [])], artifact: nil
+        )
+        try await store.completeReel(report)
+    }
+
+    let input = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                    transition: .crossfade, transitionSeconds: 0.5, title: nil, maxSeconds: 35)
+    let (request, window) = try input.validated()
+    let sources = try await store.montageSources(in: window, dateBasis: .recorded)
+    #expect(sources.count == 2)
+    #expect(try await store.montageSources(in: window, dateBasis: .imported).count == 3)
+    let plan = DailyMontagePlanner.plan(request: request, sources: sources)
+    #expect(plan.clips.map(\.sourceFingerprint) == ["montage-fixture-0", "montage-fixture-1"])
+    #expect(plan.clips.reduce(0) { $0 + $1.duration } == 35)
+    let job = try await store.enqueueMontage(plan)
+    #expect(job.recordingID == nil)
+    #expect(try await store.enqueueMontage(plan).id == job.id)
+    let reopened = try LibraryStore(path: database)
+    #expect(try await reopened.montagePlan(job.id) == plan)
+    let claimed = try #require(await reopened.claimNext())
+    #expect(claimed.type == .dailyMontage)
+    let artifact = ReelArtifact(duration: 34.5, width: 1920, height: 1080, videoCodec: "avc1", audioTracks: 1, fileSize: 4)
+    try await reopened.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+    #expect(try await reopened.job(job.id)?.state == .completed)
+    #expect(try await reopened.montage(job.id)?.artifact == artifact)
+}

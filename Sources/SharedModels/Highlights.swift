@@ -1,0 +1,315 @@
+import Foundation
+
+public struct ScanRange: Codable, Sendable, Equatable {
+    public var start: Double
+    public var end: Double
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
+
+    public var duration: Double { end - start }
+
+    public func validated(for sourceDuration: Double) throws -> ScanRange {
+        guard sourceDuration.isFinite, sourceDuration > 0,
+              start.isFinite, end.isFinite, start >= 0, end > start,
+              start < sourceDuration, end <= sourceDuration + 0.1 else {
+            throw PlatformError.invalid("Choose a time range within the recording.")
+        }
+        return ScanRange(start: start, end: min(end, sourceDuration))
+    }
+}
+
+public enum HUDCueKind: String, Codable, Sendable, Equatable {
+    case elimination, assist, death, teamWipe, cashoutComplete, cashoutSteal, stealStopped, revive, revivePrompt
+
+    public var caption: String {
+        switch self {
+        case .elimination: "Elimination"
+        case .assist: "Assist"
+        case .death: "Death card"
+        case .teamWipe: "Team wipe"
+        case .cashoutComplete: "Cashout complete"
+        case .cashoutSteal: "Cashout stolen"
+        case .stealStopped: "Steal stopped"
+        case .revive: "Revive"
+        case .revivePrompt: "Revive prompt"
+        }
+    }
+
+    public var isObjective: Bool {
+        self == .cashoutComplete || self == .cashoutSteal || self == .stealStopped
+    }
+}
+
+public enum HUDPerspective: String, Codable, Sendable, Equatable {
+    case firstPerson, spectator, unknown
+}
+
+public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
+    public var id = UUID()
+    public let kind: HUDCueKind
+    public let firstSeen: Double
+    public var lastSeen: Double
+    public var evidence: String
+    public var ocrConfidence: Double
+    public var samples: Int
+    public var perspective: HUDPerspective
+    public var deathOverlay: Bool
+    public var player: String?
+    public var cashGain: Int?
+    public var cashGainObservedAt: Double?
+    public var roundSecondsRemaining: Int?
+
+    public init(
+        kind: HUDCueKind, timestamp: Double, evidence: String, ocrConfidence: Double,
+        perspective: HUDPerspective = .unknown, deathOverlay: Bool = false,
+        player: String? = nil, cashGain: Int? = nil
+    ) {
+        self.kind = kind
+        firstSeen = timestamp
+        lastSeen = timestamp
+        self.evidence = evidence
+        self.ocrConfidence = ocrConfidence
+        samples = 1
+        self.perspective = perspective
+        self.deathOverlay = deathOverlay
+        self.player = player
+        self.cashGain = cashGain
+    }
+
+    public var suitableForReel: Bool {
+        // The team can earn a payout during a death card or a camera change.
+        if kind.isObjective, cashGain != nil, ocrConfidence >= 0.8 { return true }
+        guard samples >= 2, kind != .death, kind != .revivePrompt else { return false }
+        if perspective == .spectator { return player != nil }
+        return !deathOverlay
+    }
+
+    public static func inferredFinalsMode(from cues: [HUDCue]) -> String? {
+        cues.contains { $0.kind.isObjective && $0.suitableForReel } ? "Cashout" : nil
+    }
+}
+
+public struct RankedPlayerSnapshot: Codable, Sendable, Equatable {
+    public var hudName: String
+    public var embarkID: String
+    public var score: Int
+    public var league: String?
+    public var capturedAt: Date?
+
+    public init(hudName: String, embarkID: String, score: Int, league: String? = nil) {
+        self.hudName = hudName
+        self.embarkID = embarkID
+        self.score = score
+        self.league = league
+    }
+
+    public var nameKey: String {
+        hudName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public func validated() throws -> Self {
+        var snapshot = self
+        snapshot.hudName = hudName.trimmingCharacters(in: .whitespacesAndNewlines)
+        snapshot.embarkID = try MatchSnapshot.validatedEmbarkID(embarkID)
+        snapshot.league = league?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if snapshot.league?.isEmpty == true { snapshot.league = nil }
+        guard !snapshot.hudName.isEmpty, snapshot.hudName.utf8.count <= 80,
+              (0...999_999_999).contains(score), (snapshot.league?.utf8.count ?? 0) <= 48,
+              [snapshot.hudName, snapshot.league ?? ""].allSatisfy({
+                  !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+              }) else {
+            throw PlatformError.invalid("Enter a HUD name, a nonnegative ranked score, and a short league name.")
+        }
+        return snapshot
+    }
+}
+
+public struct ReelPlayStats: Codable, Sendable, Equatable {
+    public let firstAction: Double
+    public let eliminations: Int
+    public let teamWipes: Int
+    public let teamCashGain: Int?
+    public let roundSecondsRemaining: Int?
+
+    public init(firstAction: Double, eliminations: Int, teamWipes: Int, teamCashGain: Int?, roundSecondsRemaining: Int?) {
+        self.firstAction = firstAction
+        self.eliminations = eliminations
+        self.teamWipes = teamWipes
+        self.teamCashGain = teamCashGain
+        self.roundSecondsRemaining = roundSecondsRemaining
+    }
+}
+
+public struct ReelCaption: Codable, Sendable, Equatable {
+    public let kind: HUDCueKind
+    public let timestamp: Double
+    public let perspective: HUDPerspective
+    public let player: String?
+    public let cashGain: Int?
+    public let play: ReelPlayStats?
+    public var rankedPlayer: RankedPlayerSnapshot?
+
+    public init(cue: HUDCue, play: ReelPlayStats? = nil, pointOfView: HUDCue? = nil) {
+        self.kind = cue.kind
+        self.timestamp = cue.firstSeen
+        let subject = play == nil ? cue : pointOfView
+        self.perspective = subject?.perspective ?? .unknown
+        self.player = subject?.player
+        self.cashGain = cue.cashGain
+        self.play = play
+    }
+
+    public func withRankedPlayer(from snapshots: [RankedPlayerSnapshot]) -> Self {
+        var caption = self
+        let key = player?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        caption.rankedPlayer = perspective == .unknown ? nil : snapshots.first { $0.nameKey == key }
+        return caption
+    }
+}
+
+public enum ReelEndReason: String, Codable, Sendable, Equatable {
+    case activityGap, deathCard, perspectiveChange, editorLimit, scanEnd, quietAudio
+}
+
+public struct ReelSegment: Codable, Sendable, Equatable {
+    public let start: Double
+    public let end: Double
+    public let cues: [UUID]
+    public var caption: ReelCaption?
+    public let endReason: ReelEndReason?
+    public var duration: Double { end - start }
+
+    public init(start: Double, end: Double, cues: [UUID], caption: ReelCaption? = nil, endReason: ReelEndReason? = nil) {
+        self.start = start
+        self.end = end
+        self.cues = cues
+        self.caption = caption
+        self.endReason = endReason
+    }
+}
+
+public struct ReelArtifact: Codable, Sendable, Equatable {
+    public let duration: Double
+    public let width: Int
+    public let height: Int
+    public let videoCodec: String
+    public let audioTracks: Int
+    public let fileSize: Int64
+
+    public init(duration: Double, width: Int, height: Int, videoCodec: String, audioTracks: Int, fileSize: Int64) {
+        self.duration = duration
+        self.width = width
+        self.height = height
+        self.videoCodec = videoCodec
+        self.audioTracks = audioTracks
+        self.fileSize = fileSize
+    }
+}
+
+public struct HighlightCounts: Codable, Sendable, Equatable {
+    public var eliminations = 0
+    public var teamWipes = 0
+    public var objectives = 0
+    public var assists = 0
+
+    public init(cues: [HUDCue], segments: [ReelSegment]) {
+        let byID = Dictionary(cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var counted = Set<UUID>()
+        for segment in segments {
+            for id in segment.cues {
+                guard let cue = byID[id], cue.firstSeen >= segment.start, cue.firstSeen < segment.end,
+                      counted.insert(id).inserted else { continue }
+                switch cue.kind {
+                case .elimination: eliminations += 1
+                case .teamWipe: teamWipes += 1
+                case .assist: assists += 1
+                case .cashoutComplete, .cashoutSteal, .stealStopped: objectives += 1
+                default: break
+                }
+            }
+        }
+    }
+}
+
+public struct ReelIdentity: Codable, Sendable, Equatable {
+    public let headline: String
+    public let mode: String
+    public let date: String
+    public var title: String { "\(headline) · \(mode) · \(date)" }
+
+    public init(recording: Recording, cues: [HUDCue], segments: [ReelSegment], timeZone: TimeZone = .current) {
+        let included = cues.filter { cue in
+            cue.suitableForReel && segments.contains {
+                $0.start <= cue.firstSeen && cue.firstSeen < $0.end && $0.cues.contains(cue.id)
+            }
+        }
+        let counts = Dictionary(grouping: included, by: \.kind).mapValues(\.count)
+        if let kind = [HUDCueKind.cashoutSteal, .cashoutComplete, .stealStopped, .teamWipe, .elimination, .assist, .revive]
+            .first(where: { counts[$0, default: 0] > 0 }) {
+            let count = counts[kind, default: 0]
+            switch (kind, count) {
+            case (.teamWipe, 2...): headline = "\(count) Team Wipes"
+            case (.elimination, 2...): headline = "\(count) Eliminations"
+            case (.cashoutSteal, 2...): headline = "\(count) Cashout Steals"
+            case (.cashoutComplete, 2...): headline = "\(count) Cashouts Completed"
+            case (.stealStopped, 2...): headline = "\(count) Steals Stopped"
+            default: headline = kind.caption.capitalized
+            }
+        } else {
+            headline = segments.count == 1 ? "Highlight Play" : "Highlights"
+        }
+        mode = recording.linkedGameMode ?? HUDCue.inferredFinalsMode(from: cues)
+            ?? recording.detectedGameMode ?? "THE FINALS"
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_NZ")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "d MMM yyyy"
+        date = formatter.string(from: recording.recordedAt)
+    }
+}
+
+public struct ReelReport: Codable, Sendable {
+    public let jobID: UUID
+    public let recordingID: UUID
+    public let sourceFingerprint: String
+    public let detector: String
+    public let detectorVersion: Int
+    public let range: ScanRange
+    public let decodedFrames: Int
+    public let sampledFrames: Int
+    public let scanSeconds: Double
+    public let cues: [HUDCue]
+    public let segments: [ReelSegment]
+    public let artifact: ReelArtifact?
+    public let posterTime: Double?
+    public var identity: ReelIdentity?
+    public let graphicsVersion: Int?
+
+    public init(
+        jobID: UUID, recordingID: UUID, sourceFingerprint: String, detector: String, detectorVersion: Int,
+        range: ScanRange, decodedFrames: Int, sampledFrames: Int, scanSeconds: Double,
+        cues: [HUDCue], segments: [ReelSegment], artifact: ReelArtifact?, posterTime: Double? = nil,
+        identity: ReelIdentity? = nil, graphicsVersion: Int? = nil
+    ) {
+        self.jobID = jobID
+        self.recordingID = recordingID
+        self.sourceFingerprint = sourceFingerprint
+        self.detector = detector
+        self.detectorVersion = detectorVersion
+        self.range = range
+        self.decodedFrames = decodedFrames
+        self.sampledFrames = sampledFrames
+        self.scanSeconds = scanSeconds
+        self.cues = cues
+        self.segments = segments
+        self.artifact = artifact
+        self.posterTime = posterTime
+        self.identity = identity
+        self.graphicsVersion = graphicsVersion
+    }
+
+    public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }
+}

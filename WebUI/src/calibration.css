@@ -1,0 +1,64 @@
+.hud-calibration { display: grid; gap: 16px; align-items: start; }
+.hud-profiles { grid-column: 1 / -1; }
+.hud-panel {
+  min-width: 0; padding: clamp(12px, 2.4vw, 20px); background: var(--colors-secondary-background);
+  border: 1px solid var(--colors-border); border-radius: var(--radii-medium);
+}
+.hud-panel h2 { margin: 0 0 12px; font-size: 19px; }
+.hud-panel label { display: grid; gap: 6px; min-width: 0; font-size: 13px; color: var(--colors-secondary-text); }
+.hud-panel input:not([type="range"]):not([type="checkbox"]), .hud-panel select {
+  padding: 8px 9px; width: 100%; border-radius: var(--radii-small); border: 1px solid var(--colors-border);
+  background: var(--colors-background); color: var(--colors-text); font: inherit; color-scheme: dark;
+}
+.hud-panel input[type="range"], .hud-panel input[type="checkbox"] { accent-color: var(--colors-accent); }
+.hud-panel input[hidden] { display: none; }
+.hud-panel-heading, .hud-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.hud-panel-heading { justify-content: space-between; margin-bottom: 12px; }
+.hud-panel-heading h2 { margin-bottom: 0; }
+.hud-panel-heading .hud-note { margin-top: 5px; }
+.hud-source { width: min(430px, 100%); }
+.hud-frame, .hud-crop { position: relative; background: var(--colors-background); isolation: isolate; }
+.hud-frame { touch-action: pan-y; user-select: none; }
+.hud-frame[data-drawing="true"] { cursor: crosshair; touch-action: none; }
+.hud-frame img, .hud-crop img { display: block; width: 100%; height: auto; }
+.hud-frame[aria-busy="true"] img { opacity: .65; }
+.hud-frame-empty { display: grid; place-content: center; justify-items: center; gap: 10px; min-height: 180px; color: var(--colors-secondary-text); }
+.hud-region, .hud-ocr-box {
+  position: absolute; border: 1px solid var(--colors-yellow);
+  background: color-mix(in srgb, var(--colors-yellow) 9%, transparent);
+}
+.hud-region { cursor: move; touch-action: none; }
+.hud-region[data-selected="true"], .hud-outline { border: 2px solid var(--colors-text); z-index: 1; }
+.hud-outline, .hud-frame[data-drawing="true"] .hud-region, .hud-ocr-box { pointer-events: none; }
+.hud-outline { border-style: dashed; }
+.hud-resize {
+  position: absolute; bottom: 0; right: 0; width: 14px; height: 14px;
+  background: var(--colors-text); cursor: nwse-resize;
+}
+.hud-transport { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; gap: 7px; align-items: center; margin-top: 12px; }
+.hud-transport form { display: flex; width: 104px; gap: 5px; align-items: center; font-size: 13px; }
+.hud-transport input { min-width: 0; }
+.hud-note { color: var(--colors-secondary-text); font-size: 13px; margin: 10px 0 0; }
+.hud-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.hud-tools form { margin-top: 12px; }
+.hud-coordinates, .hud-profile-fields { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin: 10px 0 12px; }
+.hud-panel label.hud-check { display: inline-flex; align-items: center; gap: 6px; }
+.hud-crop { width: fit-content; max-width: 100%; margin: 14px 0 10px; }
+.hud-crop img { width: auto; max-width: 100%; max-height: 280px; }
+.hud-ocr-box { border-color: var(--colors-success); background: transparent; }
+.hud-panel .hud-threshold { display: grid; grid-template-columns: 1fr auto; }
+.hud-threshold input { grid-column: 1 / -1; }
+.hud-lines { list-style: none; margin: 8px 0 0; padding: 0; }
+.hud-lines li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--colors-border); overflow-wrap: anywhere; }
+.hud-lines strong { color: var(--colors-success); }
+@media (min-width: 1220px) {
+  .hud-calibration:has(.hud-tools) { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+  .hud-tools { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 920px) {
+  .hud-profile-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .hud-coordinates { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 680px) {
+  .hud-tools { grid-template-columns: minmax(0,1fr); }
+}

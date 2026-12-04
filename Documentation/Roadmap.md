@@ -1,0 +1,79 @@
+# Trackable roadmap
+
+## Automatic reel preview
+- [x] Stable watched-folder imports enqueue one THE FINALS reel job per new recording.
+- [x] The English HUD detector groups repeated cue readings, excludes death cards as events, and allows named spectator plays and corroborated team payouts.
+- [x] The reel builder groups source windows and renders a validated H.264 MP4 with the first available audio track.
+- [x] The WebUI shows analysis, source cue seeks, preview and download, including existing recordings and selected ranges.
+- [ ] Validate broader HUD variants and event coverage with recorded annotations.
+- [ ] Add publishing integrations after validating and securing the export workflow.
+
+## M1 — Foundation
+- [x] F01 Swift 6 server/tool Xcode targets build; SQLite migration and restart tests pass.
+- [x] F02 Stable recursive imports, SHA-256 deduplication, source containment.
+- [x] F03 Durable queue, priority, recovery, retry and cancellation.
+- [x] F04 Native metadata/thumbnail pipeline and compatibility fallback.
+- [x] F05 Versioned API, bounded playback with range support and WebSocket changes.
+- [x] F06 React library/activity/setup shell; production static bundle.
+- [x] F07 macOS menu bar controller with server status, WebUI access and owned-process shutdown.
+- [x] F08 Shared generated Swift/CSS tokens; deployment and backup instructions.
+- [x] F09 Host capability report and real-recording end-to-end smoke test.
+- [x] F10 Add and pause watch folders in the WebUI, with per-folder scan status and settings that survive a restart.
+- [x] F11 Simplify the playback workspace and provide phone navigation without a fixed sidebar.
+
+## M2 — Calibrated detection proof of concept
+- [x] D01 Standalone sequential frame sampler with configurable OCR regions and JSON metrics.
+- [x] D02 Local sample corpus, versioned annotation schema and initial manually reviewed HUD cues.
+- [x] D03 Web frame scrubbing, region drawing, cropped previews, draft profile import/export and OCR inspection.
+- [ ] D04 Validate experimental elimination, objective and death cue rules across recorded HUD variants.
+- [ ] D05 Detailed candidate scan, precision/recall benchmark and regression corpus.
+- [x] D06 Repeated first-person and spectator handle reads, and corroborating team cash changes for the sampled cyan Cashout HUD.
+- [ ] D07 Validate completed steal and stopped-steal cues with annotated footage across HUD layouts.
+
+## M3 — Highlights
+- [x] H01 Deterministic tested scoring/grouping/boundary primitives.
+- [ ] H02 Add confirmed events, manual corrections and collections to persisted reel reports and source ranges.
+- [ ] H03 Clip editor, event timeline, editable boundaries and event thumbnails.
+- [x] H04 Representative reel covers selected around detected cues and displayed in the library.
+- [x] H05 Thumbnail and reel badges count detected eliminations, team wipes, objective plays and assists in the exported clips.
+- [x] H06 Review the lead-in to recurring death-card readings in a finished scan.
+- [ ] H07 Collect annotated match footage and validate repeatable gameplay recommendations.
+- [x] H08 Group combat and objective cues into plays and choose endings using HUD gaps, death cards, perspective changes, and relative audio lulls.
+- [x] H09 Re-edit saved analyses, show play boundaries, and give downloaded highlights descriptive names.
+- [x] H10 Display linked match modes and Cashout-family HUD evidence. Support library titles independent of source paths.
+- [ ] H11 Identify additional modes and exact playlists from annotated footage.
+- [x] H12 Title reels from included events, the recording date, and available mode evidence.
+- [x] H13 Share a themed playback interface between original recordings, highlights, and daily reels.
+- [x] H14 Open recordings by link and jump from a detected play to its point in the reel or original.
+
+## M4 — Exports and montages
+- [ ] E01 Confirm hardware encoding and add encode-level progress to the validated AVFoundation MP4 export.
+- [ ] E02 Lossless/keyframe-aware export, audio selection, size presets.
+- [ ] E03 Reusable montage templates, ordering and supplied music.
+- [x] E04 On-demand daily reels that combine analyzed highlights across recordings by recorded or imported date.
+- [x] E05 Adjustable video and audio crossfades, a slide with a moving graphic accent, hard cuts, and an optional animated title.
+- [ ] E06 Local soundtrack upload, gameplay audio balance, beat detection and beat-aligned cuts.
+- [ ] E07 Evaluate Apple Music options for sourcing soundtracks that can be exported with a reel.
+- [x] E08 Branded stinger with generated artwork and a field-replaceable PNG logo.
+- [x] E09 Animated cue captions for team wipes, objectives and named first-person or spectator plays.
+- [x] E10 Manual and scheduled Discord webhook delivery with a smaller MP4 attachment when needed, persisted delivery history, and local player filtering.
+- [x] E11 Shared Highlighter identity across the WebUI, menu bar, transitions, and new reel exports.
+- [x] E12 Animated openers and between-play wipes on individual reels.
+- [x] E13 Add dated ranked score and league snapshots to named player and spectator overlays.
+- [ ] E14 Verify finals.id account API access and its player-profile contract for automatic ranked overlays.
+- [x] E15 Animate play introductions at the beginning of the cut, with grouped eliminations, team wipes, team cash gain, and confirmed round clocks.
+- [ ] E16 Validate cashout progress-to-time and steal detection on annotated objective footage.
+- [x] E17 Verify webhook destinations and manually publish individual highlights with their detected events.
+- [ ] E18 Coordinate a SwiftBot Highlighter event integration for gameplay notifications.
+
+## M5 — Multi-user
+- [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
+- [ ] U01b Individual accounts, per-user authorization, and managed certificate deployment.
+- [x] U01c A phone access mode without an access code for testing on a private LAN, with a Mac menu setting for switching to HTTPS and sign-in.
+- [ ] U02 Uploads, shared collections and per-player libraries.
+- [x] U03a Local watch roster accepts public finals.id player and club links.
+- [ ] U03b Authenticated finals.id provider and automatic club roster sync.
+- [x] U03c Attach match stats to a recording by hand or confirm an optional Arenyze timestamp suggestion.
+- [ ] U04 Investigate synchronized multi-perspective edits.
+
+Checkboxes mean implementation and relevant verification completed; partial work remains unchecked. See Verification.md for evidence and limits.

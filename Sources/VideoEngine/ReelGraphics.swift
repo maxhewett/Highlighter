@@ -1,0 +1,507 @@
+import AVFoundation
+import CoreText
+import Foundation
+import ImageIO
+import QuartzCore
+import SharedModels
+
+public struct ReelTheme: Sendable {
+    public let artwork: URL?
+    public let logo: URL?
+    public let wordmark: URL?
+    public let glyph: URL?
+
+    public init(artwork: URL? = nil, logo: URL? = nil, wordmark: URL? = nil, glyph: URL? = nil) {
+        self.artwork = artwork
+        self.logo = logo
+        self.wordmark = wordmark
+        self.glyph = glyph
+    }
+}
+
+enum ReelGraphics {
+    private static let accent = CGColor(red: 0.95, green: 0.12, blue: 0.26, alpha: 1)
+    private static let charcoal = CGColor(red: 0.065, green: 0.055, blue: 0.065, alpha: 1)
+
+    static func addStingers(to parent: CALayer, canvas: CGSize, ranges: [CMTimeRange], theme: ReelTheme) {
+        guard !ranges.isEmpty else { return }
+        let picture = loadImage(theme.artwork, maxPixels: 1920)
+        let logo = loadImage(theme.logo, maxPixels: 960) ?? loadImage(theme.wordmark, maxPixels: 960)
+        let scale = canvas.width / 1920
+        let wordmark = logo == nil ? textImage("HIGHLIGHTER", pointSize: 76 * scale,
+                                               size: CGSize(width: 550 * scale, height: 100 * scale)) : nil
+        for range in ranges {
+            let width = canvas.width * 1.39
+            let outside = width / 2 + canvas.width
+            let plate = CALayer()
+            plate.bounds = CGRect(x: 0, y: 0, width: width, height: canvas.height)
+            plate.position = CGPoint(x: outside, y: canvas.height / 2)
+            plate.contents = picture
+            plate.contentsGravity = .resizeAspectFill
+            plate.backgroundColor = charcoal
+            let diagonal: CGFloat = canvas.width * 0.14
+            let shape = CAShapeLayer()
+            shape.frame = plate.bounds
+            shape.path = polygon([
+                CGPoint(x: 0, y: 0), CGPoint(x: width - diagonal, y: 0),
+                CGPoint(x: width, y: canvas.height), CGPoint(x: diagonal, y: canvas.height),
+            ])
+            plate.mask = shape
+            parent.addSublayer(plate)
+
+            let glint = CAShapeLayer()
+            glint.frame = plate.bounds
+            glint.path = polygon([
+                CGPoint(x: 0, y: 0), CGPoint(x: 18 * scale, y: 0),
+                CGPoint(x: diagonal + 18 * scale, y: canvas.height), CGPoint(x: diagonal, y: canvas.height),
+            ])
+            glint.fillColor = accent
+            plate.addSublayer(glint)
+            plate.add(animation("position.x", values: [outside, canvas.width * 0.47, canvas.width * 0.53, -width / 2],
+                                keys: [0, 0.29, 0.69, 1], begin: range.start.seconds, duration: range.duration.seconds),
+                      forKey: "stingerSweep")
+
+            let brand = CALayer()
+            brand.bounds = CGRect(x: 0, y: 0, width: 672 * scale, height: 155 * scale)
+            brand.position = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
+            brand.opacity = 0
+            if let logo {
+                brand.contents = logo
+                brand.contentsGravity = .resizeAspect
+            } else {
+                let lockup = CALayer()
+                lockup.frame = CGRect(x: 61 * scale, y: 34 * scale, width: 550 * scale, height: 100 * scale)
+                lockup.contents = wordmark
+                brand.addSublayer(lockup)
+                let underline = CALayer()
+                underline.frame = CGRect(x: 70 * scale, y: 25 * scale, width: 532 * scale, height: 6 * scale)
+                underline.backgroundColor = accent
+                brand.addSublayer(underline)
+            }
+            parent.addSublayer(brand)
+            brand.add(animation("opacity", values: [0, 0, 1, 1, 0, 0], keys: [0, 0.25, 0.37, 0.62, 0.75, 1],
+                                begin: range.start.seconds, duration: range.duration.seconds), forKey: "brandOpacity")
+            brand.add(animation("transform.scale", values: [0.86, 0.86, 1.02, 1.0, 1.09, 1.09],
+                                keys: [0, 0.24, 0.4, 0.62, 0.76, 1],
+                                begin: range.start.seconds, duration: range.duration.seconds), forKey: "brandScale")
+        }
+    }
+
+    static func addOpener(_ identity: ReelIdentity, to parent: CALayer, canvas: CGSize, duration: Double, theme: ReelTheme) {
+        let unit = canvas.width / 1920
+        let panel = graphicPanel(to: parent, canvas: canvas, y: 72 * unit,
+                                 width: 884 * unit, height: 151 * unit, begin: 0, duration: duration)
+        if let mark = loadImage(theme.logo, maxPixels: 540) ?? loadImage(theme.wordmark, maxPixels: 540) {
+            let logo = CALayer()
+            logo.frame = CGRect(x: 36 * unit, y: 100 * unit, width: 218 * unit, height: 38 * unit)
+            logo.contents = mark
+            logo.contentsGravity = .resizeAspect
+            panel.addSublayer(logo)
+        } else {
+            addText("HIGHLIGHTER", to: panel, x: 36, y: 99, width: 225, height: 37, size: 31, unit: unit)
+        }
+        addText(identity.headline.uppercased(), to: panel,
+                x: 34, y: 41, width: 720, height: 62, size: 58, unit: unit)
+        addText("\(identity.mode.uppercased())  /  \(identity.date.uppercased())", to: panel,
+                x: 37, y: 9, width: 696, height: 32, size: 26, unit: unit)
+    }
+
+    static func addPlayCuts(to parent: CALayer, canvas: CGSize, times: [Double]) {
+        let unit = canvas.width / 1920
+        let width = canvas.width * 0.37
+        let slant = canvas.width * 0.18
+        let height = canvas.height
+        for time in times {
+            let sweep = CALayer()
+            sweep.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            sweep.position = CGPoint(x: -width, y: height / 2)
+            sweep.opacity = 0
+            for (offset, thickness, color) in [
+                (0.0, width * 0.43, charcoal.copy(alpha: 0.58) ?? charcoal),
+                (width * 0.44, 40 * unit, accent),
+                (width * 0.44 + 45 * unit, 7 * unit, CGColor(gray: 1, alpha: 0.88)),
+            ] {
+                let band = CAShapeLayer()
+                band.frame = sweep.bounds
+                band.path = polygon([
+                    CGPoint(x: offset, y: 0), CGPoint(x: offset + thickness, y: 0),
+                    CGPoint(x: offset + thickness + slant, y: height), CGPoint(x: offset + slant, y: height),
+                ])
+                band.fillColor = color
+                sweep.addSublayer(band)
+            }
+            parent.addSublayer(sweep)
+            let begin = max(0, time - 0.20)
+            sweep.add(animation("position.x", values: [-width / 2, canvas.width + width / 2], keys: [0, 1],
+                                begin: begin, duration: 0.40), forKey: "sweep")
+            sweep.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, 0.18, 0.86, 1],
+                                begin: begin, duration: 0.40), forKey: "visibility")
+        }
+    }
+
+    private enum MetricIcon {
+        case target, squad, cash, clock
+    }
+
+    private struct Metric {
+        let icon: MetricIcon
+        let value: String
+        let label: String
+    }
+
+    static func addPlayIntro(_ caption: ReelCaption, to parent: CALayer, canvas: CGSize, begin: Double,
+                             duration: Double, fullFrame: Bool, identity: ReelIdentity?, title: String?, theme: ReelTheme) {
+        let unit = canvas.width / 1920
+        let headline = playHeadline(caption)
+        let metrics = playMetrics(caption)
+        let series = title ?? identity.map { "\($0.mode)  /  \($0.date)" }
+        let view = caption.perspective == .spectator ? "SPECTATING" : nil
+
+        let layer = CALayer()
+        layer.frame = fullFrame
+            ? CGRect(origin: .zero, size: canvas)
+            : CGRect(x: 70 * unit, y: canvas.height * 0.22, width: 1020 * unit, height: 142 * unit)
+        layer.opacity = 0
+        if fullFrame {
+            addPlayBackdrop(to: layer, canvas: canvas, unit: unit, begin: begin, duration: duration)
+            if let logo = loadImage(theme.logo, maxPixels: 600) ?? loadImage(theme.wordmark, maxPixels: 600) {
+                let mark = CALayer()
+                mark.frame = CGRect(x: 126 * unit, y: 855 * unit, width: 232 * unit, height: 45 * unit)
+                mark.contents = logo
+                mark.contentsGravity = .resizeAspect
+                layer.addSublayer(mark)
+            }
+            if let series {
+                addText(series.uppercased(), to: layer, x: 126, y: 799, width: 1060, height: 42, size: 34, unit: unit)
+            }
+
+            if let player = caption.player {
+                addText([view, headline].compactMap { $0 }.joined(separator: "  /  "), to: layer,
+                        x: 122, y: 629, width: 1200, height: 69, size: 51, unit: unit)
+                addText(player.uppercased(), to: layer,
+                        x: 112, y: 385, width: 1630, height: 254, size: 211, unit: unit)
+            } else {
+                addText(headline, to: layer,
+                        x: 112, y: 407, width: 1550, height: 210, size: 159, unit: unit)
+            }
+            let underline = CALayer()
+            underline.frame = CGRect(x: 125 * unit, y: 385 * unit, width: 161 * unit, height: 9 * unit)
+            underline.backgroundColor = accent
+            layer.addSublayer(underline)
+            underline.add(animation("transform.scale.x", values: [0.1, 1.15, 1, 1],
+                                    keys: [0, 0.29, 0.48, 1], begin: begin, duration: duration), forKey: "underline")
+            addMetrics(metrics, to: layer, at: CGPoint(x: 126, y: 235), unit: unit, compact: false)
+            if let rank = rankLine(caption) {
+                addText(rank, to: layer, x: 125, y: 170, width: 1200, height: 46, size: 32, unit: unit)
+            }
+        } else {
+            let width = layer.bounds.width
+            let height = layer.bounds.height
+            let background = CAShapeLayer()
+            background.frame = layer.bounds
+            background.path = polygon([.zero, CGPoint(x: width - 85 * unit, y: 0), CGPoint(x: width, y: height),
+                                       CGPoint(x: 36 * unit, y: height)])
+            background.fillColor = charcoal.copy(alpha: 0.85)
+            layer.addSublayer(background)
+            let strike = CAShapeLayer()
+            strike.frame = layer.bounds
+            strike.path = polygon([.zero, CGPoint(x: 9 * unit, y: 0), CGPoint(x: 45 * unit, y: height),
+                                   CGPoint(x: 36 * unit, y: height)])
+            strike.fillColor = accent
+            layer.addSublayer(strike)
+            let subheading = [view, series?.uppercased() ?? headline].compactMap { $0 }.joined(separator: "  /  ")
+            if let player = caption.player {
+                addText(subheading, to: layer, x: 60, y: 92, width: 482, height: 36, size: 28, unit: unit)
+                addText(player.uppercased(), to: layer, x: 57, y: 33, width: 475, height: 62, size: 58, unit: unit)
+            } else {
+                addText(headline, to: layer, x: 58, y: 44, width: 548, height: 66, size: 53, unit: unit)
+                if let series {
+                    addText(series.uppercased(), to: layer, x: 60, y: 95, width: 470, height: 29, size: 24, unit: unit)
+                }
+            }
+            if let rank = rankLine(caption) {
+                addText(rank, to: layer, x: 60, y: 3, width: 490, height: 29, size: 25, unit: unit)
+            }
+            let compact = metrics.count > 3 ? metrics.filter { $0.icon != .squad } : metrics
+            addMetrics(compact, to: layer, at: CGPoint(x: 545, y: 47), unit: unit, compact: true)
+            layer.add(animation("transform.translation.x", values: [-65 * unit, 0, 0, 38 * unit],
+                                keys: [0, 0.19, 0.76, 1], begin: begin, duration: duration), forKey: "travel")
+        }
+        parent.addSublayer(layer)
+        layer.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, 0.13, 0.78, 1],
+                            begin: begin, duration: duration), forKey: "appearance")
+    }
+
+    private static func playHeadline(_ caption: ReelCaption) -> String {
+        let count = caption.play?.eliminations ?? 0
+        if caption.kind.isObjective || caption.kind == .teamWipe {
+            return caption.kind.caption.uppercased()
+        }
+        if count >= 2 {
+            return caption.player == nil ? "\(count) ELIMINATIONS" : "MULTIKILL"
+        }
+        return caption.kind.caption.uppercased()
+    }
+
+    private static func playMetrics(_ caption: ReelCaption) -> [Metric] {
+        let eliminations = caption.play?.eliminations ?? (caption.kind == .elimination ? 1 : 0)
+        let wipes = caption.play?.teamWipes ?? (caption.kind == .teamWipe ? 1 : 0)
+        var result: [Metric] = []
+        if eliminations > 0 {
+            result.append(Metric(icon: .target, value: "×\(eliminations)", label: eliminations == 1 ? "ELIMINATION" : "ELIMINATIONS"))
+        }
+        if wipes > 0 {
+            result.append(Metric(icon: .squad, value: "×\(wipes)", label: wipes == 1 ? "TEAM WIPE" : "TEAM WIPES"))
+        }
+        let gain = caption.play == nil ? caption.cashGain : caption.play?.teamCashGain
+        if let gain {
+            result.append(Metric(icon: .cash, value: "+$\(formatted(gain))", label: "TEAM GAIN"))
+        }
+        if let clock = caption.play?.roundSecondsRemaining {
+            let time = "\(clock / 60):\(String(format: "%02d", clock % 60))"
+            result.append(Metric(icon: .clock, value: time, label: "ROUND CLOCK"))
+        }
+        return result
+    }
+
+    private static func rankLine(_ caption: ReelCaption) -> String? {
+        guard let stats = caption.rankedPlayer else { return nil }
+        var parts = ["\(formatted(stats.score)) RS"]
+        if let league = stats.league { parts.append(league.uppercased()) }
+        if let date = stats.capturedAt {
+            let stamp = date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_NZ")))
+            parts.append("AS OF \(stamp.uppercased())")
+        }
+        return parts.joined(separator: "  /  ")
+    }
+
+    private static func addPlayBackdrop(to layer: CALayer, canvas: CGSize, unit: CGFloat, begin: Double, duration: Double) {
+        let shade = CAGradientLayer()
+        shade.frame = layer.bounds
+        shade.startPoint = CGPoint(x: 0, y: 0.42)
+        shade.endPoint = CGPoint(x: 1, y: 0.55)
+        shade.colors = [charcoal.copy(alpha: 0.98) ?? charcoal, charcoal.copy(alpha: 0.89) ?? charcoal,
+                        charcoal.copy(alpha: 0.47) ?? charcoal]
+        shade.locations = [0, 0.58, 1]
+        layer.addSublayer(shade)
+
+        let slash = CAShapeLayer()
+        slash.frame = layer.bounds
+        slash.path = polygon([
+            CGPoint(x: 1088 * unit, y: 0), CGPoint(x: 1190 * unit, y: 0),
+            CGPoint(x: 1720 * unit, y: canvas.height), CGPoint(x: 1618 * unit, y: canvas.height),
+        ])
+        slash.fillColor = accent.copy(alpha: 0.74)
+        layer.addSublayer(slash)
+        slash.add(animation("transform.translation.x", values: [390 * unit, 0, -22 * unit, -370 * unit],
+                            keys: [0, 0.28, 0.75, 1], begin: begin, duration: duration), forKey: "slash")
+
+        let contour = CGMutablePath()
+        for radius in [CGFloat(233), 276, 340] {
+            contour.addEllipse(in: CGRect(x: (1508 - radius) * unit, y: (552 - radius) * unit,
+                                          width: radius * 2 * unit, height: radius * 2 * unit))
+        }
+        for segment in [([1200, 1800], 552), ([1320, 1710], 586)] {
+            contour.move(to: CGPoint(x: CGFloat(segment.0[0]) * unit, y: CGFloat(segment.1) * unit))
+            contour.addLine(to: CGPoint(x: CGFloat(segment.0[1]) * unit, y: CGFloat(segment.1) * unit))
+        }
+        let lines = CAShapeLayer()
+        lines.frame = layer.bounds
+        lines.path = contour
+        lines.fillColor = nil
+        lines.strokeColor = CGColor(gray: 0.94, alpha: 0.38)
+        lines.lineWidth = 2 * unit
+        layer.addSublayer(lines)
+        lines.add(animation("strokeEnd", values: [0.08, 1, 1], keys: [0, 0.48, 1],
+                            begin: begin, duration: duration), forKey: "contour")
+    }
+
+    private static func addMetrics(_ metrics: [Metric], to layer: CALayer, at origin: CGPoint,
+                                   unit: CGFloat, compact: Bool) {
+        let count = CGFloat(max(metrics.count, 1))
+        let spacing = compact ? min(165, 417 / count) : min(303, 1190 / count)
+        for (index, metric) in metrics.enumerated() {
+            let x = origin.x + CGFloat(index) * spacing
+            let y = origin.y
+            let size: CGFloat = compact ? 27 : 46
+            let mark = CAShapeLayer()
+            mark.frame = CGRect(x: x * unit, y: (y + (compact ? 26 : 39)) * unit, width: size * unit, height: size * unit)
+            mark.path = metricPath(metric.icon, size: size * unit)
+            mark.strokeColor = CGColor(gray: 0.97, alpha: 1)
+            mark.fillColor = nil
+            mark.lineWidth = (compact ? 2.4 : 3.6) * unit
+            mark.lineCap = .round
+            mark.lineJoin = .round
+            layer.addSublayer(mark)
+            addText(metric.value, to: layer, x: x + size + 7, y: y + (compact ? 15 : 17),
+                    width: spacing - size - 17, height: compact ? 48 : 73, size: compact ? 35 : 61, unit: unit)
+            addText(metric.label, to: layer, x: x, y: y - 6, width: spacing - 9,
+                    height: compact ? 25 : 35, size: compact ? 22 : 28, unit: unit)
+        }
+    }
+
+    private static func metricPath(_ icon: MetricIcon, size: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        func trace(_ vertices: [CGPoint]) { path.addLines(between: vertices) }
+        switch icon {
+        case .target:
+            path.addEllipse(in: CGRect(x: size * 0.22, y: size * 0.22, width: size * 0.56, height: size * 0.56))
+            trace([CGPoint(x: size * 0.5, y: size * 0.07), CGPoint(x: size * 0.5, y: size * 0.36)])
+            trace([CGPoint(x: size * 0.5, y: size * 0.64), CGPoint(x: size * 0.5, y: size * 0.93)])
+            trace([CGPoint(x: size * 0.07, y: size * 0.5), CGPoint(x: size * 0.36, y: size * 0.5)])
+            trace([CGPoint(x: size * 0.64, y: size * 0.5), CGPoint(x: size * 0.93, y: size * 0.5)])
+        case .squad:
+            for x in [CGFloat(0.24), 0.76] {
+                path.addEllipse(in: CGRect(x: size * (x - 0.12), y: size * 0.58, width: size * 0.24, height: size * 0.24))
+                trace([CGPoint(x: size * (x - 0.18), y: size * 0.48), CGPoint(x: size * x, y: size * 0.19),
+                       CGPoint(x: size * (x + 0.18), y: size * 0.48)])
+            }
+        case .cash:
+            path.addRoundedRect(in: CGRect(x: size * 0.07, y: size * 0.26, width: size * 0.86, height: size * 0.49),
+                                cornerWidth: size * 0.06, cornerHeight: size * 0.06)
+            path.addEllipse(in: CGRect(x: size * 0.39, y: size * 0.38, width: size * 0.22, height: size * 0.22))
+        case .clock:
+            path.addEllipse(in: CGRect(x: size * 0.10, y: size * 0.10, width: size * 0.80, height: size * 0.80))
+            trace([CGPoint(x: size * 0.5, y: size * 0.74), CGPoint(x: size * 0.5, y: size * 0.5),
+                   CGPoint(x: size * 0.67, y: size * 0.38)])
+        }
+        return path
+    }
+
+    private static func graphicPanel(to parent: CALayer, canvas: CGSize, y: CGFloat, width: CGFloat,
+                                     height: CGFloat, begin: Double, duration: Double) -> CALayer {
+        let unit = canvas.width / 1920
+        let panel = CALayer()
+        panel.frame = CGRect(x: 70 * unit, y: y, width: width, height: height)
+        panel.opacity = 0
+        let background = CAShapeLayer()
+        background.frame = panel.bounds
+        background.path = polygon([.zero, CGPoint(x: width - 67 * unit, y: 0), CGPoint(x: width, y: height),
+                                   CGPoint(x: 0, y: height)])
+        background.fillColor = charcoal.copy(alpha: 0.94)
+        panel.addSublayer(background)
+
+        let colorBand = CALayer()
+        colorBand.frame = CGRect(x: 0, y: height - 5 * unit, width: width, height: 5 * unit)
+        colorBand.backgroundColor = accent
+        panel.addSublayer(colorBand)
+        let tab = CAShapeLayer()
+        tab.frame = panel.bounds
+        tab.fillColor = accent
+        tab.path = polygon([.zero, CGPoint(x: 12 * unit, y: 0), CGPoint(x: 28 * unit, y: height),
+                            CGPoint(x: 0, y: height)])
+        panel.addSublayer(tab)
+
+        let chevrons = CGMutablePath()
+        for offset in [0.0, 16 * unit, 32 * unit] {
+            chevrons.move(to: CGPoint(x: width - 103 * unit + offset, y: 24 * unit))
+            chevrons.addLine(to: CGPoint(x: width - 65 * unit + offset, y: height - 22 * unit))
+        }
+        let lines = CAShapeLayer()
+        lines.frame = panel.bounds
+        lines.path = chevrons
+        lines.strokeColor = accent.copy(alpha: 0.58)
+        lines.lineWidth = 3 * unit
+        panel.addSublayer(lines)
+
+        let reveal = CALayer()
+        reveal.anchorPoint = .zero
+        reveal.frame = panel.bounds
+        reveal.backgroundColor = CGColor(gray: 1, alpha: 1)
+        panel.mask = reveal
+        parent.addSublayer(panel)
+        let enter = min(0.24 / duration, 0.25)
+        let exit = max(1 - 0.26 / duration, 0.7)
+        reveal.add(animation("bounds.size.width", values: [0, width, width, 0], keys: [0, NSNumber(value: enter), NSNumber(value: exit), 1],
+                             begin: begin, duration: duration), forKey: "reveal")
+        panel.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, NSNumber(value: enter * 0.7), NSNumber(value: exit), 1],
+                            begin: begin, duration: duration), forKey: "visibility")
+        panel.add(animation("transform.translation.x", values: [-34 * unit, 0, 0, 32 * unit],
+                            keys: [0, NSNumber(value: enter), NSNumber(value: exit), 1],
+                            begin: begin, duration: duration), forKey: "travel")
+        return panel
+    }
+
+    private static func addText(_ text: String, to panel: CALayer, x: CGFloat, y: CGFloat, width: CGFloat,
+                                height: CGFloat, size: CGFloat, unit: CGFloat) {
+        let label = CALayer()
+        label.frame = CGRect(x: x * unit, y: y * unit, width: width * unit, height: height * unit)
+        label.contents = textImage(text, pointSize: size * unit, size: label.bounds.size)
+        panel.addSublayer(label)
+    }
+
+    private static func formatted(_ value: Int) -> String {
+        value.formatted(.number.locale(Locale(identifier: "en_NZ")))
+    }
+
+    static func cornerGlyph(_ theme: ReelTheme) -> CGImage? {
+        loadImage(theme.glyph, maxPixels: 180)
+    }
+
+    static func animationLayers(canvas: CGSize) -> (parent: CALayer, video: CALayer) {
+        let frame = CGRect(origin: .zero, size: canvas)
+        let parent = CALayer()
+        parent.frame = frame
+        let video = CALayer()
+        video.frame = frame
+        parent.addSublayer(video)
+        return (parent, video)
+    }
+
+    static func addCornerMark(_ glyph: CGImage, to parent: CALayer, canvas: CGSize) {
+        let scale = min(canvas.width / 1920, canvas.height / 1080)
+        let side = 56 * scale
+        let margin = 44 * scale
+        let panel = CALayer()
+        panel.frame = CGRect(x: canvas.width - margin - side, y: canvas.height - margin - side, width: side, height: side)
+        panel.backgroundColor = charcoal.copy(alpha: 0.74)
+        panel.cornerRadius = 11 * scale
+        panel.borderColor = CGColor(gray: 1, alpha: 0.26)
+        panel.borderWidth = scale
+        let letter = CALayer()
+        letter.frame = CGRect(x: 13 * scale, y: 15 * scale, width: 30 * scale, height: 29 * scale)
+        letter.contents = glyph
+        letter.contentsGravity = .resizeAspect
+        panel.addSublayer(letter)
+        let underline = CALayer()
+        underline.frame = CGRect(x: 13 * scale, y: 9 * scale, width: 30 * scale, height: 3 * scale)
+        underline.backgroundColor = accent
+        panel.addSublayer(underline)
+        parent.addSublayer(panel)
+    }
+
+    private static func polygon(_ points: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        path.closeSubpath()
+        return path
+    }
+
+    private static func animation(_ path: String, values: [CGFloat], keys: [NSNumber], begin: Double,
+                                  duration: Double) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath: path)
+        animation.values = values.map { NSNumber(value: Double($0)) }
+        animation.keyTimes = keys
+        animation.beginTime = AVCoreAnimationBeginTimeAtZero + begin
+        animation.duration = duration
+        animation.isRemovedOnCompletion = false
+        return animation
+    }
+
+    private static func textImage(_ text: String, pointSize: CGFloat, size: CGSize) -> CGImage? {
+        let font = CTFontCreateWithName("HelveticaNeue-CondensedBlack" as CFString, pointSize, nil)
+        let label = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+        let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(label), nil, nil, nil)
+        let fitted = CTFontCreateCopyWithAttributes(font, pointSize * min(1, (size.width - 3) / max(width, 1)), nil, nil)
+        return MontageExporter.titleImage(text, font: fitted, size: size)
+    }
+
+    private static func loadImage(_ url: URL?, maxPixels: Int) -> CGImage? {
+        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ] as CFDictionary)
+    }
+}

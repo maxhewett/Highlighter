@@ -1,0 +1,451 @@
+import Foundation
+import Testing
+import Vapor
+import VaporTesting
+import ServerCore
+import SharedModels
+import StorageEngine
+import MediaIngestion
+import JobEngine
+import MediaEngine
+
+@Test func webWatchFolderPersistsAndPausedRecordingsStillStream() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = root.appendingPathComponent("storage")
+    let captures = root.appendingPathComponent("captures")
+    let nested = captures.appendingPathComponent("session")
+    for directory in [storage, nested] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    let payload = Data("synthetic transport fixture".utf8)
+    let sample = nested.appendingPathComponent("fixture.mp4")
+    try payload.write(to: sample)
+    var config = ServerConfiguration()
+    config.storagePath = storage.path
+    config.webRoot = root.appendingPathComponent("web").path
+    config.stabilitySeconds = 1
+    let database = storage.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: database)
+    let ingestor = FolderIngestor(store: store, configuration: config)
+    let app = try await Application.make(.testing)
+    let worker = JobWorker(store: store) { _ in }
+    let host: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+    let value = AddWatchedFolder(path: captures.path, game: "other", player: "Fixture player")
+    let body = ByteBuffer(bytes: try JSONCoding.encoder().encode(value))
+    do {
+        try configure(app, configuration: config, store: store, ingestor: ingestor, worker: worker)
+        try await app.testing().test(.POST, "/api/v1/folders",
+                                     headers: ["Host": "127.0.0.1:8797", "Origin": "https://example.com", "Content-Type": "application/json"],
+                                     body: body, afterResponse: { #expect($0.status == .forbidden) })
+        try await app.testing().test(.POST, "/api/v1/folders", headers: host, body: body, afterResponse: {
+            #expect($0.status == .ok)
+        })
+        try await app.testing().test(.POST, "/api/v1/folders", headers: host, body: body, afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        let watched = try #require(await ingestor.folders().first)
+        #expect(watched.path == captures.resolvingSymlinksInPath().path)
+        var imported: Recording?
+        let clockStart = Date()
+        for index in 0..<40 {
+            await ingestor.scan(now: clockStart.addingTimeInterval(Double(index) * 2 + 3))
+            imported = try await store.recordings().first
+            if imported != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let recording = try #require(imported)
+        #expect(recording.folderID == watched.id)
+        #expect(recording.player == "Fixture player")
+        try await app.testing().test(.POST, "/api/v1/folders/\(watched.id)/pause", headers: host,
+                                     body: ByteBuffer(string: #"{"paused":true}"#), afterResponse: { response in
+            #expect(response.status == .ok)
+            let monitor = try response.content.decode(FolderMonitor.self)
+            #expect(monitor.folders.first?.state == .paused)
+        })
+        let reopened = try LibraryStore(path: database)
+        #expect(try await reopened.watchedFolders(configured: []).first?.paused == true)
+        let later = nested.appendingPathComponent("later.mp4")
+        try Data("different synthetic payload".utf8).write(to: later)
+        await ingestor.scan(now: Date().addingTimeInterval(10))
+        #expect(try await store.recordings().count == 1)
+        try await app.testing().test(.GET, "/api/v1/recordings/\(recording.id)/stream",
+                                     headers: ["Host": "127.0.0.1:8797", "Range": "bytes=0-8"], afterResponse: {
+            #expect($0.status == .partialContent)
+            #expect(Array($0.body.readableBytesView) == Array(payload.prefix(9)))
+        })
+        await ingestor.stopNotifications()
+        try await app.asyncShutdown()
+    } catch {
+        await ingestor.stopNotifications()
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+@Test func calibrationDraftsPersistAndInspectionRequiresAnAuthorizedSource() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: database)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    var recording = Recording(path: root.appendingPathComponent("synthetic-fixture.mp4").path,
+                              folder: WatchedFolder(id: "unconfigured", path: root.path),
+                              fingerprint: "synthetic", fileSize: 1, modified: 1)
+    try await store.insert(recording)
+    recording.state = .ready
+    recording.metadata = MediaMetadata(duration: 4, width: 1280, height: 720, frameRate: 30, codec: "synthetic")
+    try await store.save(recording)
+    let app = try await Application.make(.testing)
+    let host: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+    let profiles = "/api/v1/calibration/profiles"
+    let inspect = "/api/v1/calibration/recordings/\(recording.id)/inspect"
+    let region = HUDRegion(id: "fixture", x: 0.2, y: 0.2, width: 0.3, height: 0.3)
+    var draft = HUDProfile(id: "synthetic-draft", regions: [region])
+    func json(_ value: some Encodable) throws -> ByteBuffer {
+        ByteBuffer(bytes: try JSONCoding.encoder().encode(value))
+    }
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in })
+        try await app.testing().test(.POST, profiles + "/validate", headers: host, body: json(draft), afterResponse: {
+            #expect($0.status == .ok)
+        })
+        #expect(try await store.hudProfiles().isEmpty)
+        try await app.testing().test(.POST, profiles, headers: host, body: json(draft), afterResponse: {
+            #expect($0.status == .ok)
+        })
+        draft.calibrated = true
+        try await app.testing().test(.POST, profiles, headers: host, body: json(draft), afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        let reopened = try LibraryStore(path: database)
+        let saved = try #require(await reopened.hudProfiles().first)
+        #expect(!saved.calibrated)
+        #expect(saved.regions == [region])
+        try await app.testing().test(.POST, inspect, headers: host, body: json(HUDInspectionRequest(time: 4)), afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        let invalid = HUDRegion(id: "fixture", x: 0.9, y: 0.2, width: 0.3, height: 0.3)
+        try await app.testing().test(.POST, inspect, headers: host, body: json(HUDInspectionRequest(time: 1, region: invalid)),
+                                     afterResponse: { #expect($0.status == .badRequest) })
+        try await app.testing().test(.POST, inspect, headers: host, body: json(HUDInspectionRequest(time: 1)), afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+@Test func matchLookupSuggestsTheTimestampOverlapAndOnlyPersistsAConfirmedLink() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: database)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    let recordedAt = try Date.ISO8601FormatStyle().parse("2026-12-01T09:10:00Z")
+    var recording = Recording(path: root.appendingPathComponent("synthetic-fixture.mp4").path,
+                              folder: WatchedFolder(id: "fixture", path: root.path), fingerprint: "synthetic",
+                              fileSize: 1, modified: recordedAt.timeIntervalSince1970)
+    try await store.insert(recording)
+    recording.state = .ready
+    recording.metadata = MediaMetadata(duration: 120, width: 1280, height: 720, frameRate: 30, codec: "synthetic")
+    try await store.save(recording)
+    let recordingID = recording.id
+    let lookup = ArenyzeMatches(apiKey: "synthetic-test-credential") { request in
+        let url = try #require(request.url)
+        #expect(url.absoluteString == "https://public-api.arenyze.com/thefinals/api/player/Fixture%230042/matches?limit=50")
+        #expect(request.value(forHTTPHeaderField: "api-key") == "synthetic-test-credential")
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let data = Data("""
+        {"embarkName":"Fixture#0042","matches":[
+          {"id":"B5E17B60-9AF5-443A-A5E7-31FEA5554A66","mode":{"name":"Synthetic mode"},
+           "map":"Synthetic map","startedAt":"2026-12-01T09:10:30.000Z","endedAt":"2026-12-01T09:20:30.000Z",
+           "stats":{"eliminations":9,"deaths":3},"recordedByPlayer":true},
+          {"id":"0E07202F-572C-4E11-A35C-328D5998D6F7","mode":{"name":"Synthetic mode"},
+           "map":"Another synthetic map","startedAt":"2026-12-01T08:59:00.000Z","endedAt":"2026-12-01T09:10:00.000Z",
+           "stats":{"eliminations":5,"deaths":6},"recordedByPlayer":false}]}
+        """.utf8)
+        return (data, response)
+    }
+    let provider = try #require(lookup)
+    let app = try await Application.make(.testing)
+    let route = "/api/v1/recordings/\(recordingID)/match"
+    let host: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+    func body(_ value: some Encodable) throws -> ByteBuffer {
+        ByteBuffer(bytes: try JSONCoding.encoder().encode(value))
+    }
+    do {
+        try configure(app, configuration: config, store: store,
+                      ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, matchLookup: provider)
+        try await app.testing().test(.POST, route + "/lookup", headers: host,
+                                     body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: { response in
+            #expect(response.status == .ok)
+            let candidates = try response.content.decode([MatchCandidate].self)
+            #expect(candidates.first?.match.map == "Another synthetic map")
+            #expect(candidates.first?.timing?.assumedCaptureEdge == .end)
+            #expect(candidates.first?.timing?.overlapSeconds == 120)
+            #expect(candidates.first?.match.recordedByPlayer == false)
+            #expect(candidates.last?.timing?.overlapSeconds == 90)
+        })
+        #expect(try await store.recordingMatch(recordingID) == nil)
+        var manual = MatchSnapshot(url: URL(string: "https://finals.id/player/Fixture%230042"), embarkID: "Fixture#0042",
+                                   stats: MatchStats(eliminations: 7, deaths: 0))
+        try await app.testing().test(.PUT, route, headers: host, body: body(manual), afterResponse: {
+            #expect($0.status == .ok)
+        })
+        let reopened = try LibraryStore(path: database)
+        #expect(try await reopened.recordingMatch(recordingID) == manual)
+        manual.stats.deaths = -1
+        try await app.testing().test(.PUT, route, headers: host, body: body(manual), afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        #expect(try await reopened.recordingMatch(recordingID)?.stats.deaths == 0)
+        try await app.testing().test(.DELETE, route, headers: host, afterResponse: {
+            #expect($0.status == .ok)
+        })
+        #expect(try await reopened.recordingMatch(recordingID) == nil)
+        #expect(try await reopened.recording(recordingID)?.state == .ready)
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+@Test func phoneAccessDefaultsToNoCodeAndKeepsFolderAdministrationProtected() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let settings = try JSONCoding.decoder().decode(PhoneAccessConfiguration.self,
+        from: Data(#"{"address":"192.168.1.51","port":8798}"#.utf8))
+    #expect(!settings.authenticationRequired)
+    #expect(settings.url == "http://192.168.1.51:8798")
+    var requiringCode = settings
+    requiringCode.requireAuthentication = true
+    #expect(throws: PlatformError.self) { try requiringCode.validate(localPort: 8797) }
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    config.phoneAccess = settings
+    let app = try await Application.make(.testing)
+    let phone = try PhoneAccess(settings: settings, webRoot: config.webRoot)
+    let host: HTTPHeaders = ["Host": "192.168.1.51:8798"]
+    let localWrite: HTTPHeaders = ["Host": "192.168.1.51:8798", "Origin": "http://192.168.1.51:8798"]
+    do {
+        try configure(app, configuration: config, store: store,
+                      ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, phone: phone)
+        try await app.testing().test(.GET, "/api/v1/library", headers: host, afterResponse: {
+            #expect($0.status == .ok)
+        })
+        try await app.testing().test(.GET, "/api/v1/library", headers: ["Host": "unconfigured.example"], afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.POST, "/api/v1/folders", headers: localWrite, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.POST, "/api/v1/scan",
+                                     headers: ["Host": "192.168.1.51:8798", "Origin": "https://example.invalid"], afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.POST, "/phone/sign-in", headers: localWrite, afterResponse: {
+            #expect($0.status == .notFound)
+        })
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+private actor CapturedDiscordPosts {
+    var count = 0
+    var checks = 0
+
+    func send(_ request: URLRequest, _ body: Data) throws -> (Data, HTTPURLResponse) {
+        let url = try #require(request.url)
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        if request.httpMethod == "GET" {
+            checks += 1
+            #expect(url.host == "discord.com")
+            #expect(url.query == nil)
+            #expect(body.isEmpty)
+            return (Data(#"{"id":"123456789012345678","type":1,"name":"Fixture channel","token":"SYNTHETIC_TOKEN_FOR_TESTS","guild_id":"123456789012345680","channel_id":"123456789012345681"}"#.utf8), response)
+        }
+        count += 1
+        #expect(request.url?.host == "discord.com")
+        #expect(request.url?.query == "wait=true")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+        let prefix = count == 1 ? "daily-highlights" : "highlighter"
+        #expect(body.range(of: Data("name=\"files[0]\"; filename=\"\(prefix)-2026-12-04.mp4\"".utf8)) != nil)
+        #expect(body.range(of: Data("\"allowed_mentions\"".utf8)) != nil)
+        #expect(body.range(of: Data("SYNTHETIC_DISCORD_ATTACHMENT".utf8)) != nil)
+        if count == 2 { #expect(body.range(of: Data("Team wipes".utf8)) != nil) }
+        let result = Data(#"{"id":"123456789012345679","guild_id":"123456789012345680","channel_id":"123456789012345681"}"#.utf8)
+        return (result, response)
+    }
+}
+
+@Test func discordDeliveryIsPrivateDurableAndDoesNotPostTwice() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let exports = root.appendingPathComponent("exports")
+    try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let captured = CapturedDiscordPosts()
+    let transport = DiscordTransport { request, content in try await captured.send(request, content) }
+    let publisher = DiscordPublisher(store: store, storage: root, webRoot: root.appendingPathComponent("web"), transport: transport)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    let app = try await Application.make(.testing)
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, discord: publisher)
+        let credential = "SYNTHETIC_TOKEN_FOR_TESTS"
+        let route = "/api/v1/publishing/discord/settings"
+        let headers: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+        let options = DiscordSchedule()
+        let schedule = try JSONSerialization.jsonObject(with: JSONCoding.encoder().encode(options))
+        func body(_ host: String) throws -> ByteBuffer {
+            let webhook = "https://\(host)/api/webhooks/123456789012345678/\(credential)"
+            let data = try JSONSerialization.data(withJSONObject: ["webhook": webhook, "schedule": schedule])
+            return ByteBuffer(bytes: data)
+        }
+        try await app.testing().test(.POST, route, headers: headers, body: body("example.com"), afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        try await app.testing().test(.POST, route, headers: headers, body: body("discord.com"), afterResponse: { response in
+            #expect(response.status == .ok)
+            #expect(!response.body.string.contains(credential))
+        })
+        try await app.testing().test(.POST, "/api/v1/publishing/discord/check", headers: headers,
+                                     body: ByteBuffer(string: "{}"), afterResponse: { response in
+            #expect(response.status == .ok)
+            #expect(response.body.string.contains("Fixture channel"))
+            #expect(!response.body.string.contains(credential))
+        })
+        #expect(await captured.checks == 1)
+        #expect(await captured.count == 0)
+        let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(".discord-publishing.json").path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+
+        let optionsForReel = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                                 transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45)
+        let clip = MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Fixture",
+                               start: 0, end: 1)
+        let plan = DailyMontagePlan(request: optionsForReel, clips: [clip])
+        let job = try await store.enqueueMontage(plan)
+        _ = try await store.claimNext()
+        let attachment = Data("SYNTHETIC_DISCORD_ATTACHMENT".utf8)
+        try attachment.write(to: exports.appendingPathComponent(ReelReport.filename(jobID: job.id)))
+        let artifact = ReelArtifact(duration: 1, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0,
+                                    fileSize: Int64(attachment.count))
+        try await store.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+        let first = try await publisher.queue(reelID: job.id)
+        #expect(try await publisher.queue(reelID: job.id).id == first.id)
+        let restarted = DiscordPublisher(store: store, storage: root, webRoot: root.appendingPathComponent("web"), transport: transport)
+        try await restarted.tick()
+        try await restarted.tick()
+        #expect(await captured.count == 1)
+        #expect(try await store.discordDelivery(first.id)?.state == .posted)
+        #expect(try await publisher.queue(reelID: job.id).state == .posted)
+
+        let recordedAt = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 12)))
+        let folder = WatchedFolder(id: "discord-fixture", path: root.path)
+        var recording = Recording(path: root.appendingPathComponent("synthetic.mp4").path,
+                                  folder: folder, fingerprint: "discord-fixture", fileSize: 1,
+                                  modified: recordedAt.timeIntervalSince1970)
+        try await store.insert(recording)
+        let importJob = try #require(await store.claimNext())
+        recording.state = .ready
+        recording.metadata = MediaMetadata(duration: 20, width: 320, height: 180, frameRate: 30, codec: "avc1")
+        try await store.finishImport(recording, jobID: importJob.id, automaticHighlights: false)
+        let exportJob = try await store.enqueueReel(recordingID: recording.id, range: nil)
+        _ = try await store.claimNext()
+        var wipe = HUDCue(kind: .teamWipe, timestamp: 0.4, evidence: "Synthetic fixture", ocrConfidence: 1)
+        wipe.samples = 2
+        let report = ReelReport(jobID: exportJob.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+                                detector: "synthetic-fixture", detectorVersion: 1, range: ScanRange(start: 0, end: 20),
+                                decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [wipe],
+                                segments: [ReelSegment(start: 0, end: 1, cues: [wipe.id])], artifact: artifact)
+        try await attachment.write(to: exports.appendingPathComponent(ReelReport.filename(jobID: exportJob.id)))
+        try await store.completeReel(report)
+        let single = try await restarted.queue(reelID: exportJob.id)
+        #expect(single.kind == .individual)
+        try await restarted.tick()
+        #expect(try await store.discordDelivery(single.id)?.state == .posted)
+        #expect(await captured.count == 2)
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+@Test func apiServesEmptyLibraryAndRejectsRemoteOrigins() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: root) }
+    var configuration = ServerConfiguration(); configuration.storagePath = root.path; configuration.webRoot = root.path
+    let store = try LibraryStore(path: root.appendingPathComponent("db.sqlite").path)
+    let ingestor = FolderIngestor(store: store, configuration: configuration)
+    let worker = JobWorker(store: store) { _ in }
+    let app = try await Application.make(.testing)
+    do {
+        try configure(app, configuration: configuration, store: store, ingestor: ingestor, worker: worker)
+        try await app.testing().test(.GET, "/api/v1/library", headers: ["Host":"127.0.0.1:8797"], afterResponse: { response in
+            #expect(response.status == .ok)
+            let snapshot = try response.content.decode(LibrarySnapshot.self); #expect(snapshot.recordings.isEmpty)
+        })
+        try await app.testing().test(.POST, "/api/v1/scan", headers: ["Host":"127.0.0.1:8797", "Origin":"https://evil.example"], afterResponse: { #expect($0.status == .forbidden) })
+        try await app.testing().test(.GET, "/api/v1/status", headers: ["Host":"evil.example"], afterResponse: { #expect($0.status == .forbidden) })
+        try await app.testing().test(.GET, "/api/v1/recordings/not-an-id/stream", headers: ["Host":"127.0.0.1:8797"], afterResponse: { #expect($0.status == .badRequest) })
+        try await app.testing().test(.GET, "/api/v1/recordings/\(UUID())/stream", headers: ["Host":"127.0.0.1:8797"], afterResponse: { #expect($0.status == .notFound) })
+        try await app.asyncShutdown()
+    } catch { try await app.asyncShutdown(); throw error }
+}
+
+@Test func streamingHonorsInclusiveRangesAndRejectsPastEOF() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: root) }
+    // Synthetic bytes test the transport contract; this is not a gameplay/video fixture.
+    let payload = Data((0..<2048).map { UInt8($0 % 256) })
+    let source = root.appendingPathComponent("transport-fixture.mp4"); try payload.write(to: source)
+    let folder = WatchedFolder(id: "fixture", path: root.path)
+    var config = ServerConfiguration(); config.storagePath = root.path; config.webRoot = root.appendingPathComponent("web").path; config.watchedFolders = [folder]
+    let store = try LibraryStore(path: root.appendingPathComponent("db.sqlite").path)
+    let signature = try MediaPaths.signature(source)
+    let recording = Recording(path: source.path, folder: folder, fingerprint: "transport-fixture", fileSize: signature.0, modified: signature.1)
+    try await store.insert(recording)
+    let app = try await Application.make(.testing)
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config), worker: JobWorker(store: store) { _ in })
+        let path = "/api/v1/recordings/\(recording.id)/stream"
+        for (header, expectedRange) in [("bytes=0-1023", 0..<1024), ("bytes=2000-9999", 2000..<2048), ("bytes=-10000", 0..<2048)] {
+            try await app.testing().test(.GET, path, headers: ["Host":"127.0.0.1:8797", "Range":header], afterResponse: { response in
+                #expect(response.status == .partialContent)
+                #expect(response.headers.first(name: .contentRange) == "bytes \(expectedRange.lowerBound)-\(expectedRange.upperBound-1)/2048")
+                #expect(Array(response.body.readableBytesView) == Array(payload[expectedRange]))
+            })
+        }
+        for header in ["bytes=2048-", "bytes=9999-", "bytes=-0", "bytes=10-5"] {
+            try await app.testing().test(.GET, path, headers: ["Host":"127.0.0.1:8797", "Range":header], afterResponse: { response in
+                #expect(response.status == .rangeNotSatisfiable)
+                #expect(response.headers.first(name: .contentRange) == "bytes */2048")
+            })
+        }
+        try await app.asyncShutdown()
+    } catch { try await app.asyncShutdown(); throw error }
+}
