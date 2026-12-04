@@ -21,7 +21,7 @@ function formatTime(value: string, timeZone: string) {
   }).format(new Date(value));
 }
 
-export function Publishing() {
+export function Publishing({removedReels}: {removedReels: Set<string>}) {
   const [status, setStatus] = useState<DiscordStatus | null>(null);
   const [schedule, setSchedule] = useState<DiscordSchedule | null>(null);
   const [roster, setRoster] = useState('');
@@ -181,7 +181,8 @@ export function Publishing() {
           <small>{delivery.detail ?? (delivery.scheduled ? 'Scheduled daily reel' : 'Manually queued')}</small>
         </div>
         <span className={`publish-state ${delivery.state}`}>{stateLabels[delivery.state]}</span>
-        {delivery.state === 'posted' && <a href={delivery.kind === 'individual' ? reelURL(delivery.reelID, true) : montageURL(delivery.reelID, true)}>Download reel</a>}
+        {delivery.state === 'posted' && !removedReels.has(delivery.reelID) &&
+          <a href={delivery.kind === 'individual' ? reelURL(delivery.reelID, true) : montageURL(delivery.reelID, true)}>Download reel</a>}
         {delivery.messageURL && <a href={delivery.messageURL} target="_blank" rel="noreferrer">Open in Discord <ArrowUpRight size={13}/></a>}
         {delivery.state === 'failed' && <button className="secondary-button" disabled={working} type="button" onClick={() => void retry(delivery)}>Retry</button>}
       </li>)}</ul> : <p className="publishing-help">Scheduled and manual posts appear here.</p>}

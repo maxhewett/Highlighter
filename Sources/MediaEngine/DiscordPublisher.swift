@@ -138,7 +138,10 @@ public actor DiscordPublisher {
                 try await deliver(delivery, reel: reel, now: now)
                 break
             }
-            if let job = try await store.job(delivery.reelID), job.state == .failed || job.state == .cancelled {
+            guard let job = try await store.job(delivery.reelID) else { continue }
+            if job.reelRemovedAt != nil {
+                try await finish(delivery, state: .failed, detail: "This reel was removed from Highlights.")
+            } else if job.state == .failed || job.state == .cancelled {
                 try await finish(delivery, state: .failed, detail: "The reel build did not finish. Retry the build from Activity.")
             }
         }
@@ -150,7 +153,7 @@ public actor DiscordPublisher {
             return DiscordReel(kind: .daily, title: report.plan.request.title ?? "Daily Highlights", day: day,
                                artifact: report.artifact, clipCount: report.plan.clips.count, counts: nil)
         }
-        guard let report = try await store.reel(id), let artifact = report.artifact,
+        guard let report = try await store.visibleReel(id), let artifact = report.artifact,
               let recording = try await store.recording(report.recordingID) else { return nil }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")

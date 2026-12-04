@@ -48,6 +48,36 @@ public enum HUDPerspective: String, Codable, Sendable, Equatable {
     case firstPerson, spectator, unknown
 }
 
+public struct HighlightSelection: Codable, Sendable, Equatable {
+    public static let eventTypes: [HUDCueKind] = [.elimination, .assist, .teamWipe, .cashoutComplete, .cashoutSteal, .stealStopped, .revive]
+    public let minimumEvents: Int
+    public let windowSeconds: Double
+    public let events: [HUDCueKind]
+
+    public init(minimumEvents: Int = 2, windowSeconds: Double = 8,
+                events: [HUDCueKind] = Array(HighlightSelection.eventTypes.dropLast())) {
+        self.minimumEvents = minimumEvents
+        self.windowSeconds = windowSeconds
+        self.events = events
+    }
+
+    public func validated() throws -> Self {
+        guard (1...8).contains(minimumEvents), (1...30).contains(windowSeconds), !events.isEmpty,
+              events.count <= Self.eventTypes.count, events.allSatisfy(Self.eventTypes.contains) else {
+            throw PlatformError.invalid("Choose 1 to 8 events within 1 to 30 seconds and enable at least one event type.")
+        }
+        return Self(minimumEvents: minimumEvents, windowSeconds: windowSeconds, events: Self.eventTypes.filter(events.contains))
+    }
+}
+
+public struct ReelActivityCue: Codable, Sendable, Equatable {
+    public let time: Double
+    public let kind: HUDCueKind
+
+    public init(time: Double, kind: HUDCueKind) { self.time = time; self.kind = kind }
+    public init(_ cue: HUDCue) { self.init(time: cue.firstSeen, kind: cue.kind) }
+}
+
 public struct ReelProgressMarker: Codable, Sendable, Equatable {
     public let id: UUID
     public let kind: HUDCueKind
@@ -203,15 +233,18 @@ public struct ReelSegment: Codable, Sendable, Equatable {
     public let end: Double
     public let cues: [UUID]
     public var caption: ReelCaption?
+    public var activity: [ReelActivityCue]?
     public let endReason: ReelEndReason?
     public var duration: Double { end - start }
 
-    public init(start: Double, end: Double, cues: [UUID], caption: ReelCaption? = nil, endReason: ReelEndReason? = nil) {
+    public init(start: Double, end: Double, cues: [UUID], caption: ReelCaption? = nil, endReason: ReelEndReason? = nil,
+                activity: [ReelActivityCue]? = nil) {
         self.start = start
         self.end = end
         self.cues = cues
         self.caption = caption
         self.endReason = endReason
+        self.activity = activity
     }
 }
 

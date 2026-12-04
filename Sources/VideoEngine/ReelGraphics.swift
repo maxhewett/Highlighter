@@ -1,5 +1,7 @@
+import AppKit
 import AVFoundation
 import CoreText
+import DesignTokens
 import Foundation
 import ImageIO
 import QuartzCore
@@ -22,6 +24,63 @@ public struct ReelTheme: Sendable {
 enum ReelGraphics {
     private static let accent = CGColor(red: 0.95, green: 0.12, blue: 0.26, alpha: 1)
     private static let charcoal = CGColor(red: 0.065, green: 0.055, blue: 0.065, alpha: 1)
+
+    static func addReelOpener(_ identity: ReelIdentity, to parent: CALayer, canvas: CGSize, duration: Double, theme: ReelTheme) {
+        guard duration > 0 else { return }
+        let unit = canvas.width / 1920
+        let panel = CALayer()
+        panel.frame = CGRect(x: 64 * unit, y: 140 * unit, width: 788 * unit, height: 174 * unit)
+        panel.opacity = 0
+        parent.addSublayer(panel)
+
+        let width = panel.bounds.width
+        let height = panel.bounds.height
+        let plate = CAShapeLayer()
+        plate.frame = panel.bounds
+        plate.path = polygon([.zero, CGPoint(x: width - 88 * unit, y: 0), CGPoint(x: width, y: height),
+                              CGPoint(x: 17 * unit, y: height)])
+        plate.fillColor = charcoal.copy(alpha: 0.93)
+        plate.strokeColor = CGColor(gray: 1, alpha: 0.29)
+        plate.lineWidth = unit
+        panel.addSublayer(plate)
+
+        let blade = CAShapeLayer()
+        blade.frame = panel.bounds
+        blade.path = polygon([.zero, CGPoint(x: 11 * unit, y: 0), CGPoint(x: 30 * unit, y: height),
+                              CGPoint(x: 17 * unit, y: height)])
+        blade.fillColor = accent
+        panel.addSublayer(blade)
+
+        let slashes = CGMutablePath()
+        for offset in [CGFloat(0), 16, 32] {
+            slashes.move(to: CGPoint(x: (654 + offset) * unit, y: 35 * unit))
+            slashes.addLine(to: CGPoint(x: (702 + offset) * unit, y: 138 * unit))
+        }
+        let marks = CAShapeLayer()
+        marks.frame = panel.bounds
+        marks.path = slashes
+        marks.strokeColor = accent.copy(alpha: 0.75)
+        marks.lineWidth = 3 * unit
+        panel.addSublayer(marks)
+        if let logo = loadImage(theme.logo, maxPixels: 960) ?? loadImage(theme.wordmark, maxPixels: 960) {
+            let wordmark = CALayer()
+            wordmark.frame = CGRect(x: 54 * unit, y: 76 * unit, width: 392 * unit, height: 76 * unit)
+            wordmark.contents = logo
+            wordmark.contentsGravity = .resizeAspect
+            panel.addSublayer(wordmark)
+        } else {
+            addText("HIGHLIGHTER", to: panel, x: 54, y: 76, width: 452, height: 76, size: 62, unit: unit)
+        }
+        addText("\(identity.mode.uppercased())  /  \(identity.date.uppercased())", to: panel,
+                x: 55, y: 19, width: 566, height: 45, size: 33, unit: unit)
+
+        panel.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, 0.16, 0.81, 1],
+                            begin: 0, duration: duration), forKey: "visibility")
+        panel.add(animation("transform.translation.x", values: [-130 * unit, 0, 0, -64 * unit], keys: [0, 0.21, 0.79, 1],
+                            begin: 0, duration: duration), forKey: "travel")
+        marks.add(animation("strokeEnd", values: [0, 1], keys: [0, 1], begin: 0, duration: duration * 0.42),
+                  forKey: "reveal")
+    }
 
     static func addStingers(to parent: CALayer, canvas: CGSize, ranges: [CMTimeRange], theme: ReelTheme) {
         guard !ranges.isEmpty else { return }
@@ -87,25 +146,6 @@ enum ReelGraphics {
         }
     }
 
-    static func addOpener(_ identity: ReelIdentity, to parent: CALayer, canvas: CGSize, duration: Double, theme: ReelTheme) {
-        let unit = canvas.width / 1920
-        let panel = graphicPanel(to: parent, canvas: canvas, y: 72 * unit,
-                                 width: 884 * unit, height: 151 * unit, begin: 0, duration: duration)
-        if let mark = loadImage(theme.logo, maxPixels: 540) ?? loadImage(theme.wordmark, maxPixels: 540) {
-            let logo = CALayer()
-            logo.frame = CGRect(x: 36 * unit, y: 100 * unit, width: 218 * unit, height: 38 * unit)
-            logo.contents = mark
-            logo.contentsGravity = .resizeAspect
-            panel.addSublayer(logo)
-        } else {
-            addText("HIGHLIGHTER", to: panel, x: 36, y: 99, width: 225, height: 37, size: 31, unit: unit)
-        }
-        addText(identity.headline.uppercased(), to: panel,
-                x: 34, y: 41, width: 720, height: 62, size: 58, unit: unit)
-        addText("\(identity.mode.uppercased())  /  \(identity.date.uppercased())", to: panel,
-                x: 37, y: 9, width: 696, height: 32, size: 26, unit: unit)
-    }
-
     static func addPlayCuts(to parent: CALayer, canvas: CGSize, times: [Double]) {
         let unit = canvas.width / 1920
         let width = canvas.width * 0.37
@@ -139,8 +179,98 @@ enum ReelGraphics {
         }
     }
 
-    private enum MetricIcon {
-        case target, squad, cash, clock
+    private enum MetricIcon: CaseIterable {
+        case target, assist, squad, cash, revive, clock
+
+        init?(cue: HUDCueKind) {
+            switch cue {
+            case .elimination: self = .target
+            case .assist: self = .assist
+            case .teamWipe: self = .squad
+            case .cashoutComplete, .cashoutSteal, .stealStopped: self = .cash
+            case .revive: self = .revive
+            case .death, .revivePrompt: return nil
+            }
+        }
+
+        var counterColor: CGColor {
+            switch self {
+            case .target, .clock: NSColor(DesignTokens.text).cgColor
+            case .assist, .revive: NSColor(DesignTokens.success).cgColor
+            case .squad: NSColor(DesignTokens.accent).cgColor
+            case .cash: NSColor(DesignTokens.eventsCashoutSteal).cgColor
+            }
+        }
+    }
+
+    static func addActivityCounter(_ cues: [ReelActivityCue], to parent: CALayer, canvas: CGSize, until end: Double) {
+        let unit = canvas.width / 1920
+        let events = cues.filter { $0.time < end }
+        let counters = MetricIcon.allCases.compactMap { icon -> (MetricIcon, [Double])? in
+            let times = events.filter { MetricIcon(cue: $0.kind) == icon }.map(\.time).sorted()
+            return times.isEmpty ? nil : (icon, times)
+        }
+        for (slot, entry) in counters.enumerated() {
+            let (icon, times) = entry
+            for (index, time) in times.enumerated() {
+                let isLast = index == times.count - 1
+                let span = (isLast ? end : times[index + 1]) - time
+                guard span > 0 else { continue }
+                let frame = CGRect(x: canvas.width - (202 + CGFloat(slot) * 170) * unit,
+                                   y: canvas.height - 244 * unit,
+                                   width: 158 * unit, height: 64 * unit)
+                addCounterStep(icon, count: index + 1, to: parent, frame: frame, unit: unit,
+                               begin: time, duration: span, last: isLast)
+            }
+        }
+    }
+
+    private static func addCounterStep(_ icon: MetricIcon, count: Int, to parent: CALayer, frame: CGRect,
+                                       unit: CGFloat, begin: Double, duration: Double, last: Bool) {
+        let color = icon.counterColor
+        let card = CALayer()
+        card.frame = frame
+        card.backgroundColor = charcoal.copy(alpha: 0.93)
+        card.cornerRadius = frame.height / 2
+        card.borderColor = color.copy(alpha: 0.86)
+        card.borderWidth = 2 * unit
+        card.masksToBounds = true
+        card.opacity = 0
+        parent.addSublayer(card)
+
+        let badge = CALayer()
+        badge.frame = CGRect(x: 8 * unit, y: 8 * unit, width: 48 * unit, height: 48 * unit)
+        badge.cornerRadius = badge.bounds.height / 2
+        badge.backgroundColor = color.copy(alpha: 0.20)
+        card.addSublayer(badge)
+
+        let flash = CALayer()
+        flash.frame = card.bounds
+        flash.backgroundColor = color
+        flash.opacity = 0
+        card.addSublayer(flash)
+
+        let mark = CAShapeLayer()
+        mark.frame = CGRect(x: 13 * unit, y: 13 * unit, width: 38 * unit, height: 38 * unit)
+        mark.path = metricPath(icon, size: mark.bounds.width)
+        mark.fillColor = nil
+        mark.strokeColor = color
+        mark.lineCap = .round
+        mark.lineJoin = .round
+        mark.lineWidth = 3.5 * unit
+        card.addSublayer(mark)
+        addText(String(count), to: card, x: 60, y: 0, width: 88, height: 64, size: 43, unit: unit, centered: true)
+
+        let visibility = last
+            ? animation("opacity", values: [1, 1, 0], keys: [0, NSNumber(value: 1 - min(0.13 / duration, 0.5)), 1],
+                        begin: begin, duration: duration)
+            : animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: duration)
+        card.add(visibility, forKey: "step")
+        let pulse = min(duration, 0.32)
+        card.add(animation("transform.scale", values: [0.9, 1.07, 1], keys: [0, 0.32, 1],
+                           begin: begin, duration: pulse), forKey: "pulse")
+        flash.add(animation("opacity", values: [0.36, 0.21, 0], keys: [0, 0.24, 1],
+                            begin: begin, duration: pulse), forKey: "flash")
     }
 
     private struct Metric {
@@ -149,12 +279,11 @@ enum ReelGraphics {
         let label: String
     }
 
-    static func addPlayIntro(_ caption: ReelCaption, to parent: CALayer, canvas: CGSize, begin: Double,
-                             duration: Double, fullFrame: Bool, identity: ReelIdentity?, title: String?, theme: ReelTheme) {
+    static func addLegacyPlayIntro(_ caption: ReelCaption, to parent: CALayer, canvas: CGSize, begin: Double,
+                             duration: Double, fullFrame: Bool, title: String?, theme: ReelTheme) {
         let unit = canvas.width / 1920
         let headline = playHeadline(caption)
         let metrics = playMetrics(caption)
-        let series = title ?? identity.map { "\($0.mode)  /  \($0.date)" }
         let view = caption.perspective == .spectator ? "SPECTATING" : nil
 
         let layer = CALayer()
@@ -171,8 +300,8 @@ enum ReelGraphics {
                 mark.contentsGravity = .resizeAspect
                 layer.addSublayer(mark)
             }
-            if let series {
-                addText(series.uppercased(), to: layer, x: 126, y: 799, width: 1060, height: 42, size: 34, unit: unit)
+            if let title {
+                addText(title.uppercased(), to: layer, x: 126, y: 799, width: 1060, height: 42, size: 34, unit: unit)
             }
 
             if let player = caption.player {
@@ -209,14 +338,14 @@ enum ReelGraphics {
                                    CGPoint(x: 36 * unit, y: height)])
             strike.fillColor = accent
             layer.addSublayer(strike)
-            let subheading = [view, series?.uppercased() ?? headline].compactMap { $0 }.joined(separator: "  /  ")
+            let subheading = [view, title?.uppercased() ?? headline].compactMap { $0 }.joined(separator: "  /  ")
             if let player = caption.player {
                 addText(subheading, to: layer, x: 60, y: 92, width: 482, height: 36, size: 28, unit: unit)
                 addText(player.uppercased(), to: layer, x: 57, y: 33, width: 475, height: 62, size: 58, unit: unit)
             } else {
                 addText(headline, to: layer, x: 58, y: 44, width: 548, height: 66, size: 53, unit: unit)
-                if let series {
-                    addText(series.uppercased(), to: layer, x: 60, y: 95, width: 470, height: 29, size: 24, unit: unit)
+                if let title {
+                    addText(title.uppercased(), to: layer, x: 60, y: 95, width: 470, height: 29, size: 24, unit: unit)
                 }
             }
             if let rank = rankLine(caption) {
@@ -356,6 +485,11 @@ enum ReelGraphics {
                 trace([CGPoint(x: size * (x - 0.18), y: size * 0.48), CGPoint(x: size * x, y: size * 0.19),
                        CGPoint(x: size * (x + 0.18), y: size * 0.48)])
             }
+        case .assist:
+            trace([CGPoint(x: size * 0.11, y: size * 0.52), CGPoint(x: size * 0.33, y: size * 0.24),
+                   CGPoint(x: size * 0.64, y: size * 0.72)])
+            trace([CGPoint(x: size * 0.44, y: size * 0.33), CGPoint(x: size * 0.60, y: size * 0.15),
+                   CGPoint(x: size * 0.93, y: size * 0.68)])
         case .cash:
             path.addRoundedRect(in: CGRect(x: size * 0.07, y: size * 0.26, width: size * 0.86, height: size * 0.49),
                                 cornerWidth: size * 0.06, cornerHeight: size * 0.06)
@@ -364,69 +498,18 @@ enum ReelGraphics {
             path.addEllipse(in: CGRect(x: size * 0.10, y: size * 0.10, width: size * 0.80, height: size * 0.80))
             trace([CGPoint(x: size * 0.5, y: size * 0.74), CGPoint(x: size * 0.5, y: size * 0.5),
                    CGPoint(x: size * 0.67, y: size * 0.38)])
+        case .revive:
+            trace([CGPoint(x: size * 0.11, y: size * 0.50), CGPoint(x: size * 0.89, y: size * 0.50)])
+            trace([CGPoint(x: size * 0.50, y: size * 0.11), CGPoint(x: size * 0.50, y: size * 0.89)])
         }
         return path
     }
 
-    private static func graphicPanel(to parent: CALayer, canvas: CGSize, y: CGFloat, width: CGFloat,
-                                     height: CGFloat, begin: Double, duration: Double) -> CALayer {
-        let unit = canvas.width / 1920
-        let panel = CALayer()
-        panel.frame = CGRect(x: 70 * unit, y: y, width: width, height: height)
-        panel.opacity = 0
-        let background = CAShapeLayer()
-        background.frame = panel.bounds
-        background.path = polygon([.zero, CGPoint(x: width - 67 * unit, y: 0), CGPoint(x: width, y: height),
-                                   CGPoint(x: 0, y: height)])
-        background.fillColor = charcoal.copy(alpha: 0.94)
-        panel.addSublayer(background)
-
-        let colorBand = CALayer()
-        colorBand.frame = CGRect(x: 0, y: height - 5 * unit, width: width, height: 5 * unit)
-        colorBand.backgroundColor = accent
-        panel.addSublayer(colorBand)
-        let tab = CAShapeLayer()
-        tab.frame = panel.bounds
-        tab.fillColor = accent
-        tab.path = polygon([.zero, CGPoint(x: 12 * unit, y: 0), CGPoint(x: 28 * unit, y: height),
-                            CGPoint(x: 0, y: height)])
-        panel.addSublayer(tab)
-
-        let chevrons = CGMutablePath()
-        for offset in [0.0, 16 * unit, 32 * unit] {
-            chevrons.move(to: CGPoint(x: width - 103 * unit + offset, y: 24 * unit))
-            chevrons.addLine(to: CGPoint(x: width - 65 * unit + offset, y: height - 22 * unit))
-        }
-        let lines = CAShapeLayer()
-        lines.frame = panel.bounds
-        lines.path = chevrons
-        lines.strokeColor = accent.copy(alpha: 0.58)
-        lines.lineWidth = 3 * unit
-        panel.addSublayer(lines)
-
-        let reveal = CALayer()
-        reveal.anchorPoint = .zero
-        reveal.frame = panel.bounds
-        reveal.backgroundColor = CGColor(gray: 1, alpha: 1)
-        panel.mask = reveal
-        parent.addSublayer(panel)
-        let enter = min(0.24 / duration, 0.25)
-        let exit = max(1 - 0.26 / duration, 0.7)
-        reveal.add(animation("bounds.size.width", values: [0, width, width, 0], keys: [0, NSNumber(value: enter), NSNumber(value: exit), 1],
-                             begin: begin, duration: duration), forKey: "reveal")
-        panel.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, NSNumber(value: enter * 0.7), NSNumber(value: exit), 1],
-                            begin: begin, duration: duration), forKey: "visibility")
-        panel.add(animation("transform.translation.x", values: [-34 * unit, 0, 0, 32 * unit],
-                            keys: [0, NSNumber(value: enter), NSNumber(value: exit), 1],
-                            begin: begin, duration: duration), forKey: "travel")
-        return panel
-    }
-
     private static func addText(_ text: String, to panel: CALayer, x: CGFloat, y: CGFloat, width: CGFloat,
-                                height: CGFloat, size: CGFloat, unit: CGFloat) {
+                                height: CGFloat, size: CGFloat, unit: CGFloat, centered: Bool = false) {
         let label = CALayer()
         label.frame = CGRect(x: x * unit, y: y * unit, width: width * unit, height: height * unit)
-        label.contents = textImage(text, pointSize: size * unit, size: label.bounds.size)
+        label.contents = textImage(text, pointSize: size * unit, size: label.bounds.size, centered: centered)
         panel.addSublayer(label)
     }
 
@@ -488,12 +571,12 @@ enum ReelGraphics {
         return animation
     }
 
-    private static func textImage(_ text: String, pointSize: CGFloat, size: CGSize) -> CGImage? {
+    private static func textImage(_ text: String, pointSize: CGFloat, size: CGSize, centered: Bool = false) -> CGImage? {
         let font = CTFontCreateWithName("HelveticaNeue-CondensedBlack" as CFString, pointSize, nil)
         let label = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
         let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(label), nil, nil, nil)
         let fitted = CTFontCreateCopyWithAttributes(font, pointSize * min(1, (size.width - 3) / max(width, 1)), nil, nil)
-        return MontageExporter.titleImage(text, font: fitted, size: size)
+        return MontageExporter.titleImage(text, font: fitted, size: size, centered: centered)
     }
 
     private static func loadImage(_ url: URL?, maxPixels: Int) -> CGImage? {

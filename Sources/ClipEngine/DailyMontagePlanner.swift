@@ -24,7 +24,8 @@ public enum DailyMontagePlanner {
                     $0.suitableForReel && $0.firstSeen >= segment.start && $0.firstSeen < segment.end
                 }.sorted { $0.firstSeen < $1.firstSeen }
                 let allEvidence = eligible.filter {
-                    $0.kind != .teamWipe || !HighlightScoring.wipeEliminations(near: $0, in: eligible).isEmpty
+                    segment.activity != nil || $0.kind != .teamWipe ||
+                        !HighlightScoring.wipeEliminations(near: $0, in: eligible).isEmpty
                 }
                 guard eligible.isEmpty || !allEvidence.isEmpty else { return nil }
                 let matched = players.isEmpty ? allEvidence : allEvidence.filter {
@@ -100,7 +101,10 @@ public enum DailyMontagePlanner {
             let trimmed = MontageClip(
                 recordingID: clip.recordingID, sourceFingerprint: clip.sourceFingerprint, sourceReelID: clip.sourceReelID,
                 recordingTitle: clip.recordingTitle, start: start, end: end,
-                caption: request.cueOverlays == false ? nil : caption
+                caption: request.cueOverlays == false ? nil : caption,
+                activity: request.cueOverlays == false ? nil : candidate.cues.filter {
+                    $0.firstSeen >= start && $0.firstSeen < end
+                }.map(ReelActivityCue.init)
             )
             selected.append(Candidate(clip: trimmed, recordedAt: candidate.recordedAt,
                                       score: candidate.score, cues: candidate.cues, keepEnd: candidate.keepEnd,

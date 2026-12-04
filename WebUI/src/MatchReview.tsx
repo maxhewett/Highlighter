@@ -157,7 +157,7 @@ export function MatchReviewPanel({ recording, playerHints }: {recording: Recordi
             <button type="button" className="secondary-button" disabled={busy} onClick={() => void change(() => link(match))}>Link match</button>
           </li>)}</ul> : <p>Arenyze returned no recent matches for this ID.</p>}
         </div>}
-      </> : <p>Copy stats from finals.id to enter them here. Arenyze lookup requires a key configured on the Mac.</p>}
+      </> : <p><a href="https://finals.id/player" target="_blank" rel="noreferrer">Open finals.id</a> to copy stats, or <a href="#settings">set up Arenyze lookup in Settings</a>.</p>}
     </div>}
     {!review && !error && <p>Loading match review…</p>}
     {error && <div className="error" role="alert">{error}

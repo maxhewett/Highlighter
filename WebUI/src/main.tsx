@@ -2,12 +2,14 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, CalendarDays, Ellipsis, Film, FolderOpen, House, LoaderCircle, RefreshCw, ScanLine, Scissors, Send, Settings } from 'lucide-react';
 import { featuredReels, request } from './api';
-import type { Library, Recording } from './api';
+import type { Library, Recording, ServerStatus } from './api';
 import { Highlights } from './Highlights';
 import { DailyReels } from './DailyReels';
 import { Publishing } from './Publishing';
 import { WatchFolders } from './WatchFolders';
 import { ClipDestinationSettings } from './ClipDestinationSettings';
+import { HighlightSelectionSettings } from './HighlightSelectionSettings';
+import { FinalsIntegrationSettings } from './FinalsIntegrationSettings';
 import { Dashboard } from './Dashboard';
 import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
@@ -33,16 +35,7 @@ const sections = [...primary, ...secondary];
 const emptyLibrary: Library = {recordings: [], jobs: [], folders: [], scanErrors: []};
 const highlightLink = (id: string) => `#highlights?${new URLSearchParams({recording: id})}`;
 
-function NetworkSettings() {
-  const [status, setStatus] = useState<{localOnly: boolean; phoneURL?: string}>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const abort = new AbortController();
-    request<typeof status>('status', 'GET', undefined, abort.signal).then(setStatus).catch(() => {
-      if (!abort.signal.aborted) setFailed(true);
-    });
-    return () => abort.abort();
-  }, []);
+function NetworkSettings({status, failed}: {status?: ServerStatus; failed: boolean}) {
   const address = status?.phoneURL ?? (status?.localOnly === false ? location.origin : undefined);
   return <section className="settings-panel">
     <h2>Network access</h2>
@@ -59,6 +52,9 @@ function App() {
   const [path, query] = hash.slice(1).split('?');
   const page = sections.find(item => item.id === path) ?? primary[0];
   const recordingID = new URLSearchParams(query).get('recording');
+  const [status, setStatus] = useState<ServerStatus>();
+  const [statusFailed, setStatusFailed] = useState(false);
+  const canManage = status?.canManageSettings ?? (status?.localOnly === true || location.protocol === 'https:');
   const [library, setLibrary] = useState(emptyLibrary);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -70,6 +66,14 @@ function App() {
   const heading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef(page.id);
   const refreshID = useRef(0);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    request<ServerStatus>('status', 'GET', undefined, abort.signal).then(setStatus).catch(() => {
+      if (!abort.signal.aborted) setStatusFailed(true);
+    });
+    return () => abort.abort();
+  }, []);
 
   useEffect(() => {
     const navigate = () => { setHash(location.hash); setSelectedID(null); setActionError(''); };
@@ -167,11 +171,11 @@ function App() {
     }}>Skip to content</a>
     <AppNav current={page.id} active={active} connection={connection} live={online && !error} refresh={refresh}/>
     <main className="content" id="page-content">
-      {error && <div className="error" role="alert"><span>{error}</span><button onClick={() => void refresh()}>Retry</button></div>}
+      {error && page.id !== 'settings' && <div className="error" role="alert"><span>{error}</span><button onClick={() => void refresh()}>Retry</button></div>}
       {actionError && <div className="error" role="alert"><span>{actionError}</span><button onClick={() => setActionError('')}>Dismiss</button></div>}
       <div className="page-enter" key={page.id}>
         <h1 ref={heading} tabIndex={-1} className={page.id === 'dashboard' ? 'sr-only' : 'page-title'}>{page.label}</h1>
-        {!loaded ? <div className="empty" role="status"><LoaderCircle className="spin" size={24}/>
+        {!loaded && page.id !== 'settings' ? <div className="empty" role="status"><LoaderCircle className="spin" size={24}/>
           <p>{error ? 'Waiting for the server' : 'Opening your library…'}</p></div> : <>
           {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}/>}
           {page.id === 'library' && <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
@@ -180,12 +184,24 @@ function App() {
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
           {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} refresh={refresh}/>}
           {page.id === 'activity' && <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh}/>}
-          {page.id === 'folders' && <WatchFolders recordings={library.recordings} refreshLibrary={refresh}/>}
-          {page.id === 'publishing' && <Publishing/>}
+          {page.id === 'folders' && <WatchFolders recordings={library.recordings} refreshLibrary={refresh} canManage={canManage}/>}
+          {page.id === 'publishing' && (canManage
+            ? <Publishing removedReels={new Set(library.jobs.filter(job => job.reelRemovedAt).map(job => job.id))}/>
+            : <section className="settings-panel">
+            <h2>Publishing access</h2>
+            <p>Use the WebUI on the server Mac or sign in over HTTPS to manage Discord webhooks and posting schedules.</p>
+            <a href="#settings">View settings</a>
+          </section>)}
           {page.id === 'calibration' && <Calibration key={hash} location={hash} recordings={library.recordings}/>}
           {page.id === 'settings' && <div className="settings-grid">
-            <ClipDestinationSettings/>
-            <NetworkSettings/>
+            {status && !canManage && <section className="settings-panel settings-access">
+              <h2>Access-code-free LAN session</h2>
+              <p>Manage highlight selection, existing watches, and standard clip destinations here. Use the WebUI on the server Mac or sign in over HTTPS to add paths, configure API keys, and manage publishing.</p>
+            </section>}
+            <ClipDestinationSettings canManage={canManage}/>
+            <HighlightSelectionSettings/>
+            <FinalsIntegrationSettings canManage={canManage}/>
+            <NetworkSettings status={status} failed={statusFailed}/>
             <section className="settings-panel"><h2>Server configuration</h2>
               <p>Use <strong>Open Configuration</strong> in the Highlighter menu bar to change host or storage settings. Restart the server to apply them.</p>
               <a className="secondary-button" href="#folders">Manage watch folders</a>

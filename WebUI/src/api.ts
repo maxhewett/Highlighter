@@ -2,10 +2,13 @@
 export type RecordingState = 'queued'|'processing'|'ready'|'failed';
 export interface Metadata { duration:number; width:number; height:number; frameRate:number; codec:string; bitrate:number; audioTracks:number; playbackCompatible:boolean }
 export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[] }
-export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
+export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
+export interface ServerStatus { localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
+export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
+export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string }
 export interface FolderScanStatus {
  folder:Folder; state:'waiting'|'watching'|'paused'|'offline'|'partial'; lastScanAt?:string;
  waitingForStability:number; issues:string[];
@@ -21,6 +24,8 @@ export interface HUDCue {
  perspective:'firstPerson'|'spectator'|'unknown'; deathOverlay:boolean; player?:string; cashGain?:number;
  cashGainObservedAt?:number; roundSecondsRemaining?:number;
 }
+export type HighlightEvent = Exclude<HUDCue['kind'], 'death' | 'revivePrompt'>;
+export interface HighlightSelection { minimumEvents:number; windowSeconds:number; events:HighlightEvent[] }
 export interface ReelProgressMarker { id:string; kind:HUDCue['kind']; time:number }
 export interface ReelProcessingProgress {
  phase:'scanning'|'planning'|'rendering'|'saving'; fraction?:number; range?:ScanRange;
@@ -57,7 +62,7 @@ export async function request<T>(path:string, method='GET', body?:unknown, signa
    try { reason = (JSON.parse(raw) as {reason?:string}).reason; } catch { /* A proxy may return plain text. */ }
    throw new Error(reason ?? (raw.slice(0, 400) || `Request failed (${response.status})`));
  }
- return response.json() as Promise<T>;
+ return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 export const mediaURL=(id:string)=>`/api/v1/recordings/${id}/stream`;
 export const thumbURL=(id:string)=>`/api/v1/recordings/${id}/thumbnail`;
@@ -65,7 +70,7 @@ export const reelPosterURL = (id:string) => `/api/v1/reels/${id}/poster`;
 export function featuredReels(jobs: Job[]) {
  const reels = new Map<string, Job>();
  for (const job of jobs) {
-   if (!job.recordingID || job.reelOutcome !== 'exported' || job.state !== 'completed') continue;
+   if (!job.recordingID || job.reelOutcome !== 'exported' || job.state !== 'completed' || job.reelRemovedAt) continue;
    const current = reels.get(job.recordingID);
    if (!current || (current.scanRange && !job.scanRange)) reels.set(job.recordingID, job);
  }

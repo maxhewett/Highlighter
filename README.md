@@ -28,21 +28,25 @@ Optional phone access lets you use the WebUI in Safari on the same Wi-Fi. The Ma
 
 ## Review matches and deaths
 
-Open **Highlights**, select a THE FINALS recording, and open **Match stats**. You can copy match stats from finals.id, including map, mode, player scores and the original URL. If you supply your own Arenyze key in the Mac server's `HIGHLIGHTER_ARENYZE_API_KEY` environment when starting Highlighter, you can look up recent matches by full Embark ID. Confirm the match using its time, mode, map and footage. The recording date can be a file timestamp from a capture or an export. [Arenyze key setup](https://docs.arenyze.com/authentication)
+Open **Highlights**, select a THE FINALS recording, and open **Match stats** or **Ranked players**. Use a public finals.id profile or match link as a reference when entering stats. The provider's API access page currently requires Steam sign-in. [finals.id API access](https://finals.id/account/api)
+
+For match and ranked lookups, save an Arenyze key in **Settings → THE FINALS integrations** on the server Mac or in a signed-in HTTPS session. The server can also use `HIGHLIGHTER_ARENYZE_API_KEY` as a fallback. Use the full Embark ID and review suggestions before linking a match or saving a ranked snapshot. Compare the match time, mode, map and footage. A recording date may be the original capture or a later export. [Arenyze key setup](https://docs.arenyze.com/authentication)
 
 Open **Death review** under a completed analysis and choose **Review lead-in** to jump eight seconds before a repeated death card. Review cover, teammate spacing and objective pressure in the original video.
 
 Use **Re-edit saved scan** in **Highlights** to group the same detected cues into a new reel. Open the play list to see the source windows, which cues stayed together, and where the planner ended each play. Linked matches supply exact mode labels when available. Cashout cues can identify the Cashout family. **Rename in library** in the original player changes the display title while keeping the original file path.
 
+**Settings → Highlight selection** defaults to two enabled events within eight seconds. Scans that find no qualifying play are saved and reused. To review a recording under new settings, select **Build highlight reel** or **Re-edit saved scan**. **Remove from Highlights** under **Reel tools** hides a result and keeps both the scan and any exported MP4. New videos use animated symbol counters that build up as events happen.
+
 ## Build a daily reel
 
 1. In the WebUI, open **Daily reels**. Pick a date and choose **Recorded on** or **Imported on**. The dates follow your browser's time zone. Only recordings with completed, exportable highlights contribute clips.
-2. Set the length budget and choose **Branded stinger**, **Crossfade**, **Slide**, or **Hard cut**. Enable **Animated opener** for a title over the first clip. **Event and player overlays** puts detected highlights and player handles on screen when the reel has enough HUD evidence.
+2. Set the length budget and choose **Branded stinger**, **Crossfade**, **Slide**, or **Hard cut**. Enable **Animated opener** for a title over the first clip. **Animated event counters** shows the detected events as they happen in each play.
 3. Choose **Build daily reel**. Review the finished reel and its source clips, then select **Download MP4**.
 
 The builder gives different recordings a chance to appear before adding more clips from any one recording. It renders the selected ranges in recording order and keeps the gameplay audio. Daily reels are built on demand.
 
-New highlight and daily reels carry a small H in the corner. Stinger transitions use the underlined Highlighter wordmark by default. To replace the stinger wordmark, choose **Open Reel Branding Folder** in the macOS menu and drop in a transparent PNG named `logo.png`. A headless install reads the same file from the `branding` folder inside its storage directory.
+New highlight and daily reels carry a small H in the corner. The individual reel opener and stinger transitions use the underlined Highlighter wordmark by default. To replace that wordmark, choose **Open Reel Branding Folder** in the macOS menu and drop in a transparent PNG named `logo.png`. A headless install reads the same file from the `branding` folder inside its storage directory.
 
 ## Publish to Discord
 

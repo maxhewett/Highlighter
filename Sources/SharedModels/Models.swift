@@ -147,6 +147,8 @@ public struct PersistentJob: Codable, Sendable, Identifiable, Equatable {
     public var montageRequest: DailyMontageRequest?
     public var reelProgress: ReelProcessingProgress?
     public var renderReady: Bool?
+    public var highlightSelection: HighlightSelection?
+    public var reelRemovedAt: Date?
     public init(recordingID: UUID?, priority: Int = 0, type: JobType = .mediaImport, scanRange: ScanRange? = nil) {
         id = UUID(); self.recordingID = recordingID; self.type = type; state = .queued; progress = 0
         self.priority = priority; createdAt = Date(); retryCount = 0; self.scanRange = scanRange
@@ -158,14 +160,16 @@ public struct LibrarySnapshot: Codable, Sendable {
 }
 public struct ServerStatus: Codable, Sendable {
     public var name = "Highlighter"
-    public var version = "1.0.1"
+    public var version = "1.0.2"
     public var phase = "Release"
     public var localOnly: Bool
     public var phoneURL: String?
+    public var canManageSettings: Bool?
 
-    public init(localOnly: Bool = true, phoneURL: String? = nil) {
+    public init(localOnly: Bool = true, phoneURL: String? = nil, canManageSettings: Bool? = nil) {
         self.localOnly = localOnly
         self.phoneURL = phoneURL
+        self.canManageSettings = canManageSettings
     }
 }
 public struct LibraryChange: Codable, Sendable { public var type: String; public var timestamp: Date; public init(type: String = "library.updated") { self.type = type; timestamp = Date() } }

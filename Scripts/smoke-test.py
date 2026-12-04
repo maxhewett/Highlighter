@@ -54,8 +54,14 @@ if args.reels:
     completed = [job for job in library["jobs"] if job["type"] == "highlightReel" and job["state"] == "completed"]
     assert completed, "Complete at least one highlight job before checking reels"
     exported = 0
+    removed = 0
     for job in completed:
         path = f"/api/v1/reels/{job['id']}"
+        if job.get("reelRemovedAt"):
+            for suffix in ("", "/video", "/poster"):
+                require_status(path + suffix, 404)
+            removed += 1
+            continue
         with get(path) as response:
             report = json.load(response)
         recording = recordings[job["recordingID"]]
@@ -82,5 +88,8 @@ if args.reels:
         "source fingerprint matches", "ordered source clips",
         "H.264 MP4 attachment and byte range", "no video for empty reports",
     ]
+    if removed:
+        result["removedReels"] = removed
+        result["checks"].append("removed reel routes return 404")
 
 print(json.dumps(result, indent=2))

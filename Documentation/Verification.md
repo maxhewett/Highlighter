@@ -184,6 +184,28 @@ The affected reel's three separate elimination clips began from cues at source t
 
 The failing NAS export's final modification time differed from its registered value by 6.33 seconds. An independent SHA-256 check matched the registered fingerprint. After deployment, the existing export returned successful HEAD and byte-range responses, and both it and the re-edit displayed advancing video in the browser. The re-edit also sought to the three-elimination chapter. The Server suite passed 41 tests, and the WebUI, MediaAnalyzer and Highlighter builds passed.
 
+## WebUI settings and THE FINALS lookups (2026-12-05)
+
+Browser checks showed scan, pause, recursion and standard clip destination controls in an access-code-free LAN session. The Mac session showed the new-folder and custom-destination controls and the Arenyze key form. A separate browser fixture made library requests fail and confirmed Settings still loaded from its own endpoints. API tests rejected LAN requests for a new watch path, a custom destination and a key update. Synthetic provider responses verified the match time overlap ranking, the current ranked score lookup and the separation between a lookup and a saved recording snapshot. The saved key stayed out of responses, had permissions `0600`, and was available after reopening the provider. The Server suite passed 41 tests, and the WebUI, MediaAnalyzer and Highlighter builds and local media smoke test passed.
+
+## Highlight selection and animated counters (2026-12-05)
+
+An isolated server imported the supplied spectator recording and exported all three detected eliminations under the default two-events-in-eight-seconds rule. Frames from the MP4 showed the counter absent before the first retained cue and then incrementing to one, two and three. The final placement sits above the spectator card in this sample.
+
+Raising the minimum to four completed the same saved scan with no MP4. Rebuilding with those settings returned the same job UUID after a server restart. Removing the results hid the report, video and poster routes while preserving the original and the exported file. Restoring defaults rebuilt from the retained cues. A daily reel used the rebuilt version and returned a valid H.264 byte range.
+
+Native tests covered duplicate cues, rolling windows, disabled events, recorded-view changes, team-wipe participation and persistent empty results. The Server suite and WebUI, MediaAnalyzer and Highlighter builds passed. The optional FFmpeg test was skipped. The media smoke test validated original and reel playback, empty reports and removed reel routes.
+
+The browser on the LAN listener loaded and saved the highlight selection settings, exposed the rebuild and removal controls, and played the new 16.83-second reel.
+
+## Branded opener and event pills (2026-12-05)
+
+Rebuilt two supplied gameplay recordings from saved analyses. The 16.83-second spectator export showed the opener at 0.60 seconds, cleared it before the first elimination, and reached three eliminations. The 29.22-second Cashout export showed the gold objective and green assist pills alongside the neutral elimination pill. Both new H.264 exports served valid byte ranges. The Server suite, WebUI, MediaAnalyzer and Highlighter builds passed.
+
+## Highlighter 1.0.2 release archive (2026-12-05)
+
+Verified the ZIP, the ad hoc signatures after extraction, and the arm64 app and server binaries. The packaged server upgraded a copy of a schema 11 library to schema 12 and retained its six recordings and 20 reel reports. The extracted menu bar app reported version 1.0.2, served its bundled WebUI, passed the playback and phone access smoke tests, and served the updated Cashout reel over LAN.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

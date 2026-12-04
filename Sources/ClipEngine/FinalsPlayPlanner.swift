@@ -12,7 +12,7 @@ public struct PlannedPlay: Sendable {
             return segment
         }
         return ReelSegment(start: segment.start, end: quietTime, cues: segment.cues,
-                           caption: segment.caption, endReason: .quietAudio)
+                           caption: segment.caption, endReason: .quietAudio, activity: segment.activity)
     }
 }
 
@@ -38,7 +38,7 @@ public enum FinalsPlayPlanner {
         var isSpectator: Bool { lastPlayer.perspective == .spectator }
     }
 
-    public static func plan(cues: [HUDCue], in range: ScanRange) -> [PlannedPlay] {
+    public static func plan(cues: [HUDCue], in range: ScanRange, selection: HighlightSelection = .init()) -> [PlannedPlay] {
         guard range.start.isFinite, range.end.isFinite, range.end > range.start else { return [] }
         var seen = Set<UUID>()
         let candidates = cues.filter {
@@ -50,6 +50,7 @@ public enum FinalsPlayPlanner {
         }
         let deaths = deathOnsets(cues, in: range)
         let anchors = candidates.filter { wipe in
+            guard selection.events.contains(wipe.kind) else { return false }
             guard wipe.kind == .teamWipe else { return true }
             return HighlightScoring.wipeEliminations(near: wipe, in: candidates).contains { elimination in
                 let start = min(elimination.firstSeen, wipe.firstSeen)
@@ -75,7 +76,8 @@ public enum FinalsPlayPlanner {
             let nearObjective = preceding.map { $0.kind.isObjective && previous.firstSeen - $0.firstSeen <= objectiveGap } == true ||
                 following.map { $0.kind.isObjective && $0.firstSeen - cue.firstSeen <= objectiveGap } == true
             let gap = cue.firstSeen - previous.firstSeen
-            var gapLimit = previous.kind.isObjective || cue.kind.isObjective ? objectiveGap : nearObjective ? 11 : combatGap
+            var gapLimit = max(selection.windowSeconds,
+                               previous.kind.isObjective || cue.kind.isObjective ? objectiveGap : nearObjective ? 11 : combatGap)
             if cue.kind == .elimination, let lastElimination = group.cues.last(where: { $0.kind == .elimination }),
                cue.firstSeen - lastElimination.firstSeen <= eliminationGap,
                HighlightScoring.sharesCombatView(lastElimination, cue) {
@@ -84,10 +86,15 @@ public enum FinalsPlayPlanner {
             let death = group.isSpectator ? nil : deaths.first {
                 $0 > previous.firstSeen + 0.15 && $0 <= cue.firstSeen
             }
-            let viewChange = gap > 0.1 && changesView(from: group.lastPlayer, to: cue)
+            let interveningView = candidates.first {
+                $0.kind != .teamWipe && $0.firstSeen > previous.firstSeen + 0.1 &&
+                    $0.firstSeen < cue.firstSeen && $0.perspective != .unknown && changesView(from: group.lastPlayer, to: $0)
+            }
+            let viewChange = interveningView != nil || (gap > 0.1 && changesView(from: group.lastPlayer, to: cue))
             let tooLong = cue.firstSeen - first.firstSeen > maximumActionSpan
             if death != nil || viewChange || gap > gapLimit || tooLong {
-                let midpoint = (min(cue.firstSeen, visibleEnd(previous)) + cue.firstSeen) / 2
+                let nextAction = interveningView?.firstSeen ?? cue.firstSeen
+                let midpoint = (min(nextAction, visibleEnd(previous)) + nextAction) / 2
                 let boundaryTime = death.map { min(cue.firstSeen, $0 + 1.1) } ?? midpoint
                 let reason: ReelEndReason = death != nil ? .deathCard :
                     viewChange ? .perspectiveChange : gap > gapLimit ? .activityGap : .editorLimit
@@ -105,7 +112,8 @@ public enum FinalsPlayPlanner {
         if let current { groups.append(current) }
 
         let planned = groups.compactMap { group -> (PlannedPlay, Double)? in
-            guard let play = plan(group, deaths: deaths, range: range) else { return nil }
+            guard qualifies(group.cues, selection: selection),
+                  let play = plan(group, deaths: deaths, range: range, participation: candidates) else { return nil }
             let eliminations = group.cues.filter { $0.kind == .elimination }.count
             let rank = group.cues.reduce(0.0) { $0 + HighlightScoring.cueScore($1) } + Double(max(0, eliminations - 1)) * 1.5
             return rank >= 0.45 ? (play, rank) : nil
@@ -116,7 +124,15 @@ public enum FinalsPlayPlanner {
         }.prefix(14).map(\.0).sorted { $0.segment.start < $1.segment.start }
     }
 
-    private static func plan(_ group: Group, deaths: [Double], range: ScanRange) -> PlannedPlay? {
+    private static func qualifies(_ cues: [HUDCue], selection: HighlightSelection) -> Bool {
+        guard selection.minimumEvents > 0, cues.count >= selection.minimumEvents else { return false }
+        let separation = selection.minimumEvents - 1
+        return cues.indices.dropFirst(separation).contains { last in
+            cues[last].firstSeen - cues[last - separation].firstSeen <= selection.windowSeconds
+        }
+    }
+
+    private static func plan(_ group: Group, deaths: [Double], range: ScanRange, participation: [HUDCue]) -> PlannedPlay? {
         guard let first = group.cues.first, let last = group.cues.last else { return nil }
         let lead = group.cues.contains { $0.kind.isObjective } ? 9.0 : 7.0
         let start = max(range.start, group.left?.time ?? range.start, first.firstSeen - lead)
@@ -140,8 +156,8 @@ public enum FinalsPlayPlanner {
         guard end - start >= min(0.25, range.duration), last.firstSeen < end else { return nil }
         let reason = cap.time <= end ? cap.reason : .activityGap
         let segment = ReelSegment(start: start, end: end, cues: group.cues.map(\.id),
-                                  caption: HighlightScoring.caption(for: group.cues, from: start, to: end),
-                                  endReason: reason)
+                                  caption: HighlightScoring.caption(for: group.cues, from: start, to: end, participation: participation),
+                                  endReason: reason, activity: group.cues.map(ReelActivityCue.init))
         let windowStart = max(minimumEnd, endOfAction + 3.0)
         let windowEnd = min(cap.time, endOfAction + 8.0)
         let window = reason == .activityGap && windowEnd - windowStart >= 0.8

@@ -38,12 +38,13 @@ public enum HighlightScoring {
         }
     }
 
-    public static func caption(for cues: [HUDCue], from start: Double, to end: Double) -> ReelCaption? {
+    public static func caption(for cues: [HUDCue], from start: Double, to end: Double,
+                               participation: [HUDCue]? = nil) -> ReelCaption? {
         var seen = Set<UUID>()
         let eligible = cues.filter {
             $0.suitableForReel && $0.firstSeen >= start && $0.firstSeen < end && seen.insert($0.id).inserted
         }
-        let included = eligible.filter { $0.kind != .teamWipe || !wipeEliminations(near: $0, in: eligible).isEmpty }
+        let included = eligible.filter { $0.kind != .teamWipe || !wipeEliminations(near: $0, in: participation ?? eligible).isEmpty }
         guard let primary = included.filter({
             $0.player != nil || $0.kind.isObjective || $0.kind == .teamWipe || $0.kind == .elimination
         }).max(by: { cueScore($0) < cueScore($1) }),

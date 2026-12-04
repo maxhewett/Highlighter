@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 11, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 12, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -129,6 +129,14 @@ public actor LibraryStore {
                 BEGIN IMMEDIATE;
                 CREATE TABLE reel_render_checkpoints(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
                 PRAGMA user_version=11;
+                COMMIT;
+                """)
+            }
+            if version < 12 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE highlight_selection(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                PRAGMA user_version=12;
                 COMMIT;
                 """)
             }
@@ -271,12 +279,27 @@ public actor LibraryStore {
             try write("UPDATE recordings SET json=? WHERE id=?", [try json(ready), ready.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), jobID.uuidString])
             if automaticHighlights, ready.game == "the-finals", try activeReel(for: ready.id) == nil {
-                try insertJob(PersistentJob(recordingID: ready.id, priority: -1, type: .highlightReel))
+                var queued = PersistentJob(recordingID: ready.id, priority: -1, type: .highlightReel)
+                queued.highlightSelection = try highlightSelection()
+                try insertJob(queued)
             }
         }
     }
 
-    public func enqueueReel(recordingID: UUID, range: ScanRange?, analysisSourceID: UUID? = nil) throws -> PersistentJob {
+    public func highlightSelection() throws -> HighlightSelection {
+        try query("SELECT json FROM highlight_selection WHERE id=1").first.map {
+            try decoder.decode(HighlightSelection.self, from: $0)
+        } ?? HighlightSelection()
+    }
+
+    public func updateHighlightSelection(_ input: HighlightSelection) throws -> HighlightSelection {
+        let selection = try input.validated()
+        try write("INSERT OR REPLACE INTO highlight_selection(id,json) VALUES(1,?)", [try json(selection)])
+        changeContinuation.yield(())
+        return selection
+    }
+
+    public func enqueueReel(recordingID: UUID, range: ScanRange?, analysisSourceID: UUID? = nil, rescan: Bool = false) throws -> PersistentJob {
         guard let recording = try recording(recordingID),
               recording.state == .ready, let metadata = recording.metadata else {
             throw PlatformError.invalid("Wait for the recording to finish importing.")
@@ -284,7 +307,10 @@ public actor LibraryStore {
         guard recording.game == "the-finals" else {
             throw PlatformError.invalid("Automatic highlights currently support THE FINALS.")
         }
+        guard !rescan || analysisSourceID == nil else { throw PlatformError.invalid("Choose a fresh scan or a saved scan.") }
+        let selection = try highlightSelection()
         var checkedRange = try range?.validated(for: metadata.duration)
+        var savedScan = analysisSourceID
         if let analysisSourceID {
             guard range == nil, let originalJob = try job(analysisSourceID), originalJob.state == .completed,
                   let report = try reel(analysisSourceID), report.recordingID == recordingID,
@@ -293,17 +319,42 @@ public actor LibraryStore {
             }
             checkedRange = try originalJob.scanRange?.validated(for: metadata.duration)
         }
+        let previous = rescan ? nil : try latestReelJob(for: recordingID, range: checkedRange)
+        if let previous, analysisSourceID == nil,
+           try reel(previous.id)?.sourceFingerprint == recording.fingerprint {
+            savedScan = previous.id
+        }
         if let current = try activeReel(for: recordingID) {
-            guard current.scanRange == checkedRange, current.analysisSourceID == analysisSourceID else {
+            guard current.scanRange == checkedRange, current.analysisSourceID == savedScan,
+                  (current.highlightSelection ?? selection) == selection else {
                 throw PlatformError.invalid("A different highlight job is already queued for this recording.")
             }
             return current
         }
+        if let previous, previous.reelRemovedAt == nil, previous.reelOutcome == .noEligibleCues,
+           previous.highlightSelection == selection,
+           analysisSourceID == nil || analysisSourceID == previous.id || analysisSourceID == previous.analysisSourceID,
+           try reel(previous.id)?.sourceFingerprint == recording.fingerprint {
+            return previous
+        }
         var queued = PersistentJob(recordingID: recordingID, priority: -1, type: .highlightReel, scanRange: checkedRange)
-        queued.analysisSourceID = analysisSourceID
+        queued.analysisSourceID = savedScan
+        queued.highlightSelection = selection
         try insertJob(queued)
         changeContinuation.yield(())
         return queued
+    }
+
+    private func latestReelJob(for recordingID: UUID, range: ScanRange?) throws -> PersistentJob? {
+        let jobs = try query("""
+            SELECT jobs.json FROM jobs JOIN reels ON reels.job_id=jobs.id WHERE recording_id=?
+            AND json_extract(jobs.json,'$.state')='completed' ORDER BY jobs.rowid DESC
+            """, [recordingID.uuidString])
+        for data in jobs {
+            let job = try decoder.decode(PersistentJob.self, from: data)
+            if job.scanRange == range { return job }
+        }
+        return nil
     }
 
     private func activeReel(for recordingID: UUID) throws -> PersistentJob? {
@@ -366,6 +417,20 @@ public actor LibraryStore {
         try query("SELECT json FROM reels WHERE job_id=?", [jobID.uuidString]).first.map {
             try decoder.decode(ReelReport.self, from: $0)
         }
+    }
+
+    public func visibleReel(_ jobID: UUID) throws -> ReelReport? {
+        guard let job = try job(jobID), job.reelRemovedAt == nil else { return nil }
+        return try reel(jobID)
+    }
+
+    public func removeReel(_ id: UUID) throws {
+        guard var job = try job(id), job.type == .highlightReel, job.state == .completed else {
+            throw PlatformError.missing("The finished highlight is unavailable.")
+        }
+        guard job.reelRemovedAt == nil else { return }
+        job.reelRemovedAt = Date()
+        try save(job)
     }
 
     public func backfillReelCounts() throws {
@@ -506,7 +571,8 @@ public actor LibraryStore {
             // Prefer a whole-recording analysis. A manual partial scan must not replace it.
             let data = try query("""
                 SELECT reels.json FROM reels JOIN jobs ON reels.job_id=jobs.id
-                WHERE jobs.recording_id=? ORDER BY json_extract(jobs.json,'$.scanRange') IS NULL DESC, jobs.rowid DESC LIMIT 1
+                WHERE jobs.recording_id=? AND json_extract(jobs.json,'$.reelRemovedAt') IS NULL
+                ORDER BY json_extract(jobs.json,'$.scanRange') IS NULL DESC, jobs.rowid DESC LIMIT 1
                 """, [recording.id.uuidString]).first
             guard let data else { return nil }
             let report = try decoder.decode(ReelReport.self, from: data)

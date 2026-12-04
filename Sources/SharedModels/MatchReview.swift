@@ -1,5 +1,32 @@
 import Foundation
 
+public struct ArenyzeSettingsStatus: Codable, Sendable {
+    public enum KeySource: String, Codable, Sendable { case none, settings, environment }
+    public let keySource: KeySource
+    public let canSaveKey: Bool
+    public let lookupAvailable: Bool
+
+    public init(keySource: KeySource, canSaveKey: Bool, lookupAvailable: Bool? = nil) {
+        self.keySource = keySource
+        self.canSaveKey = canSaveKey
+        self.lookupAvailable = lookupAvailable ?? (keySource != .none)
+    }
+}
+
+public struct RankedPlayerLookup: Codable, Sendable {
+    public let embarkID: String
+    public let score: Int?
+    public let league: String?
+    public let clubTag: String?
+
+    public init(embarkID: String, score: Int?, league: String?, clubTag: String?) {
+        self.embarkID = embarkID
+        self.score = score
+        self.league = league
+        self.clubTag = clubTag
+    }
+}
+
 public enum MatchSource: String, Codable, Sendable {
     case manual, arenyze
 }

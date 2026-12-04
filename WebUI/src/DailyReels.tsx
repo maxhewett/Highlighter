@@ -44,7 +44,7 @@ export function DailyReels({ recordings, jobs, refresh }: {
 
   const byRecording = new Map<string, Job>();
   for (const job of jobs) {
-    if (job.type !== 'highlightReel' || job.state !== 'completed' || job.reelOutcome !== 'exported' || !job.recordingID) continue;
+    if (job.type !== 'highlightReel' || job.state !== 'completed' || job.reelRemovedAt || !job.recordingID) continue;
     const previous = byRecording.get(job.recordingID);
     if (!previous || (previous.scanRange && !job.scanRange)) byRecording.set(job.recordingID, job);
   }
@@ -192,7 +192,7 @@ export function DailyReels({ recordings, jobs, refresh }: {
         <div className="daily-title">
           <label className="daily-check"><input type="checkbox" checked={titles} onChange={event => setTitles(event.target.checked)}/> Animated opener</label>
           {titles && <label>Opening title<input maxLength={72} value={title} placeholder={defaultTitle} onChange={event => setTitle(event.target.value)}/></label>}
-          <label className="daily-check"><input type="checkbox" checked={cueOverlays} onChange={event => setCueOverlays(event.target.checked)}/> Event and player overlays</label>
+          <label className="daily-check"><input type="checkbox" checked={cueOverlays} onChange={event => setCueOverlays(event.target.checked)}/> Animated event counters</label>
           <label>Filter by player
             <input value={players} onChange={event => setPlayers(event.target.value)}
               placeholder="Optional · separate handles with commas"/>

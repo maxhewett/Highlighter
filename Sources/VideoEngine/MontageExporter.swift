@@ -8,11 +8,13 @@ public struct MontageInput: Sendable {
     public let source: URL
     public let range: ScanRange
     public let caption: ReelCaption?
+    public let activity: [ReelActivityCue]?
 
-    public init(source: URL, range: ScanRange, caption: ReelCaption? = nil) {
+    public init(source: URL, range: ScanRange, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil) {
         self.source = source
         self.range = range
         self.caption = caption
+        self.activity = activity
     }
 }
 
@@ -34,6 +36,7 @@ public enum MontageExporter {
         let fadeIn: CMTime
         let transform: CGAffineTransform
         let caption: ReelCaption?
+        let activity: [ReelActivityCue]?
         let sourceStart: Double
         var end: CMTime { start + length }
     }
@@ -48,17 +51,17 @@ public enum MontageExporter {
     public static func renderHighlight(source: URL, segments: [ReelSegment], identity: ReelIdentity, destination: URL,
                                        theme: ReelTheme = .init(), progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         let inputs = segments.map {
-            MontageInput(source: source, range: ScanRange(start: $0.start, end: $0.end), caption: $0.caption)
+            MontageInput(source: source, range: ScanRange(start: $0.start, end: $0.end), activity: $0.activity ?? [])
         }
         let track = try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first
         let nominalRate = try await track?.load(.nominalFrameRate) ?? 0
         let frameRate: CMTimeScale = nominalRate >= 50 ? 60 : 30
-        return try await render(inputs: inputs, transition: .cut, transitionSeconds: 0, title: nil, identity: identity,
+        return try await render(inputs: inputs, transition: .cut, transitionSeconds: 0, title: nil, openingIdentity: identity,
                                 destination: destination, theme: theme, frameRate: frameRate, progress: progress)
     }
 
     private static func render(inputs: [MontageInput], transition: MontageTransition, transitionSeconds: Double,
-                               title: String?, identity: ReelIdentity? = nil, destination: URL,
+                               title: String?, openingIdentity: ReelIdentity? = nil, destination: URL,
                                theme: ReelTheme, frameRate: CMTimeScale, progress: (@Sendable (Double) async -> Void)?) async throws -> ReelArtifact {
         guard !inputs.isEmpty else { throw PlatformError.invalid("A daily reel requires at least one source clip.") }
         var sources: [URL: Source] = [:]
@@ -105,7 +108,8 @@ public enum MontageExporter {
                 }
             }
             pieces.append(Piece(track: video, start: start, length: range.duration, fadeIn: fadeIn,
-                                transform: fit(source, to: canvas), caption: input.caption, sourceStart: range.start.seconds))
+                                transform: fit(source, to: canvas), caption: input.caption, activity: input.activity,
+                                sourceStart: range.start.seconds))
         }
 
         let videoComposition = AVMutableVideoComposition()
@@ -115,9 +119,11 @@ public enum MontageExporter {
         let duration = pieces.last?.end.seconds ?? 0
         let boundaries = pieces.dropFirst().map { CMTimeRange(start: $0.start, duration: $0.fadeIn) }
         let glyph = ReelGraphics.cornerGlyph(theme)
-        if identity != nil || glyph != nil || title != nil || pieces.contains(where: { $0.caption != nil }) ||
+        if openingIdentity != nil || glyph != nil || title != nil ||
+            pieces.contains(where: { $0.caption != nil || $0.activity?.isEmpty == false }) ||
             (!boundaries.isEmpty && (transition == .slide || transition == .stinger)) {
-            videoComposition.animationTool = overlay(title: title, identity: identity, pieces: pieces, boundaries: boundaries, transition: transition,
+            videoComposition.animationTool = overlay(title: title, openingIdentity: openingIdentity, pieces: pieces,
+                                                     boundaries: boundaries, transition: transition,
                                                      theme: theme, glyph: glyph, size: canvas, duration: duration)
         }
 
@@ -236,7 +242,8 @@ public enum MontageExporter {
         return value
     }
 
-    private static func overlay(title: String?, identity: ReelIdentity?, pieces: [Piece], boundaries: [CMTimeRange], transition: MontageTransition,
+    private static func overlay(title: String?, openingIdentity: ReelIdentity?, pieces: [Piece],
+                                boundaries: [CMTimeRange], transition: MontageTransition,
                                 theme: ReelTheme, glyph: CGImage?, size: CGSize,
                                 duration: Double) -> AVVideoCompositionCoreAnimationTool {
         let (parent, video) = ReelGraphics.animationLayers(canvas: size)
@@ -244,14 +251,21 @@ public enum MontageExporter {
             for slide in boundaries { addSlideAccent(to: parent, canvas: size, range: slide) }
         } else if transition == .stinger {
             ReelGraphics.addStingers(to: parent, canvas: size, ranges: boundaries, theme: theme)
-        } else if identity != nil {
+        } else if openingIdentity != nil {
             ReelGraphics.addPlayCuts(to: parent, canvas: size, times: boundaries.map { $0.start.seconds })
         }
         var openedWithPlay = false
         for (index, piece) in pieces.enumerated() {
-            guard let caption = piece.caption else { continue }
             let first = (piece.start + piece.fadeIn).seconds
             let last = index < boundaries.count ? boundaries[index].start.seconds : piece.end.seconds
+            if let activity = piece.activity {
+                let edited = activity.filter { $0.time >= piece.sourceStart }.map {
+                    ReelActivityCue(time: max(first, piece.start.seconds + $0.time - piece.sourceStart), kind: $0.kind)
+                }
+                ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last)
+                continue
+            }
+            guard let caption = piece.caption else { continue }
             let span = last - first
             let firstAction = caption.play?.firstAction ?? caption.timestamp
             let lead = piece.start.seconds + firstAction - piece.sourceStart - first
@@ -262,15 +276,17 @@ public enum MontageExporter {
             let hold = fullFrame ? min(lead - 0.1, 2.15, span * 0.6)
                 : min(lead >= 0.6 ? lead - 0.08 : 0.76, 1.4, span * 0.72)
             guard hold >= 0.4 else { continue }
-            ReelGraphics.addPlayIntro(caption, to: parent, canvas: size, begin: first, duration: hold,
-                                      fullFrame: fullFrame, identity: index == 0 ? identity : nil,
-                                      title: index == 0 ? title : nil, theme: theme)
+            ReelGraphics.addLegacyPlayIntro(caption, to: parent, canvas: size, begin: first, duration: hold,
+                                           fullFrame: fullFrame, title: index == 0 ? title : nil, theme: theme)
             if index == 0 { openedWithPlay = true }
         }
         let openingLength = min(duration, boundaries.first?.start.seconds ?? duration)
         if !openedWithPlay, let title { addTitle(title, to: parent, size: size, duration: openingLength) }
-        if !openedWithPlay, let identity {
-            ReelGraphics.addOpener(identity, to: parent, canvas: size, duration: min(3.25, openingLength), theme: theme)
+        if let openingIdentity, let first = pieces.first {
+            let firstCue = first.activity?.map(\.time).min() ?? (first.sourceStart + openingLength)
+            let lead = firstCue - first.sourceStart
+            let hold = min(openingLength, lead >= 0.9 ? min(lead, 2.1) : 1.15)
+            ReelGraphics.addReelOpener(openingIdentity, to: parent, canvas: size, duration: hold, theme: theme)
         }
         if let glyph { ReelGraphics.addCornerMark(glyph, to: parent, canvas: size) }
         return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: parent)
@@ -321,7 +337,7 @@ public enum MontageExporter {
         panel.add(rise, forKey: "titleRise")
     }
 
-    static func titleImage(_ title: String, font: CTFont, size: CGSize) -> CGImage? {
+    static func titleImage(_ title: String, font: CTFont, size: CGSize, centered: Bool = false) -> CGImage? {
         guard let context = CGContext(data: nil, width: Int(ceil(size.width)), height: Int(ceil(size.height)),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -332,8 +348,9 @@ public enum MontageExporter {
         let line = CTLineCreateWithAttributedString(label)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
-        CTLineGetTypographicBounds(line, &ascent, &descent, nil)
-        context.textPosition = CGPoint(x: 2, y: (size.height - ascent - descent) / 2 + descent)
+        let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+        context.textPosition = CGPoint(x: centered ? (size.width - width) / 2 : 2,
+                                       y: (size.height - ascent - descent) / 2 + descent)
         CTLineDraw(line, context)
         return context.makeImage()
     }

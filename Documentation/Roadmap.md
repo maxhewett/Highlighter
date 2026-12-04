@@ -49,6 +49,8 @@
 - [x] H14 Open recordings by link and jump from a detected play to its point in the reel or original.
 - [x] H15 Show live analysis progress, event markers and periodic frames in the WebUI.
 - [x] H16 Group consecutive eliminations from the same view and require elimination evidence for team-wipe highlights.
+- [x] H17 Configure the event types, minimum count and time window for a qualifying play in the WebUI.
+- [x] H18 Reuse saved scans that yielded no qualifying play and allow completed results to be removed from Highlights and rebuilt.
 
 ## M4 — Exports and montages
 - [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.
@@ -72,6 +74,8 @@
 - [x] E18 Revalidate published MP4s against their saved fingerprints when a share changes their timestamps.
 - [x] E17 Verify webhook destinations and manually publish individual highlights with their detected events.
 - [ ] E18 Coordinate a SwiftBot Highlighter event integration for gameplay notifications.
+- [x] E19 Accumulate animated event symbols as cues happen in newly built highlight and daily reels.
+- [x] E20 Restore the branded opener on individual reels and use the WebUI palette for larger event pills.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
@@ -81,6 +85,8 @@
 - [x] U03a Local watch roster accepts public finals.id player and club links.
 - [ ] U03b Authenticated finals.id provider and automatic club roster sync.
 - [x] U03c Attach match stats to a recording by hand or confirm an optional Arenyze timestamp suggestion.
+- [x] U03d Configure an owner-only, write-only Arenyze key in the WebUI and look up current ranked scores for an overlay draft.
+- [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
 - [ ] U04 Investigate synchronized multi-perspective edits.
 
 Checkboxes mean implementation and relevant verification completed; partial work remains unchecked. See Verification.md for evidence and limits.

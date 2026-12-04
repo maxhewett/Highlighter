@@ -40,7 +40,10 @@ public struct HighlightPipeline: Sendable {
         try await store.setReelProgress(job.id, phase: .planning)
         try Task.checkCancellation()
         _ = try await validateSource(recording)
-        let plays = FinalsPlayPlanner.plan(cues: scan.cues, in: scan.range)
+        let selection: HighlightSelection
+        if let saved = job.highlightSelection { selection = saved }
+        else { selection = try await store.highlightSelection() }
+        let plays = FinalsPlayPlanner.plan(cues: scan.cues, in: scan.range, selection: selection)
         let quietCuts = try await QuietCutAudio.cuts(source: source, windows: plays.map(\.audioCutWindow),
                                                    preferred: plays.map { $0.segment.end })
         let cuts = zip(plays, quietCuts).map { $0.cutting(at: $1) }
@@ -59,7 +62,8 @@ public struct HighlightPipeline: Sendable {
         let snapshots = recording.rankedPlayers ?? []
         let segments = cuts.map { cut in
             var segment = cut
-            segment.caption = HighlightScoring.caption(for: cut.cues.compactMap { cuesByID[$0] }, from: cut.start, to: cut.end)?
+            segment.caption = HighlightScoring.caption(for: cut.cues.compactMap { cuesByID[$0] }, from: cut.start, to: cut.end,
+                                                       participation: cues)?
                 .withRankedPlayer(from: snapshots)
             return segment
         }
@@ -96,7 +100,7 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 4
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 6
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

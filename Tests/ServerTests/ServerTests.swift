@@ -284,11 +284,15 @@ import JobEngine
     recording.metadata = MediaMetadata(duration: 120, width: 1280, height: 720, frameRate: 30, codec: "synthetic")
     try await store.save(recording)
     let recordingID = recording.id
-    let lookup = ArenyzeMatches(apiKey: "synthetic-test-credential") { request in
+    let provider = ArenyzeMatches(storage: root, webRoot: URL(fileURLWithPath: config.webRoot), environmentKey: nil) { request in
         let url = try #require(request.url)
-        #expect(url.absoluteString == "https://public-api.arenyze.com/thefinals/api/player/Fixture%230042/matches?limit=50")
         #expect(request.value(forHTTPHeaderField: "api-key") == "synthetic-test-credential")
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let profileURL = "https://public-api.arenyze.com/thefinals/api/player/Fixture%230042"
+        if url.absoluteString == profileURL {
+            return (Data(#"{"embarkName":"Fixture#0042","currentScore":24500,"currentLeague":"Gold","currentRankFormer":false}"#.utf8), response)
+        }
+        #expect(url.absoluteString == profileURL + "/matches?limit=50")
         let data = Data("""
         {"embarkName":"Fixture#0042","matches":[
           {"id":"B5E17B60-9AF5-443A-A5E7-31FEA5554A66","mode":{"name":"Synthetic mode"},
@@ -300,7 +304,6 @@ import JobEngine
         """.utf8)
         return (data, response)
     }
-    let provider = try #require(lookup)
     let app = try await Application.make(.testing)
     let route = "/api/v1/recordings/\(recordingID)/match"
     let host: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
@@ -311,6 +314,33 @@ import JobEngine
         try configure(app, configuration: config, store: store,
                       ingestor: FolderIngestor(store: store, configuration: config),
                       worker: JobWorker(store: store) { _ in }, matchLookup: provider)
+        let settings = "/api/v1/settings/arenyze"
+        try await app.testing().test(.GET, settings, headers: host, afterResponse: { response in
+            let status = try response.content.decode(ArenyzeSettingsStatus.self)
+            #expect(status.keySource == .none)
+            #expect(!status.lookupAvailable)
+        })
+        try await app.testing().test(.PUT, settings, headers: host,
+                                     body: ByteBuffer(string: #"{"apiKey":"synthetic-test-credential"}"#), afterResponse: { response in
+            #expect(response.status == .ok)
+            #expect(!response.body.string.contains("synthetic-test-credential"))
+            let saved = try response.content.decode(ArenyzeSettingsStatus.self)
+            #expect(saved.keySource == .settings)
+        })
+        let keyPath = root.appendingPathComponent(".arenyze-api-key").path
+        let mode = try FileManager.default.attributesOfItem(atPath: keyPath)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o600)
+        let restarted = ArenyzeMatches(storage: root, webRoot: URL(fileURLWithPath: config.webRoot), environmentKey: nil)
+        #expect(try await restarted.settings().lookupAvailable)
+        let rank = "/api/v1/recordings/\(recordingID)/ranked-players/lookup"
+        try await app.testing().test(.POST, rank, headers: host,
+                                     body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: { response in
+            #expect(response.status == .ok)
+            let snapshot = try response.content.decode(RankedPlayerLookup.self)
+            #expect(snapshot.score == 24_500)
+            #expect(snapshot.league == "Gold")
+        })
+        #expect(try await store.recording(recordingID)?.rankedPlayers == nil)
         try await app.testing().test(.POST, route + "/lookup", headers: host,
                                      body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: { response in
             #expect(response.status == .ok)
@@ -339,6 +369,12 @@ import JobEngine
         })
         #expect(try await reopened.recordingMatch(recordingID) == nil)
         #expect(try await reopened.recording(recordingID)?.state == .ready)
+        try await app.testing().test(.DELETE, settings, headers: host, afterResponse: { response in
+            #expect(response.status == .ok)
+            let saved = try response.content.decode(ArenyzeSettingsStatus.self)
+            #expect(saved.keySource == .none)
+        })
+        #expect(!FileManager.default.fileExists(atPath: keyPath))
         try await app.asyncShutdown()
     } catch {
         try await app.asyncShutdown()
@@ -346,7 +382,7 @@ import JobEngine
     }
 }
 
-@Test func phoneAccessDefaultsToNoCodeAndKeepsFolderAdministrationProtected() async throws {
+@Test func codeFreeLANManagesExistingWatchesAndKeepsPathsAndCredentialsProtected() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -367,14 +403,19 @@ import JobEngine
     try config.validate()
     #expect(config.phoneAccess?.accessEnabled == false)
     config.phoneAccess = settings
+    config.watchedFolders = [WatchedFolder(id: "fixture", path: root.appendingPathComponent("capture").path)]
+    let custom = root.appendingPathComponent("test-custom")
+    try await store.saveClipExportSettings(ClipExportSettings(destination: .custom, customPath: custom.path))
     let app = try await Application.make(.testing)
     let phone = try PhoneAccess(settings: settings, webRoot: config.webRoot)
     let host: HTTPHeaders = ["Host": "192.168.1.51:8798"]
-    let localWrite: HTTPHeaders = ["Host": "192.168.1.51:8798", "Origin": "http://192.168.1.51:8798"]
+    let localWrite: HTTPHeaders = ["Host": "192.168.1.51:8798", "Origin": "http://192.168.1.51:8798",
+                                   "Content-Type": "application/json"]
+    let ingestor = FolderIngestor(store: store, configuration: config)
     do {
-        try configure(app, configuration: config, store: store,
-                      ingestor: FolderIngestor(store: store, configuration: config),
-                      worker: JobWorker(store: store) { _ in }, phone: phone)
+        try configure(app, configuration: config, store: store, ingestor: ingestor,
+                      worker: JobWorker(store: store) { _ in }, phone: phone,
+                      matchLookup: ArenyzeMatches(apiKey: "synthetic-test-credential"))
         try await app.testing().test(.GET, "/api/v1/library", headers: host, afterResponse: {
             #expect($0.status == .ok)
         })
@@ -384,6 +425,45 @@ import JobEngine
         try await app.testing().test(.POST, "/api/v1/folders", headers: localWrite, afterResponse: {
             #expect($0.status == .forbidden)
         })
+        try await app.testing().test(.GET, "/api/v1/status", headers: host, afterResponse: {
+            let status = try $0.content.decode(ServerStatus.self)
+            #expect(status.canManageSettings == false)
+        })
+        try await app.testing().test(.POST, "/api/v1/folders/fixture/subfolders", headers: localWrite,
+                                     body: ByteBuffer(string: #"{"includeSubfolders":false}"#), afterResponse: {
+            #expect($0.status == .ok)
+            let monitor = try $0.content.decode(FolderMonitor.self)
+            #expect(monitor.folders.first?.folder.includeSubfolders == false)
+        })
+        try await app.testing().test(.POST, "/api/v1/folders/fixture/pause", headers: localWrite,
+                                     body: ByteBuffer(string: #"{"paused":true}"#), afterResponse: {
+            #expect($0.status == .ok)
+        })
+        let exports = "/api/v1/settings/clip-exports"
+        try await app.testing().test(.GET, exports, headers: host, afterResponse: {
+            let destination = try $0.content.decode(ClipExportSettings.self)
+            #expect(destination.destination == .custom)
+            #expect(destination.customPath == nil)
+        })
+        try await app.testing().test(.PUT, exports, headers: localWrite,
+                                     body: ByteBuffer(string: #"{"destination":"custom","customPath":"/tmp"}"#), afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.PUT, exports, headers: localWrite,
+                                     body: ByteBuffer(string: #"{"destination":"alongside"}"#), afterResponse: {
+            #expect($0.status == .ok)
+        })
+        let settingsPath = "/api/v1/settings/arenyze"
+        try await app.testing().test(.GET, settingsPath, headers: host, afterResponse: {
+            let status = try $0.content.decode(ArenyzeSettingsStatus.self)
+            #expect(status.keySource == .environment)
+            #expect(!status.canSaveKey && !status.lookupAvailable)
+            #expect(!$0.body.string.contains("synthetic-test-credential"))
+        })
+        try await app.testing().test(.PUT, settingsPath, headers: localWrite,
+                                     body: ByteBuffer(string: #"{"apiKey":"test-key"}"#), afterResponse: {
+            #expect($0.status == .forbidden)
+        })
         try await app.testing().test(.POST, "/api/v1/scan",
                                      headers: ["Host": "192.168.1.51:8798", "Origin": "https://example.invalid"], afterResponse: {
             #expect($0.status == .forbidden)
@@ -391,8 +471,10 @@ import JobEngine
         try await app.testing().test(.POST, "/phone/sign-in", headers: localWrite, afterResponse: {
             #expect($0.status == .notFound)
         })
+        await ingestor.stopNotifications()
         try await app.asyncShutdown()
     } catch {
+        await ingestor.stopNotifications()
         try await app.asyncShutdown()
         throw error
     }

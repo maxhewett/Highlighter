@@ -1,0 +1,63 @@
+import { useEffect, useState } from 'react';
+import { cueNames, request } from './api';
+import type { HighlightEvent, HighlightSelection } from './api';
+
+const eventTypes: HighlightEvent[] = [
+  'elimination', 'assist', 'teamWipe', 'cashoutComplete', 'cashoutSteal', 'stealStopped', 'revive',
+];
+
+export function HighlightSelectionSettings() {
+  const [draft, setDraft] = useState<{minimumEvents: string; windowSeconds: string; events: HighlightEvent[]}>();
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
+  const apply = ({minimumEvents, windowSeconds, events}: HighlightSelection) =>
+    setDraft({minimumEvents: String(minimumEvents), windowSeconds: String(windowSeconds), events});
+
+  useEffect(() => {
+    const abort = new AbortController();
+    request<HighlightSelection>('settings/highlights', 'GET', undefined, abort.signal)
+      .then(apply)
+      .catch(reason => { if (!abort.signal.aborted) setFeedback({message: String(reason), error: true}); });
+    return () => abort.abort();
+  }, []);
+
+  async function save(input: HighlightSelection) {
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      apply(await request<HighlightSelection>('settings/highlights', 'PUT', input));
+      setFeedback({message: 'Saved for new builds and re-edits.'});
+    } catch (reason) {
+      setFeedback({message: String(reason), error: true});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="settings-panel" aria-labelledby="highlight-selection">
+    <h2 id="highlight-selection">Highlight selection</h2>
+    <p>Choose how many events need to happen close together to include a play in a reel.</p>
+    {!draft && !feedback && <p role="status">Loading highlight settings…</p>}
+    {draft && <form className="clip-destination-form highlight-selection-form" onSubmit={event => {
+      event.preventDefault();
+      void save({minimumEvents: Number(draft.minimumEvents), windowSeconds: Number(draft.windowSeconds), events: draft.events});
+    }}>
+      <div className="highlight-thresholds">
+        <label>Minimum events<input type="number" min={1} max={8} step={1} required value={draft.minimumEvents}
+          onChange={event => { setFeedback(undefined); setDraft({...draft, minimumEvents: event.target.value}); }}/></label>
+        <label>Within (seconds)<input type="number" min={1} max={30} step="any" required value={draft.windowSeconds}
+          onChange={event => { setFeedback(undefined); setDraft({...draft, windowSeconds: event.target.value}); }}/></label>
+      </div>
+      <fieldset><legend>Event types</legend>
+        {eventTypes.map(kind => <label className="highlight-event-option" key={kind}><input type="checkbox"
+          checked={draft.events.includes(kind)} onChange={event => {
+            setFeedback(undefined);
+            setDraft({...draft, events: event.target.checked ? [...draft.events, kind] : draft.events.filter(item => item !== kind)});
+          }}/>{cueNames[kind]}</label>)}
+      </fieldset>
+      {draft.events.length === 0 && <p>Select at least one event type.</p>}
+      <div><button className="primary-button" type="submit" disabled={busy || draft.events.length === 0}>Save highlight settings</button></div>
+    </form>}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'media-error' : undefined}>{feedback.message}</p>}
+  </section>;
+}

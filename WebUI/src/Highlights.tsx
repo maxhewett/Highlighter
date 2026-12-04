@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crop, Download, Film, LoaderCircle, Play, Scissors } from 'lucide-react';
+import { Crop, Download, Film, LoaderCircle, Play, Scissors, Trash2 } from 'lucide-react';
 import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, reelPosterURL, reelURL, request, thumbURL } from './api';
-import type { HighlightCounts, HUDCue, Job, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
+import type { ArenyzeSettings, HighlightCounts, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
 import { VideoPlayer } from './VideoPlayer';
@@ -19,7 +19,7 @@ type WorkspaceProps = {
 
 export function Highlights({ recordings, jobs, recordingID, onSelect, refresh }: WorkspaceProps) {
   const eligible = recordings.filter(item => item.state === 'ready' && item.game === 'the-finals');
-  const reels = jobs.filter(job => job.type === 'highlightReel');
+  const reels = jobs.filter(job => job.type === 'highlightReel' && !job.reelRemovedAt);
   const withReels = featuredReels(reels);
   const current = eligible.find(item => item.id === recordingID)
     ?? eligible.find(item => withReels.has(item.id)) ?? eligible[0];
@@ -77,10 +77,12 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
   const [report, setReport] = useState<ReelReport | null>(null);
   const [reportError, setReportError] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [scope, setScope] = useState<'entire' | 'range'>('entire');
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState(String(Math.floor((recording.metadata?.duration ?? 0) * 1000) / 1000));
+  const [rescan, setRescan] = useState(false);
   const latest = jobs[0];
 
   useEffect(() => {
@@ -93,13 +95,42 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
     return () => abort.abort();
   }, [selectedID]);
 
-  async function run(path: string, body?: {range?: ScanRange; analysisSourceID?: string}, selectResult = false) {
+  async function run(path: string, body?: {range?: ScanRange; analysisSourceID?: string; rescan?: boolean}, selectResult = false) {
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       const result = await request<Job>(path, 'POST', body);
       if (selectResult) setHistoryID(result.id);
+      if (selectResult && result.state === 'completed' && result.reelOutcome === 'noEligibleCues') {
+        setNotice('Reused the saved scan result for these settings.');
+      }
       await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(result: ReelReport) {
+    const detail = result.artifact ? ' The MP4 stays in its folder.' : '';
+    if (!window.confirm('Remove this result from Highlights?' + detail)) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await request<void>(`reels/${result.jobID}`, 'DELETE');
+      const range = completed.find(job => job.id === result.jobID)?.scanRange;
+      setScope(range ? 'range' : 'entire');
+      if (range) {
+        setStart(String(range.start));
+        setEnd(String(range.end));
+      }
+      setHistoryID('');
+      setRescan(false);
+      await refresh();
+      setNotice('Removed from Highlights. Build again to use your current settings.');
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -114,12 +145,12 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
     caption?.player && caption.perspective !== 'unknown' ? [caption.player] : []) ?? []));
   const buildForm = <form className="reel-form" onSubmit={event => {
       event.preventDefault();
-      const body = scope === 'range' ? {range: {start: Number(start), end: Number(end)}} : undefined;
-      if (body && (start === '' || end === '' || body.range.end <= body.range.start)) {
+      const range = scope === 'range' ? {start: Number(start), end: Number(end)} : undefined;
+      if (range && (start === '' || end === '' || range.end <= range.start)) {
         setError('Choose an end time after the start time.');
         return;
       }
-      void run(`recordings/${recording.id}/reels`, body, true);
+      void run(`recordings/${recording.id}/reels`, {range, rescan}, true);
     }}>
       <label>Analyze
         <select value={scope} onChange={event => setScope(event.target.value === 'range' ? 'range' : 'entire')}>
@@ -132,10 +163,10 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
         <label>End (seconds)<input type="number" min={0.001} max={recording.metadata?.duration} step="0.001" required value={end} onChange={event => setEnd(event.target.value)}/></label>
       </>}
       <button type="submit" className="primary-button" disabled={busy}><Scissors size={15}/> Build highlight reel</button>
-      {visibleReport?.cues.length ? <button type="button" className="secondary-button" disabled={busy}
+      {visibleReport && <button type="button" className="secondary-button" disabled={busy || rescan}
         onClick={() => void run(`recordings/${recording.id}/reels`, {analysisSourceID: visibleReport.jobID}, true)}>
         Re-edit saved scan
-      </button> : null}
+      </button>}
     </form>;
   return <section className="reel-workspace" aria-label={`Highlights for ${recording.title}`}>
     {reportError && <div className="error" role="alert">{reportError}</div>}
@@ -153,6 +184,7 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
       {active.state === 'running' && <ReelProcessing job={active} showPreview showTitle={false}/>}
     </div>}
     {error && <div className="error" role="alert">{error}</div>}
+    {notice && <p className="reel-hint" role="status">{notice}</p>}
     {(latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
       <p>{latest.error ?? jobState(latest)}</p>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
@@ -172,10 +204,14 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
         </select>
       </label>}
         {!active && visibleReport?.artifact && buildForm}
-        <MatchReviewPanel recording={recording} playerHints={playerHints}/>
-        <RankedOverlays recording={recording} hudNames={rankedHints} refresh={refresh}/>
+        {!active && <label className="daily-check"><input type="checkbox" checked={rescan}
+          onChange={event => setRescan(event.target.checked)}/> Scan original again on next build</label>}
+        {visibleReport && <button type="button" className="secondary-button" disabled={busy}
+          onClick={() => void remove(visibleReport)}><Trash2 size={15}/> Remove from Highlights</button>}
       </div>
     </details>
+    <MatchReviewPanel recording={recording} playerHints={playerHints}/>
+    <RankedOverlays recording={recording} hudNames={rankedHints} refresh={refresh}/>
   </section>;
 }
 
@@ -188,6 +224,15 @@ function RankedOverlays({ recording, hudNames, refresh }: {
   const [league, setLeague] = useState('');
   const [feedback, setFeedback] = useState('');
   const [saving, setSaving] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupAvailable, setLookupAvailable] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    request<ArenyzeSettings>('settings/arenyze', 'GET', undefined, abort.signal)
+      .then(settings => { if (!abort.signal.aborted) setLookupAvailable(settings.lookupAvailable); })
+      .catch(() => {});
+    return () => abort.abort();
+  }, []);
   const snapshots = recording.rankedPlayers ?? [];
   const path = `recordings/${recording.id}/ranked-players`;
 
@@ -201,7 +246,7 @@ function RankedOverlays({ recording, hudNames, refresh }: {
         await request<Recording>(path, 'PUT', snapshot);
       }
       await refresh();
-      setFeedback('Saved. Re-edit a saved scan to update the video.');
+      setFeedback('Saved to the recording.');
       return true;
     } catch (error) {
       setFeedback(String(error));
@@ -211,9 +256,26 @@ function RankedOverlays({ recording, hudNames, refresh }: {
     }
   }
 
+  async function lookUpRank() {
+    setLookingUp(true);
+    setFeedback('');
+    try {
+      const profile = await request<RankedPlayerLookup>(path + '/lookup', 'POST', {embarkID});
+      setEmbarkID(profile.embarkID);
+      setScore(profile.score === undefined ? '' : String(profile.score));
+      setLeague(profile.league ?? '');
+      setFeedback(profile.score === undefined ? 'Arenyze has no current ranked score for this player.' :
+        'Rank pulled from Arenyze. Confirm the HUD name, then save the rank.');
+    } catch (error) {
+      setFeedback(String(error));
+    } finally {
+      setLookingUp(false);
+    }
+  }
+
   return <details className="match-review ranked-overlays">
-    <summary>Ranked player overlays{snapshots.length ? ` · ${snapshots.length} saved` : ''}</summary>
-    <p>Copy the score and league from the player’s profile. Use the HUD name shown in this recording and confirm their full Embark ID. Re-edit to apply the snapshot. <a href="https://finals.id/player" target="_blank" rel="noreferrer">Find a player on finals.id</a></p>
+    <summary>Ranked players{snapshots.length ? ` · ${snapshots.length} saved` : ''}</summary>
+    <p>Save a score and league with the HUD name shown in this recording and the player’s full Embark ID. <a href="https://finals.id/player" target="_blank" rel="noreferrer">Find a player on finals.id</a></p>
     {snapshots.length > 0 && <ul>{snapshots.map(item => <li key={item.hudName}>
       <div><strong>{item.hudName} · {item.score.toLocaleString('en-NZ')} RS</strong>
         <small>{[item.embarkID, item.league].filter(Boolean).join(' · ')}</small></div>
@@ -229,13 +291,16 @@ function RankedOverlays({ recording, hudNames, refresh }: {
     }}>
       <label>HUD name<input required list="ranked-hud-players" value={hudName} maxLength={80} onChange={e => setHUDName(e.target.value)}/></label>
       <datalist id="ranked-hud-players">{hudNames.map(name => <option key={name} value={name}/>)}</datalist>
-      <label>Embark ID<input required placeholder="Name#1234" value={embarkID} maxLength={80}
+      <label>Embark ID<input required placeholder="Name#1234" value={embarkID} maxLength={80} disabled={lookingUp}
         onChange={e => setEmbarkID(e.target.value)}/></label>
       <label>Ranked score<input required type="number" min={0} max={999999999} step={1} value={score}
         onChange={e => setScore(e.target.value)}/></label>
       <label>League<input value={league} maxLength={48} onChange={e => setLeague(e.target.value)}/></label>
-      <button type="submit" className="secondary-button" disabled={saving}>Save rank</button>
+      {lookupAvailable && <button type="button" className="secondary-button" disabled={saving || lookingUp || !embarkID.trim()}
+        onClick={() => void lookUpRank()}>{lookingUp ? 'Looking up…' : 'Look up rank'}</button>}
+      <button type="submit" className="secondary-button" disabled={saving || lookingUp}>Save rank</button>
     </form>
+    {!lookupAvailable && <p><a href="#settings">Set up ranked lookup in Settings</a></p>}
     {feedback && <p role="status">{feedback}</p>}
   </details>;
 }
@@ -277,7 +342,7 @@ function ReelResult({ recording, report, counts }: {recording: Recording; report
       <div><h2>{artifact ? report.identity?.headline ?? 'Highlight reel' : 'No reel generated'}</h2>
         {artifact && report.identity && <p>{report.identity.mode} · {report.identity.date}</p>}
         <p>{artifact ? `${duration(artifact.duration)} · ${artifact.height}p · ${bytes(artifact.fileSize)}`
-          : 'The scan found no repeated, export-eligible cues in this range.'}</p>
+          : <>No play met the selection rules. The scan was saved. You can adjust them in <a href="#settings">Settings</a>.</>}</p>
         <HighlightBadges counts={counts}/>
         {artifact?.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{artifact.savedPath}</code></details>}
       </div>

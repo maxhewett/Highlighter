@@ -12,9 +12,10 @@ const labels: Record<FolderScanStatus['state'], string> = {
   partial: 'Needs attention',
 };
 
-export function WatchFolders({ recordings, refreshLibrary }: {
+export function WatchFolders({ recordings, refreshLibrary, canManage }: {
   recordings: Recording[];
   refreshLibrary: () => Promise<void>;
+  canManage: boolean;
 }) {
   const [monitor, setMonitor] = useState<FolderMonitor | null>(null);
   const [path, setPath] = useState('');
@@ -106,7 +107,7 @@ export function WatchFolders({ recordings, refreshLibrary }: {
           </li>;
         })}</ul>}
     </section>
-    <form className="folder-add-panel" onSubmit={async event => {
+    {canManage ? <form className="folder-add-panel" onSubmit={async event => {
       event.preventDefault();
       if (await mutate('folders', {path, player, game, includeSubfolders}, 'Folder added.')) {
         setPath(''); setPlayer('');
@@ -125,7 +126,10 @@ export function WatchFolders({ recordings, refreshLibrary }: {
         onChange={event => setIncludeSubfolders(event.target.checked)}/> Include subfolders</label>
       {monitor?.automaticHighlights && game === 'the-finals' && <p>New THE FINALS recordings queue for highlight analysis after import.</p>}
       <button type="submit" className="primary-button" disabled={working || !path.trim() || !player.trim()}><FolderPlus size={16}/> Add folder</button>
-      {notice && <span role="status">{notice}</span>}
-    </form>
+    </form> : <section className="folder-add-panel">
+      <h2><FolderPlus size={20}/> Add a watch folder</h2>
+      <p>Use the WebUI on the server Mac or sign in over HTTPS to add a new path.</p>
+    </section>}
+    {notice && <span role="status">{notice}</span>}
   </div>;
 }

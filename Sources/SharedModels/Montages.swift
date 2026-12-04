@@ -84,10 +84,11 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public let start: Double
     public let end: Double
     public let caption: ReelCaption?
+    public let activity: [ReelActivityCue]?
     public var duration: Double { end - start }
 
     public init(recordingID: UUID, sourceFingerprint: String, sourceReelID: UUID, recordingTitle: String,
-                start: Double, end: Double, caption: ReelCaption? = nil) {
+                start: Double, end: Double, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil) {
         self.recordingID = recordingID
         self.sourceFingerprint = sourceFingerprint
         self.sourceReelID = sourceReelID
@@ -95,6 +96,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
         self.start = start
         self.end = end
         self.caption = caption
+        self.activity = activity
     }
 }
 

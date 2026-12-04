@@ -52,7 +52,7 @@ public struct DailyMontagePipeline: Sendable {
             if paths[recording.id] == nil { paths[recording.id] = try await validateSource(recording) }
             guard let url = paths[recording.id] else { throw PlatformError.media("A montage source path is unavailable.") }
             let range = try ScanRange(start: clip.start, end: clip.end).validated(for: metadata.duration)
-            inputs.append(MontageInput(source: url, range: range, caption: clip.caption))
+            inputs.append(MontageInput(source: url, range: range, caption: clip.caption, activity: clip.activity))
         }
 
         let local = try outputs.beginRender(job.id)

@@ -412,6 +412,7 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let first = try await store.enqueueReel(recordingID: imported.id, range: nil)
     let duplicate = try await store.enqueueReel(recordingID: imported.id, range: nil)
     #expect(first.id == duplicate.id)
+    #expect(first.highlightSelection == HighlightSelection())
 
     try await store.cancelQueuedJob(first.id)
     #expect(try await store.recording(imported.id)?.state == .ready)
@@ -437,13 +438,40 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let updated = try await reopened.setRecordingTitle(imported.id, title: " Last-second    steal ")
     #expect(updated.title == "Last-second steal")
     #expect(updated.filename == imported.filename && updated.sourcePath == imported.sourcePath)
-    let edit = try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: running.id)
+    let cached = try await reopened.enqueueReel(recordingID: imported.id, range: nil)
+    #expect(cached.id == running.id)
+    #expect(cached.state == .completed)
+    await #expect(throws: PlatformError.self) {
+        try await reopened.updateHighlightSelection(.init(minimumEvents: 0, events: [.death]))
+    }
+    let newSelection = HighlightSelection(minimumEvents: 3, windowSeconds: 12, events: [.elimination, .assist])
+    #expect(try await reopened.updateHighlightSelection(newSelection) == newSelection)
+    let edit = try await reopened.enqueueReel(recordingID: imported.id, range: nil)
+    #expect(edit.id != running.id)
     #expect(edit.analysisSourceID == running.id)
+    #expect(edit.highlightSelection == newSelection)
     let sameEdit = try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: running.id)
     #expect(sameEdit.id == edit.id)
     await #expect(throws: PlatformError.self) {
         try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: UUID())
     }
+    _ = try await reopened.claimNext()
+    try await reopened.completeReel(ReelReport(
+        jobID: edit.id, recordingID: imported.id, sourceFingerprint: imported.fingerprint,
+        detector: report.detector, detectorVersion: report.detectorVersion, range: report.range,
+        decodedFrames: report.decodedFrames, sampledFrames: report.sampledFrames, scanSeconds: report.scanSeconds,
+        cues: [], segments: [], artifact: nil
+    ))
+    let persisted = try LibraryStore(path: database)
+    #expect(try await persisted.highlightSelection() == newSelection)
+    #expect(try await persisted.enqueueReel(recordingID: imported.id, range: nil).id == edit.id)
+    try await persisted.removeReel(edit.id)
+    #expect(try await persisted.visibleReel(edit.id) == nil)
+    #expect(try await persisted.reel(edit.id)?.sourceFingerprint == imported.fingerprint)
+    let rebuilt = try await persisted.enqueueReel(recordingID: imported.id, range: nil)
+    #expect(rebuilt.id != edit.id)
+    #expect(rebuilt.analysisSourceID == edit.id)
+    #expect(try await persisted.recording(imported.id)?.state == .ready)
 }
 
 @Test func exportedReelCountsAreDurableAndBackfilledFromRetainedCues() async throws {

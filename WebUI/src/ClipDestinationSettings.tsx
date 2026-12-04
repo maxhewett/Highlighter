@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { request } from './api';
 import type { ClipExportSettings } from './api';
 
-export function ClipDestinationSettings() {
+export function ClipDestinationSettings({ canManage }: {canManage: boolean}) {
   const [draft, setDraft] = useState<ClipExportSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -42,15 +42,16 @@ export function ClipDestinationSettings() {
         }}>
           <option value="subfolder">In a Highlighter Clips subfolder</option>
           <option value="alongside">Beside the original recording</option>
-          <option value="custom">In a custom folder</option>
+          <option value="custom" disabled={!canManage}>In a custom folder</option>
         </select>
       </label>
-      {draft.destination === 'custom' && <label>Folder path
+      {canManage && draft.destination === 'custom' && <label>Folder path
         <input type="text" value={draft.customPath ?? ''} required placeholder="/Volumes/Gameplay/Exports" spellCheck={false}
           onChange={event => { setSaved(false); setDraft({...draft, customPath: event.target.value}); }}/>
       </label>}
+      {!canManage && <p>Use the WebUI on the server Mac or sign in over HTTPS to set a custom folder.</p>}
       <p>Highlighter skips its own exported videos. Daily reels with sources in different folders use the app’s export folder unless a custom destination is set.</p>
-      <div><button className="primary-button" type="submit" disabled={busy}>Save destination</button>
+      <div><button className="primary-button" type="submit" disabled={busy || (!canManage && draft.destination === 'custom')}>Save destination</button>
         {saved && <span role="status"> Saved for future exports.</span>}
       </div>
     </form>}

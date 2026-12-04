@@ -84,7 +84,8 @@ import ServerCore
         }
         let app = try await Application.make(environment)
         let inspector = HUDInspector()
-        let matchLookup = ArenyzeMatches(apiKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_ARENYZE_API_KEY"])
+        let matchLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
+                                         environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_ARENYZE_API_KEY"])
         let phoneApp: Application?
         if let settings = c.phoneAccess, settings.accessEnabled {
             do {

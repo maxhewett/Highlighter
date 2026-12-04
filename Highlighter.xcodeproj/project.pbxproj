@@ -121,6 +121,13 @@
 		F9934DF07AB28E9120DDF83B /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
 		FA3711F4A9ACDDD0D9309619 /* GamePluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */; };
 		FEA710D5CA0B581B735D6161 /* MediaEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767120AEAC9081E9ED17253B /* MediaEngine.framework */; };
+		2343E64AAB744815E8303C6A /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		4FF3D6B86EC7363028A41F8C /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		3D6D9F993EAA3E3B179AF724 /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		6B3577509220B53763BEFEE6 /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		20A3CDE443019A7200D7F5F2 /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		C8E632153E7AFFDC6F3801BB /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		5BD29398F1C40FA5A8969267 /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -425,6 +432,13 @@
 			remoteGlobalIDString = A6306B9C1A9FC09494DAA68C;
 			remoteInfo = GamePluginKit;
 		};
+		793FCB2A0E2694531AA3F74F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 78938DE8DA737B640FCC5EA4;
+			remoteInfo = DesignTokens;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -527,6 +541,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6B3577509220B53763BEFEE6 /* DesignTokens.framework in Frameworks */,
 				8D4EE4FFAE659D2DF09E354C /* SharedModels.framework in Frameworks */,
 				43BCCC809E695E074BA5707E /* StorageEngine.framework in Frameworks */,
 				45DF3EDFB3C71E1AA8A22107 /* MediaIngestion.framework in Frameworks */,
@@ -546,6 +561,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3D6D9F993EAA3E3B179AF724 /* DesignTokens.framework in Frameworks */,
 				DE52F0CCBF1551A782F77371 /* SharedModels.framework in Frameworks */,
 				2CFE64F86500FBF6248D9DC2 /* StorageEngine.framework in Frameworks */,
 				EF33CC5112083C835A26CFBF /* MediaIngestion.framework in Frameworks */,
@@ -573,6 +589,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4FF3D6B86EC7363028A41F8C /* DesignTokens.framework in Frameworks */,
 				F9934DF07AB28E9120DDF83B /* SharedModels.framework in Frameworks */,
 				70577A99C4D51DD9561F0B05 /* StorageEngine.framework in Frameworks */,
 				3DF56F64D09865AB9A66B004 /* VideoEngine.framework in Frameworks */,
@@ -587,6 +604,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				20A3CDE443019A7200D7F5F2 /* DesignTokens.framework in Frameworks */,
 				A646EBCB36CEDCB90A002DAE /* SharedModels.framework in Frameworks */,
 				ECC1A8DEE947B98FDEF8BBB7 /* VideoEngine.framework in Frameworks */,
 				20A190EDEAAD3C9EF721965A /* GamePluginKit.framework in Frameworks */,
@@ -623,6 +641,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2343E64AAB744815E8303C6A /* DesignTokens.framework in Frameworks */,
 				7F70A3AF03F9EFC033CA8FC1 /* SharedModels.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -639,6 +658,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C8E632153E7AFFDC6F3801BB /* DesignTokens.framework in Frameworks */,
 				91C1FF8166507E02B1C2BF38 /* SharedModels.framework in Frameworks */,
 				5E8EFBAB430118856F4DAB14 /* StorageEngine.framework in Frameworks */,
 				F63D481B8F61F90ED741BA9D /* MediaIngestion.framework in Frameworks */,
@@ -663,6 +683,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5BD29398F1C40FA5A8969267 /* DesignTokens.framework in Frameworks */,
 				6B0FD884DB5FC2EAFFF1CD8A /* SharedModels.framework in Frameworks */,
 				8036543B10AF2D28ACAF7569 /* StorageEngine.framework in Frameworks */,
 				E2318425557B6514CB332B3D /* MediaIngestion.framework in Frameworks */,
@@ -1249,6 +1270,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				54FB9FD2CE8F9C5172AB8A3A /* PBXTargetDependency */,
 				5354ADD37954D378522AC175 /* PBXTargetDependency */,
 			);
 			name = VideoEngine;
@@ -1747,6 +1769,11 @@
 			target = F26FC01C85E2C13D260A2011 /* VideoEngine */;
 			targetProxy = 6C41194E5DCD7D1A643308B5 /* PBXContainerItemProxy */;
 		};
+		54FB9FD2CE8F9C5172AB8A3A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 78938DE8DA737B640FCC5EA4 /* DesignTokens */;
+			targetProxy = 793FCB2A0E2694531AA3F74F /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -2032,8 +2059,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
-				CURRENT_PROJECT_VERSION = 2;
-				MARKETING_VERSION = 1.0.1;
+				CURRENT_PROJECT_VERSION = 3;
+				MARKETING_VERSION = 1.0.2;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
@@ -2163,8 +2190,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
-				CURRENT_PROJECT_VERSION = 2;
-				MARKETING_VERSION = 1.0.1;
+				CURRENT_PROJECT_VERSION = 3;
+				MARKETING_VERSION = 1.0.2;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;

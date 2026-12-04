@@ -16,6 +16,7 @@ extension WatchedFolder: @retroactive Content {}
 extension AddWatchedFolder: @retroactive Content {}
 extension FolderMonitor: @retroactive Content {}
 extension ClipExportSettings: @retroactive Content {}
+extension HighlightSelection: @retroactive Content {}
 extension HardwareCapabilities: @retroactive Content {}
 extension ReelReport: @retroactive Content {}
 extension MontageReport: @retroactive Content {}
@@ -31,19 +32,36 @@ extension MatchReview: @retroactive Content {}
 extension MatchSnapshot: @retroactive Content {}
 extension MatchCandidate: @retroactive Content {}
 extension RankedPlayerSnapshot: @retroactive Content {}
+extension RankedPlayerLookup: @retroactive Content {}
+extension ArenyzeSettingsStatus: @retroactive Content {}
 
 private struct ReelRequest: Content {
     let range: ScanRange?
     let analysisSourceID: UUID?
+    let rescan: Bool?
 }
 private struct FolderPauseRequest: Content { let paused: Bool }
 private struct FolderSubfoldersRequest: Content { let includeSubfolders: Bool }
 private struct MatchLookupRequest: Content { let embarkID: String }
+private struct ArenyzeKeyUpdate: Content { let apiKey: String }
 private struct RecordingTitleRequest: Content { let title: String }
 private struct DiscordCheckRequest: Content { let webhook: String? }
 private struct HUDProfiles: Content {
     let reference: HUDProfile
     let drafts: [HUDProfile]
+}
+
+private func providerFailure(_ error: any Error) -> any Error {
+    switch error {
+    case let PlatformError.invalid(reason): Abort(.badRequest, reason: reason)
+    case ArenyzeMatches.LookupError.missingKey: Abort(.serviceUnavailable, reason: "Save an Arenyze API key in Settings → THE FINALS integrations.")
+    case ArenyzeMatches.LookupError.unauthorized: Abort(.badGateway, reason: "Arenyze rejected the configured API key.")
+    case ArenyzeMatches.LookupError.unknownPlayer: Abort(.notFound, reason: "Arenyze couldn’t find a player with that Embark ID.")
+    case ArenyzeMatches.LookupError.quota: Abort(.tooManyRequests, reason: "Arenyze reached its request limit. Try again later.")
+    case ArenyzeMatches.LookupError.busy: Abort(.conflict, reason: "An Arenyze lookup is already in progress.")
+    case is CancellationError: error
+    default: Abort(.badGateway, reason: "Arenyze data couldn’t be read. Try again later.")
+    }
 }
 
 private struct AccessMiddleware: AsyncMiddleware {
@@ -234,9 +252,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     let api = app.grouped("api", "v1")
     let canManage = phone == nil || phone?.sessions != nil
     @Sendable func requireManagementAccess() throws {
-        guard canManage else { throw Abort(.forbidden, reason: "Open Highlighter on the Mac or enable the phone access code to manage this setting.") }
+        guard canManage else { throw Abort(.forbidden, reason: "Use Highlighter on the server Mac or sign in over HTTPS to manage this setting.") }
     }
-    api.get("status") { _ in ServerStatus(localOnly: phone == nil, phoneURL: phoneURL) }
+    let status = ServerStatus(localOnly: phone == nil, phoneURL: phoneURL, canManageSettings: canManage)
+    api.get("status") { _ in status }
     api.get("capabilities") { _ async in await Task.detached(priority: .utility) { HardwareCapabilities.current() }.value }
     api.get("library") { _ async throws -> LibrarySnapshot in
         let recordings = try await store.recordings(); let jobs = try await store.jobs(); let errors = await ingestor.errors
@@ -256,7 +275,6 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     api.post("folders", ":folder", "pause") { req async throws -> FolderMonitor in
-        try requireManagementAccess()
         guard let folder = req.parameters.get("folder") else { throw Abort(.badRequest) }
         let input = try req.content.decode(FolderPauseRequest.self)
         do {
@@ -266,7 +284,6 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
     }
     api.post("folders", ":folder", "subfolders") { req async throws -> FolderMonitor in
-        try requireManagementAccess()
         guard let folder = req.parameters.get("folder") else { throw Abort(.badRequest) }
         let input = try req.content.decode(FolderSubfoldersRequest.self)
         do {
@@ -276,19 +293,51 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
     }
     api.get("settings", "clip-exports") { _ async throws -> ClipExportSettings in
-        try requireManagementAccess()
-        return try await store.clipExportSettings()
+        let saved = try await store.clipExportSettings()
+        return canManage ? saved : ClipExportSettings(destination: saved.destination)
     }
     api.put("settings", "clip-exports") { req async throws -> ClipExportSettings in
-        try requireManagementAccess()
         let input = try req.content.decode(ClipExportSettings.self)
+        if input.destination == .custom || input.customPath != nil { try requireManagementAccess() }
         do { return try await outputs.update(input) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
+    api.get("settings", "highlights") { _ async throws -> HighlightSelection in
+        try await store.highlightSelection()
+    }
+    api.put("settings", "highlights") { req async throws -> HighlightSelection in
+        let input = try req.content.decode(HighlightSelection.self)
+        do { return try await store.updateHighlightSelection(input) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
     api.post("scan") { _ async throws -> ServerStatus in
-        try requireManagementAccess()
         await ingestor.scan()
-        return ServerStatus()
+        return status
+    }
+    let arenyze = api.grouped("settings", "arenyze")
+    arenyze.get { _ async throws -> ArenyzeSettingsStatus in
+        guard let matchLookup else { return ArenyzeSettingsStatus(keySource: .none, canSaveKey: false) }
+        let saved = try await matchLookup.settings()
+        return ArenyzeSettingsStatus(keySource: saved.keySource, canSaveKey: canManage && saved.canSaveKey,
+                                     lookupAvailable: canManage && saved.lookupAvailable)
+    }
+    arenyze.put { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess()
+        guard let matchLookup else { throw Abort(.serviceUnavailable) }
+        let input = try req.content.decode(ArenyzeKeyUpdate.self)
+        do { return try await matchLookup.updateKey(input.apiKey) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        catch ArenyzeMatches.LookupError.busy { throw providerFailure(ArenyzeMatches.LookupError.busy) }
+    }
+    arenyze.delete { _ async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess()
+        guard let matchLookup else { throw Abort(.serviceUnavailable) }
+        do { return try await matchLookup.updateKey(nil) }
+        catch ArenyzeMatches.LookupError.busy { throw providerFailure(ArenyzeMatches.LookupError.busy) }
+    }
+    @Sendable func lookupEnabled() async -> Bool {
+        guard canManage, let matchLookup, let settings = try? await matchLookup.settings() else { return false }
+        return settings.keySource != .none
     }
     @Sendable func id(_ req: Request) throws -> UUID { guard let text = req.parameters.get("id"), let id = UUID(uuidString: text) else { throw Abort(.badRequest, reason: "Invalid UUID") }; return id }
     @Sendable func matchRecording(_ req: Request) async throws -> Recording {
@@ -302,7 +351,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     match.get { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
         return try await MatchReview(clock: RecordingMatchClock(recording: recording),
-                                     linkedMatch: store.recordingMatch(recording.id), lookupAvailable: canManage && matchLookup != nil)
+                                     linkedMatch: store.recordingMatch(recording.id), lookupAvailable: lookupEnabled())
     }
     match.put { req async throws -> MatchSnapshot in
         let recording = try await matchRecording(req)
@@ -313,30 +362,26 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     match.delete { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
         try await store.unlinkMatch(from: recording.id)
-        return MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil,
-                           lookupAvailable: canManage && matchLookup != nil)
+        return await MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil,
+                                 lookupAvailable: lookupEnabled())
     }
     match.post("lookup") { req async throws -> [MatchCandidate] in
         try requireManagementAccess()
         let recording = try await matchRecording(req)
-        guard let matchLookup else { throw Abort(.serviceUnavailable, reason: "Set the Arenyze API key on the Mac to enable lookup.") }
+        guard let matchLookup else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
         do {
             let matches = try await matchLookup.recent(for: input.embarkID)
             return MatchCandidate.ranked(matches, using: RecordingMatchClock(recording: recording))
-        } catch PlatformError.invalid(let reason) {
-            throw Abort(.badRequest, reason: reason)
-        } catch ArenyzeMatches.LookupError.unauthorized {
-            throw Abort(.badGateway, reason: "Arenyze rejected the configured API key.")
-        } catch ArenyzeMatches.LookupError.quota {
-            throw Abort(.tooManyRequests, reason: "Arenyze reached its request limit. Try again later.")
-        } catch ArenyzeMatches.LookupError.busy {
-            throw Abort(.conflict, reason: "A match lookup is already in progress.")
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw Abort(.badGateway, reason: "Arenyze match history couldn't be read. Try again later.")
-        }
+        } catch { throw providerFailure(error) }
+    }
+    api.post("recordings", ":id", "ranked-players", "lookup") { req async throws -> RankedPlayerLookup in
+        try requireManagementAccess()
+        _ = try await matchRecording(req)
+        guard let matchLookup else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
+        let input = try req.content.decode(MatchLookupRequest.self)
+        do { return try await matchLookup.ranked(for: input.embarkID) }
+        catch { throw providerFailure(error) }
     }
     let calibration = api.grouped("calibration")
     calibration.get("profiles") { _ async throws -> HUDProfiles in
@@ -425,16 +470,23 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         do { _ = try await MediaPaths.authorized(recording, folders: ingestor.folders()) }
         catch { throw Abort(.conflict, reason: error.localizedDescription) }
         let input = req.body.data?.readableBytes ?? 0 > 0 ? try req.content.decode(ReelRequest.self) : nil
-        do { return try await store.enqueueReel(recordingID: recordingID, range: input?.range, analysisSourceID: input?.analysisSourceID) }
+        do {
+            return try await store.enqueueReel(recordingID: recordingID, range: input?.range,
+                                               analysisSourceID: input?.analysisSourceID, rescan: input?.rescan == true)
+        }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     api.get("reels", ":id") { req async throws -> ReelReport in
-        guard let reel = try await store.reel(id(req)) else { throw Abort(.notFound) }
+        guard let reel = try await store.visibleReel(id(req)) else { throw Abort(.notFound) }
         return reel
+    }
+    api.delete("reels", ":id") { req async throws -> HTTPStatus in
+        do { try await store.removeReel(id(req)); return .noContent }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
     }
     api.get("reels", ":id", "poster") { req async throws -> Response in
         let reelID = try id(req)
-        guard try await store.reel(reelID)?.posterTime != nil else { throw Abort(.notFound) }
+        guard try await store.visibleReel(reelID)?.posterTime != nil else { throw Abort(.notFound) }
         let root = URL(fileURLWithPath: c.storagePath).appendingPathComponent("reel-posters")
         let poster = root.appendingPathComponent(reelID.uuidString + ".jpg")
         guard MediaPaths.contained(poster.path, root: root.path),
@@ -443,7 +495,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.get("reels", ":id", "video") { req async throws -> Response in
         let reelID = try id(req)
-        guard let report = try await store.reel(reelID), let artifact = report.artifact else { throw Abort(.notFound) }
+        guard let report = try await store.visibleReel(reelID), let artifact = report.artifact else { throw Abort(.notFound) }
         let recording = try await store.recording(report.recordingID)
         return try await streamExport(req, outputs: outputs, id: reelID,
                                       size: artifact.fileSize, downloadName: highlightName(recording: recording, report: report))
