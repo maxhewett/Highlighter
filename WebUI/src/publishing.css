@@ -23,6 +23,7 @@
 .publishing-card .publish-check { display: flex; align-items: center; gap: 8px; margin: 18px 0 14px; }
 .publish-check input { accent-color: var(--colors-primary); }
 .publishing-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.publishing-fields > p { grid-column: 1 / -1; }
 .publishing-help { color: var(--colors-secondary-text); font-size: 12px; line-height: 1.5; margin: 0 0 12px; }
 .connection-result { margin-top: 8px; }
 .publishing-card > :last-child { margin-bottom: 0; }

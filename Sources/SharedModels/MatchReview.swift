@@ -18,17 +18,19 @@ public struct RankedPlayerLookup: Codable, Sendable {
     public let score: Int?
     public let league: String?
     public let clubTag: String?
+    public let source: MatchSource?
 
-    public init(embarkID: String, score: Int?, league: String?, clubTag: String?) {
+    public init(embarkID: String, score: Int?, league: String?, clubTag: String?, source: MatchSource? = nil) {
         self.embarkID = embarkID
         self.score = score
         self.league = league
         self.clubTag = clubTag
+        self.source = source
     }
 }
 
 public enum MatchSource: String, Codable, Sendable {
-    case manual, arenyze
+    case manual, arenyze, finalsID
 }
 
 public struct MatchStats: Codable, Sendable, Equatable {
@@ -62,6 +64,7 @@ public struct MatchStats: Codable, Sendable, Equatable {
 public struct MatchSnapshot: Codable, Sendable, Equatable {
     public var source: MatchSource
     public var providerID: UUID?
+    public var providerMatchID: String?
     public var url: URL?
     public var embarkID: String
     public var map: String?
@@ -74,9 +77,11 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
 
     public init(source: MatchSource = .manual, providerID: UUID? = nil, url: URL? = nil, embarkID: String,
                 map: String? = nil, mode: String? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
-                placement: Int? = nil, stats: MatchStats = .init(), recordedByPlayer: Bool? = nil) {
+                placement: Int? = nil, stats: MatchStats = .init(), recordedByPlayer: Bool? = nil,
+                providerMatchID: String? = nil) {
         self.source = source
         self.providerID = providerID
+        self.providerMatchID = providerMatchID
         self.url = url
         self.embarkID = embarkID
         self.map = map
@@ -109,7 +114,7 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
             }
         }
         if let url {
-            let allowed = source == .manual ? "finals.id" : "thefinals.arenyze.com"
+            let allowed = source == .arenyze ? "thefinals.arenyze.com" : "finals.id"
             guard url.scheme == "https", url.host?.lowercased() == allowed,
                   url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
                   url.absoluteString.utf8.count <= 400 else {
@@ -125,6 +130,12 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
         }
         if let placement, !(1...100).contains(placement) { throw PlatformError.invalid("Invalid match placement.") }
         if source == .arenyze, providerID == nil { throw PlatformError.invalid("Arenyze matches require an ID.") }
+        if source == .finalsID {
+            guard let providerMatchID, (1...160).contains(providerMatchID.utf8.count),
+                  !providerMatchID.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw PlatformError.invalid("finals.id matches require an ID.")
+            }
+        }
         try stats.validate()
         return result
     }
@@ -185,10 +196,12 @@ public struct MatchReview: Codable, Sendable {
     public let clock: RecordingMatchClock
     public let linkedMatch: MatchSnapshot?
     public let lookupAvailable: Bool
+    public let lookupSource: MatchSource?
 
-    public init(clock: RecordingMatchClock, linkedMatch: MatchSnapshot?, lookupAvailable: Bool) {
+    public init(clock: RecordingMatchClock, linkedMatch: MatchSnapshot?, lookupAvailable: Bool, lookupSource: MatchSource? = nil) {
         self.clock = clock
         self.linkedMatch = linkedMatch
         self.lookupAvailable = lookupAvailable
+        self.lookupSource = lookupSource
     }
 }

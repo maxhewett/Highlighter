@@ -65,7 +65,7 @@ public struct DailyMontagePipeline: Sendable {
         }
         for recording in recordings.values { _ = try await validateSource(recording) }
         let checkpoint = try await outputs.retainRender(rendered, jobID: job.id,
-            title: plan.request.title ?? "Daily Highlights \(plan.request.day)", sources: Array(paths.values))
+            title: plan.request.title ?? plan.request.defaultTitle, sources: Array(paths.values))
         retained = true
         try await finish(checkpoint, jobID: job.id, plan: plan)
     }

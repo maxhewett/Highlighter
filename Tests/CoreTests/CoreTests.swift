@@ -29,6 +29,26 @@ import GamePluginKit
     #expect(try WatchRoster.handles(["HUDName", "https://finals.id/player/HUDName%231234"]) == ["hudname"])
 }
 
+@Test func discordCanPostAnOvernightSessionTheNextMorning() throws {
+    let clock = ISO8601DateFormatter()
+    var schedule = DiscordSchedule()
+    schedule.enabled = true
+    schedule.timeZone = "Pacific/Auckland"
+    schedule.time = "09:00"
+    schedule.sessionStart = "21:00"
+    schedule.sessionEnd = "02:00"
+    let post = try #require(clock.date(from: "2026-12-04T20:00:00Z"))
+    let due = try #require(try schedule.validated().due(on: post, enabledSince: .distantPast))
+    #expect(due.day == "2026-12-04")
+    #expect(due.request.throughDay == "2026-12-05")
+    #expect(due.window.start == clock.date(from: "2026-12-04T08:00:00Z"))
+    #expect(due.window.end == clock.date(from: "2026-12-04T13:00:00Z"))
+    #expect(try due.request.validated().window == due.window)
+    #expect(schedule.due(on: post.addingTimeInterval(-1), enabledSince: .distantPast) == nil)
+    schedule.time = "01:30"
+    #expect(throws: PlatformError.self) { try schedule.validated() }
+}
+
 @Test func namedDailyRosterKeepsOnlyMatchingCues() throws {
     let folder = WatchedFolder(id: "capture", path: "/tmp")
     let recording = Recording(path: "/tmp/fixture.mp4", folder: folder, fingerprint: "fixture", fileSize: 1, modified: 1)
@@ -572,6 +592,14 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let invalid = DailyMontageRequest(day: "2026-02-30", timeZone: input.timeZone, dateBasis: .recorded,
                                       transition: .crossfade, transitionSeconds: 0.5, title: nil, maxSeconds: 45)
     #expect(throws: PlatformError.self) { try invalid.validated() }
+    let range = DailyMontageRequest(day: "2026-09-26", timeZone: input.timeZone, dateBasis: .recorded,
+                                    transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45,
+                                    throughDay: "2026-09-27")
+    #expect(try range.validated().window.duration == 47 * 3_600)
+    let reversed = DailyMontageRequest(day: "2026-09-27", timeZone: input.timeZone, dateBasis: .recorded,
+                                       transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45,
+                                       throughDay: "2026-09-26")
+    #expect(throws: PlatformError.self) { try reversed.validated() }
 }
 
 @Test func playIntroCountsOnlyRetainedEventsAndAvoidsDoubleCredit() throws {

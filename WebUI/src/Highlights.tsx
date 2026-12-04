@@ -1,23 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crop, Download, Film, LoaderCircle, Play, Scissors, Trash2 } from 'lucide-react';
 import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, reelPosterURL, reelURL, request, thumbURL } from './api';
-import type { ArenyzeSettings, HighlightCounts, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
+import type { ArenyzeSettings, FinalsRoster, HighlightCounts, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
 import { VideoPlayer } from './VideoPlayer';
 import { ReelProcessing, processingTitle } from './ReelProcessing';
 import { DiscordReelButton } from './Publishing';
+import { hudHandle, lookupChoices, PlayerLookupField } from './PlayerLookupField';
 import './highlights.css';
 
 type WorkspaceProps = {
   recordings: Recording[];
   jobs: Job[];
+  canManage: boolean;
   recordingID: string | null;
   onSelect: (id: string) => void;
   refresh: () => Promise<void>;
 };
 
-export function Highlights({ recordings, jobs, recordingID, onSelect, refresh }: WorkspaceProps) {
+export function Highlights({ recordings, jobs, canManage, recordingID, onSelect, refresh }: WorkspaceProps) {
+  const [roster, setRoster] = useState<FinalsRoster>();
+  const [rosterError, setRosterError] = useState('');
+  useEffect(() => {
+    if (!canManage) return;
+    const abort = new AbortController();
+    request<FinalsRoster>('settings/finals-roster', 'GET', undefined, abort.signal).then(setRoster)
+      .catch(reason => { if (!abort.signal.aborted) setRosterError(String(reason)); });
+    return () => abort.abort();
+  }, [canManage]);
   const eligible = recordings.filter(item => item.state === 'ready' && item.game === 'the-finals');
   const reels = jobs.filter(job => job.type === 'highlightReel' && !job.reelRemovedAt);
   const withReels = featuredReels(reels);
@@ -51,7 +62,8 @@ export function Highlights({ recordings, jobs, recordingID, onSelect, refresh }:
       })}
     </aside>
     <ReelWorkspace key={current.id} recording={current}
-      jobs={reels.filter(job => job.recordingID === current.id)} featuredID={withReels.get(current.id)?.id} refresh={refresh}/>
+      jobs={reels.filter(job => job.recordingID === current.id)} featuredID={withReels.get(current.id)?.id}
+      savedPlayers={canManage ? roster?.lookupIDs ?? [] : []} rosterError={rosterError} refresh={refresh}/>
   </div>;
 }
 
@@ -67,8 +79,8 @@ function jobState(job: Job) {
   return 'Queued';
 }
 
-function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
-  recording: Recording; jobs: Job[]; featuredID?: string; refresh: () => Promise<void>;
+function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError, refresh }: {
+  recording: Recording; jobs: Job[]; featuredID?: string; savedPlayers: string[]; rosterError: string; refresh: () => Promise<void>;
 }) {
   const active = jobs.find(job => job.state === 'queued' || job.state === 'running');
   const completed = jobs.filter(job => job.state === 'completed');
@@ -141,8 +153,8 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
   const visibleReport = report?.jobID === selectedID ? report : null;
   const playerHints = Array.from(new Set(visibleReport?.cues.flatMap(cue =>
     cue.perspective === 'firstPerson' && cue.player ? [cue.player] : []) ?? [])).slice(0, 6);
-  const rankedHints = Array.from(new Set(visibleReport?.segments.flatMap(({caption}) =>
-    caption?.player && caption.perspective !== 'unknown' ? [caption.player] : []) ?? []));
+  const rankedHints = Array.from(new Set(visibleReport?.cues.flatMap(cue =>
+    cue.player && cue.perspective !== 'unknown' ? [cue.player] : []) ?? [])).slice(0, 24);
   const buildForm = <form className="reel-form" onSubmit={event => {
       event.preventDefault();
       const range = scope === 'range' ? {start: Number(start), end: Number(end)} : undefined;
@@ -210,30 +222,36 @@ function ReelWorkspace({ recording, jobs, featuredID, refresh }: {
           onClick={() => void remove(visibleReport)}><Trash2 size={15}/> Remove from Highlights</button>}
       </div>
     </details>
-    <MatchReviewPanel recording={recording} playerHints={playerHints}/>
-    <RankedOverlays recording={recording} hudNames={rankedHints} refresh={refresh}/>
+    {rosterError && <p role="alert">Saved players could not load. {rosterError}</p>}
+    <MatchReviewPanel recording={recording} playerHints={playerHints} savedPlayers={savedPlayers}/>
+    <RankedOverlays recording={recording} hudNames={rankedHints} savedPlayers={savedPlayers} refresh={refresh}/>
   </section>;
 }
 
-function RankedOverlays({ recording, hudNames, refresh }: {
-  recording: Recording; hudNames: string[]; refresh: () => Promise<void>;
+function RankedOverlays({ recording, hudNames, savedPlayers, refresh }: {
+  recording: Recording; hudNames: string[]; savedPlayers: string[]; refresh: () => Promise<void>;
 }) {
   const [hudName, setHUDName] = useState('');
-  const [embarkID, setEmbarkID] = useState('');
+  const [player, setPlayer] = useState<string>();
   const [score, setScore] = useState('');
   const [league, setLeague] = useState('');
   const [feedback, setFeedback] = useState('');
   const [saving, setSaving] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [lookupAvailable, setLookupAvailable] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [profile, setProfile] = useState<RankedPlayerLookup>();
   useEffect(() => {
     const abort = new AbortController();
-    request<ArenyzeSettings>('settings/arenyze', 'GET', undefined, abort.signal)
-      .then(settings => { if (!abort.signal.aborted) setLookupAvailable(settings.lookupAvailable); })
-      .catch(() => {});
+    void Promise.allSettled(['settings/finals-id', 'settings/arenyze'].map(route =>
+      request<ArenyzeSettings>(route, 'GET', undefined, abort.signal))).then(results => {
+      if (!abort.signal.aborted) setLookupAvailable(results.some(result => result.status === 'fulfilled' && result.value.lookupAvailable));
+    });
     return () => abort.abort();
   }, []);
   const snapshots = recording.rankedPlayers ?? [];
+  const choices = lookupChoices([...savedPlayers, ...snapshots.map(item => item.embarkID)], [recording.player], hudNames);
+  const embarkID = player ?? choices.preferred;
   const path = `recordings/${recording.id}/ranked-players`;
 
   async function save(snapshot: RankedPlayerSnapshot | string) {
@@ -261,11 +279,13 @@ function RankedOverlays({ recording, hudNames, refresh }: {
     setFeedback('');
     try {
       const profile = await request<RankedPlayerLookup>(path + '/lookup', 'POST', {embarkID});
-      setEmbarkID(profile.embarkID);
+      setProfile(profile);
+      setManual(false);
+      setHUDName(hudNames.find(name => name.toLowerCase() === hudHandle(profile.embarkID).toLowerCase()) ?? hudHandle(profile.embarkID));
       setScore(profile.score === undefined ? '' : String(profile.score));
       setLeague(profile.league ?? '');
-      setFeedback(profile.score === undefined ? 'Arenyze has no current ranked score for this player.' :
-        'Rank pulled from Arenyze. Confirm the HUD name, then save the rank.');
+      setFeedback(profile.score === undefined ? 'No current ranked score was available for this player.' :
+        'Confirm the HUD name before saving.');
     } catch (error) {
       setFeedback(String(error));
     } finally {
@@ -275,31 +295,44 @@ function RankedOverlays({ recording, hudNames, refresh }: {
 
   return <details className="match-review ranked-overlays">
     <summary>Ranked players{snapshots.length ? ` · ${snapshots.length} saved` : ''}</summary>
-    <p>Save a score and league with the HUD name shown in this recording and the player’s full Embark ID. <a href="https://finals.id/player" target="_blank" rel="noreferrer">Find a player on finals.id</a></p>
     {snapshots.length > 0 && <ul>{snapshots.map(item => <li key={item.hudName}>
       <div><strong>{item.hudName} · {item.score.toLocaleString('en-NZ')} RS</strong>
-        <small>{[item.embarkID, item.league].filter(Boolean).join(' · ')}</small></div>
+        <small>{[item.embarkID, item.league].filter(Boolean).join(' · ')}
+          {item.source === 'finalsID' && <> · <a href="https://finals.id/" target="_blank" rel="noreferrer">finals.id</a></>}</small></div>
       <button type="button" className="secondary-button" disabled={saving}
         onClick={() => void save(item.hudName)}>Remove</button>
     </li>)}</ul>}
-    <form className="reel-form" onSubmit={event => {
+    {lookupAvailable && <form className="reel-form" onSubmit={event => { event.preventDefault(); void lookUpRank(); }}>
+      <PlayerLookupField ids={choices.ids} value={embarkID} onChange={value => {
+        setPlayer(value); setProfile(undefined); setScore(''); setLeague(''); setFeedback('');
+      }} disabled={saving || lookingUp}/>
+      <button type="submit" className="secondary-button" disabled={saving || lookingUp || !embarkID.trim()}>
+        {lookingUp ? 'Looking up…' : 'Look up rank'}
+      </button>
+    </form>}
+    <datalist id="ranked-hud-players">{hudNames.map(name => <option key={name} value={name}/>)}</datalist>
+    {(profile?.score !== undefined || manual) && <form className="reel-form" onSubmit={event => {
       event.preventDefault();
-      void save({hudName, embarkID, score: Number(score), league: league || undefined})
+      const data = new FormData(event.currentTarget);
+      const id = manual ? String(data.get('ranked-embark-id') ?? '') : profile?.embarkID ?? embarkID;
+      void save({hudName, embarkID: id, score: Number(score), league: league || undefined, source: manual ? undefined : profile?.source})
         .then(saved => {
-          if (saved) { setHUDName(''); setEmbarkID(''); setScore(''); setLeague(''); }
+          if (saved) { setHUDName(''); setScore(''); setLeague(''); setProfile(undefined); setManual(false); }
         });
     }}>
       <label>HUD name<input required list="ranked-hud-players" value={hudName} maxLength={80} onChange={e => setHUDName(e.target.value)}/></label>
-      <datalist id="ranked-hud-players">{hudNames.map(name => <option key={name} value={name}/>)}</datalist>
-      <label>Embark ID<input required placeholder="Name#1234" value={embarkID} maxLength={80} disabled={lookingUp}
-        onChange={e => setEmbarkID(e.target.value)}/></label>
-      <label>Ranked score<input required type="number" min={0} max={999999999} step={1} value={score}
-        onChange={e => setScore(e.target.value)}/></label>
-      <label>League<input value={league} maxLength={48} onChange={e => setLeague(e.target.value)}/></label>
-      {lookupAvailable && <button type="button" className="secondary-button" disabled={saving || lookingUp || !embarkID.trim()}
-        onClick={() => void lookUpRank()}>{lookingUp ? 'Looking up…' : 'Look up rank'}</button>}
+      {manual ? <>
+        <label>Embark ID<input name="ranked-embark-id" required defaultValue={embarkID} placeholder="Name#1234" maxLength={80}/></label>
+        <label>Ranked score<input required type="number" min={0} max={999999999} step={1} value={score}
+          onChange={e => setScore(e.target.value)}/></label>
+        <label>League<input value={league} maxLength={48} onChange={e => setLeague(e.target.value)}/></label>
+      </> : <span>{Number(score).toLocaleString('en-NZ')} RS{league && ` · ${league}`}
+        {profile?.source === 'finalsID' && <> · <a href="https://finals.id/" target="_blank" rel="noreferrer">finals.id</a></>}</span>}
       <button type="submit" className="secondary-button" disabled={saving || lookingUp}>Save rank</button>
-    </form>
+    </form>}
+    <button type="button" className="text-button" onClick={() => setManual(value => !value)}>
+      {manual ? 'Close manual entry' : 'Enter rank manually'}
+    </button>
     {!lookupAvailable && <p><a href="#settings">Set up ranked lookup in Settings</a></p>}
     {feedback && <p role="status">{feedback}</p>}
   </details>;

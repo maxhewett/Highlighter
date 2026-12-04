@@ -143,6 +143,7 @@
 .play-list .play-links { display: flex; flex: 0 1 auto; align-items: center; gap: 10px; }
 .daily-reels { max-width: 1000px; }
 .daily-date-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.daily-date-help { flex: 1 0 100%; margin: 0; color: var(--colors-secondary-text); font-size: 13px; }
 .daily-date-controls label { display: grid; flex: 0 1 180px; min-width: 0; gap: 4px; }
 .daily-date-controls :is(input, select), .reel-source-picker select {
   min-width: 0; min-height: 42px;

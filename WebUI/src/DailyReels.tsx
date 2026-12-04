@@ -24,11 +24,13 @@ export function DailyReels({ recordings, jobs, refresh }: {
   refresh: () => Promise<void>;
 }) {
   const [dateBasisOverride, setDateBasis] = useState<DailyMontageRequest['dateBasis']>();
-  const dailyHistory = jobs.filter(job => job.type === 'dailyMontage' && job.state === 'completed' &&
-    job.montageRequest?.timeZone === timeZone);
+  const reels = jobs.filter(job => job.type === 'dailyMontage' && job.montageRequest?.timeZone === timeZone &&
+    !job.montageRequest?.fromTime);
+  const dailyHistory = reels.filter(job => job.state === 'completed');
   const dateBasis = dateBasisOverride ?? dailyHistory[0]?.montageRequest?.dateBasis ?? 'recorded';
-  const recentDay = dailyHistory.find(job => job.montageRequest?.dateBasis === dateBasis)?.montageRequest?.day;
+  const recent = dailyHistory.find(job => job.montageRequest?.dateBasis === dateBasis)?.montageRequest;
   const [chosenDay, setChosenDay] = useState('');
+  const [chosenEnd, setChosenEnd] = useState<string>();
   const [transition, setTransition] = useState<DailyMontageRequest['transition']>('stinger');
   const [transitionSeconds, setTransitionSeconds] = useState(0.75);
   const [maxSeconds, setMaxSeconds] = useState(90);
@@ -51,11 +53,18 @@ export function DailyReels({ recordings, jobs, refresh }: {
   const dayFor = (item: Recording) => dayKey(new Date(dateBasis === 'recorded' ? item.recordedAt : item.importedAt));
   const available = recordings.filter(item => item.state === 'ready' && byRecording.get(item.id)?.reelOutcome === 'exported');
   const availableDays = [...new Set(available.map(dayFor))].sort().reverse();
-  const day = chosenDay || recentDay || availableDays[0] || dayKey(new Date());
-  const total = recordings.filter(item => dayFor(item) === day).length;
-  const eligible = available.filter(item => dayFor(item) === day).length;
-  const matching = jobs.filter(job => job.type === 'dailyMontage' && job.montageRequest?.day === day
-    && job.montageRequest?.dateBasis === dateBasis && job.montageRequest?.timeZone === timeZone);
+  const day = chosenDay || recent?.day || availableDays[0] || dayKey(new Date());
+  const enteredEnd = chosenEnd ?? recent?.throughDay ?? '';
+  const end = enteredEnd || day;
+  const rangeValid = end >= day;
+  const inRange = (item: Recording) => {
+    const date = dayFor(item);
+    return day <= date && date <= end;
+  };
+  const total = recordings.filter(inRange).length;
+  const eligible = available.filter(inRange).length;
+  const matching = reels.filter(job => job.montageRequest?.day === day
+    && (job.montageRequest.throughDay || day) === end && job.montageRequest.dateBasis === dateBasis);
   const active = matching.find(job => job.state === 'queued' || job.state === 'running');
   const latest = matching[0];
   const completed = matching.filter(job => job.state === 'completed');
@@ -64,7 +73,7 @@ export function DailyReels({ recordings, jobs, refresh }: {
   const [report, setReport] = useState<MontageReport | null>(null);
   const [reportError, setReportError] = useState('');
   const visibleReport = report?.jobID === selectedID ? report : null;
-  const defaultTitle = `Daily Highlights · ${day}`;
+  const defaultTitle = day === end ? `Daily Highlights · ${day}` : `Highlights · ${day} – ${end}`;
 
   useEffect(() => {
     setReportError('');
@@ -113,23 +122,35 @@ export function DailyReels({ recordings, jobs, refresh }: {
 
   return <div className="daily-reels">
     <div className="daily-date-controls">
-      <label>Date
-        <input type="date" value={day} onChange={event => { setChosenDay(event.target.value); setHistoryID(''); setError(''); }}/>
+      <label>Start date
+        <input type="date" value={day} onChange={event => {
+          const value = event.target.value;
+          setChosenDay(value);
+          if (enteredEnd && value > enteredEnd) setChosenEnd('');
+          setHistoryID('');
+          setError('');
+        }}/>
+      </label>
+      <label>End date
+        <input type="date" value={enteredEnd} min={day}
+          onChange={event => { setChosenEnd(event.target.value); setHistoryID(''); setError(''); }}/>
       </label>
       <label>Date basis
         <select value={dateBasis} onChange={event => {
           setDateBasis(event.target.value === 'imported' ? 'imported' : 'recorded');
           setChosenDay('');
+          setChosenEnd(undefined);
           setHistoryID('');
           setError('');
         }}>
           <option value="recorded">Recorded on</option><option value="imported">Imported on</option>
         </select>
       </label>
+      <p className="daily-date-help">The end date is inclusive. Leave it blank for one day.</p>
     </div>
-    {(selectedID || reportError) && <section className="reel-workspace" aria-label="Daily reel preview">
+    {(selectedID || reportError) && <section className="reel-workspace" aria-label="Highlight reel preview">
       <div className="reel-result-title">
-        <div><h2>{visibleReport?.plan.request.title || 'Daily reel'}</h2>
+        <div><h2>{visibleReport?.plan.request.title || 'Highlight reel'}</h2>
           {visibleReport && <p>{duration(visibleReport.artifact.duration)} · {visibleReport.artifact.height}p · {bytes(visibleReport.artifact.fileSize)} · {visibleReport.plan.clips.length} clips</p>}
           {visibleReport?.artifact.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{visibleReport.artifact.savedPath}</code></details>}</div>
         {visibleReport && <div className="daily-result-actions">
@@ -149,7 +170,7 @@ export function DailyReels({ recordings, jobs, refresh }: {
       </label>}
       {reportError && <div className="error" role="alert">{reportError}</div>}
       {visibleReport ? <>
-        <VideoPlayer key={visibleReport.jobID} label="Daily reel video" src={montageURL(visibleReport.jobID)}/>
+        <VideoPlayer key={visibleReport.jobID} label="Highlight reel video" src={montageURL(visibleReport.jobID)}/>
         <details className="reel-evidence"><summary>Source clips</summary>
           <ul>{visibleReport.plan.clips.map((clip, index) => <li key={index}>
             <div><strong>{clip.recordingTitle}</strong><small>{duration(clip.start)}–{duration(clip.end)} in original</small></div>
@@ -158,15 +179,16 @@ export function DailyReels({ recordings, jobs, refresh }: {
             </span>}
           </li>)}</ul>
         </details>
-      </> : !reportError && <p role="status">Opening daily reel…</p>}
+      </> : !reportError && <p role="status">Opening highlight reel…</p>}
     </section>}
     <details className="reel-workspace daily-builder" open={!selectedID || Boolean(active)}>
-      <summary>Build a daily reel</summary>
+      <summary>Build a reel</summary>
       <form className="daily-form" onSubmit={event => {
         event.preventDefault();
+        if (!rangeValid) return;
         setHistoryID('');
         const roster = players.split(',').map(player => player.trim()).filter(Boolean);
-        void invoke('montages', {day, timeZone, dateBasis, transition,
+        void invoke('montages', {day, throughDay: end === day ? undefined : end, timeZone, dateBasis, transition,
           transitionSeconds, maxSeconds, cueOverlays, ...(roster.length ? {players: roster} : {}),
           ...(titles ? {title: title.trim() || defaultTitle} : {})});
       }}>
@@ -198,24 +220,25 @@ export function DailyReels({ recordings, jobs, refresh }: {
               placeholder="Optional · separate handles with commas"/>
           </label>
           {savedPlayers.length > 0 && <button className="text-button" type="button"
-            onClick={() => setPlayers(savedPlayers.join(', '))}>Use publishing roster</button>}
+            onClick={() => setPlayers(savedPlayers.join(', '))}>Use saved players</button>}
         </div>
         </details>
         <div className="daily-submit">
-          <span>{eligible ? `${eligible} of ${total} recordings ready` : 'No exportable highlights on this date'}</span>
+          <span>{!rangeValid ? 'Choose an end date on or after the start date' :
+            eligible ? `${eligible} of ${total} recordings ready` : 'No exportable highlights in this date range'}</span>
           {active ? <button type="button" className="secondary-button" disabled={busy}
             onClick={() => void invoke(`jobs/${active.id}/cancel`)}>Cancel build</button>
-            : <button className="primary-button" type="submit" disabled={busy || eligible === 0}><Film size={16}/> Build daily reel</button>}
+            : <button className="primary-button" type="submit" disabled={busy || !rangeValid || eligible === 0}><Film size={16}/> Build reel</button>}
         </div>
         {active?.state === 'running' && <ReelProcessing job={active}/>}
         {active && <p className="daily-status" role="status">
           <LoaderCircle size={16} className={active.state === 'running' ? 'spin' : ''}/>
-          {active.state === 'queued' ? 'Daily reel queued' : 'Building daily reel'}
+          {active.state === 'queued' ? 'Reel queued' : 'Building reel'}
         </p>}
       </form>
       {error && <div className="error" role="alert">{error}</div>}
       {(latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
-        <p>{latest.error || 'Daily reel cancelled.'}</p>
+        <p>{latest.error || 'Reel cancelled.'}</p>
         <button className="secondary-button" disabled={busy || Boolean(active)} onClick={() => void invoke(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
       </div>}
     </details>

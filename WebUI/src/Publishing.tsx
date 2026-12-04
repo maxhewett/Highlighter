@@ -24,7 +24,6 @@ function formatTime(value: string, timeZone: string) {
 export function Publishing({removedReels}: {removedReels: Set<string>}) {
   const [status, setStatus] = useState<DiscordStatus | null>(null);
   const [schedule, setSchedule] = useState<DiscordSchedule | null>(null);
-  const [roster, setRoster] = useState('');
   const [webhook, setWebhook] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -59,14 +58,13 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
     setError('');
     setConnection(null);
     try {
-      const players = roster.split('\n').map(line => line.trim()).filter(Boolean);
       const update = await request<DiscordStatus>('publishing/discord/settings', 'POST', {
-        schedule: clearWebhook ? status.schedule : { ...schedule, players: [...new Set([...schedule.players, ...players])], clubURL: schedule.clubURL?.trim() || undefined },
+        schedule: clearWebhook ? status.schedule : schedule,
+        keepRoster: true,
         ...(clearWebhook ? {clearWebhook: true} : webhook.trim() ? {webhook: webhook.trim()} : {}),
       });
       setStatus(update);
       setSchedule(update.schedule);
-      setRoster('');
       setWebhook('');
       setNotice(clearWebhook ? 'Discord webhook removed.' : 'Publishing settings saved.');
     } catch (reason) {
@@ -144,27 +142,31 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
             <option value={90}>90 seconds</option><option value={150}>2 minutes 30 seconds</option>
           </select></label>
         </div>
+        <label className="publish-check"><input type="checkbox" checked={schedule.sessionStart !== undefined}
+          onChange={event => {
+            const enabled = event.target.checked;
+            setSchedule(current => current && {...current, sessionStart: enabled ? '21:00' : undefined,
+              sessionEnd: enabled ? '02:00' : undefined});
+            setNotice('');
+          }}/> Use a session window</label>
+        {schedule.sessionStart !== undefined && <div className="publishing-fields">
+          <label>Session start<input type="time" required value={schedule.sessionStart}
+            onChange={event => edit('sessionStart', event.target.value)}/></label>
+          <label>Session end<input type="time" required value={schedule.sessionEnd ?? ''}
+            onChange={event => edit('sessionEnd', event.target.value)}/></label>
+          <p className="publishing-help">Times use the schedule’s time zone. An end time earlier than the start falls on the posting day.</p>
+        </div>}
         <p className="publishing-help">Keep Highlighter running. If the Mac wakes later that day, it can still send when the reel is ready.</p>
       </section>
       <section className="publishing-card" aria-labelledby="publish-roster">
         <h3 id="publish-roster"><UsersRound size={18}/> Players and club</h3>
-        <label>Watch roster
-          <textarea value={roster} rows={4} onChange={event => setRoster(event.target.value)}
-            placeholder={'Add one HUD handle or finals.id profile link per line'}/>
-        </label>
-        {schedule.players.length > 0 && <ul className="publishing-roster">{schedule.players.map((player, index) => <li key={index}>
+        {status && status.schedule.players.length > 0 && <ul className="publishing-roster">{status.schedule.players.map((player, index) => <li key={index}>
           {player.startsWith('https://finals.id/') ? <a href={player} target="_blank" rel="noreferrer">{profileLabel(player)}</a> : <span>{player}</span>}
-          <button type="button" aria-label={`Remove player ${player}`} onClick={() => edit('players', schedule.players.filter((_, slot) => slot !== index))}>×</button>
         </li>)}</ul>}
         <p className="publishing-help">With a roster, scheduled reels use clips with matching HUD player tags. An empty roster includes all eligible clips.</p>
-        <label>finals.id club link
-          <input type="url" value={schedule.clubURL ?? ''} onChange={event => edit('clubURL', event.target.value)} placeholder="https://finals.id/club/…"/>
-        </label>
         <div className="publishing-links">
-          <a href="https://finals.id/player" target="_blank" rel="noreferrer">Find players <ArrowUpRight size={14}/></a>
-          <a href={status?.schedule.clubURL ?? 'https://finals.id/clubs'} target="_blank" rel="noreferrer">
-            {status?.schedule.clubURL ? 'Open linked club' : 'Find clubs'} <ArrowUpRight size={14}/>
-          </a>
+          <a href="#settings">Manage saved players</a>
+          {status?.schedule.clubURL && <a href={status.schedule.clubURL} target="_blank" rel="noreferrer">Open linked club <ArrowUpRight size={14}/></a>}
         </div>
       </section>
       <div className="publishing-actions">

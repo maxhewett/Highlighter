@@ -8,8 +8,28 @@ public enum MontageTransition: String, Codable, Sendable {
     case cut, crossfade, slide, stinger
 }
 
+enum MontageClock {
+    static func parse(_ time: String) -> (hour: Int, minute: Int)? {
+        let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
+        guard pieces.count == 2, pieces.allSatisfy({ $0.utf8.count == 2 && $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let hour = Int(pieces[0]), let minute = Int(pieces[1]), (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        return (hour, minute)
+    }
+
+    static func date(_ time: String, on day: Date, in calendar: Calendar) -> Date? {
+        guard let clock = parse(time),
+              let date = calendar.date(bySettingHour: clock.hour, minute: clock.minute, second: 0, of: day,
+                                       matchingPolicy: .nextTime, repeatedTimePolicy: .first),
+              calendar.isDate(date, inSameDayAs: day) else { return nil }
+        return date
+    }
+}
+
 public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public let day: String
+    public let throughDay: String?
+    public let fromTime: String?
+    public let throughTime: String?
     public let timeZone: String
     public let dateBasis: MontageDateBasis
     public let transition: MontageTransition
@@ -19,10 +39,22 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public let cueOverlays: Bool?
     public let players: [String]?
 
+    public var dateLabel: String {
+        if let fromTime, let throughTime { return "\(day) \(fromTime) – \(throughDay ?? day) \(throughTime)" }
+        return throughDay.map { "\(day) – \($0)" } ?? day
+    }
+    public var defaultTitle: String { "\(throughDay == nil ? "Daily Highlights" : "Highlights") · \(dateLabel)" }
+    public var downloadName: String {
+        throughDay.map { "highlights-\(day)-to-\($0)" } ?? "daily-highlights-\(day)"
+    }
+
     public init(day: String, timeZone: String, dateBasis: MontageDateBasis, transition: MontageTransition,
                 transitionSeconds: Double, title: String?, maxSeconds: Int, cueOverlays: Bool? = nil,
-                players: [String]? = nil) {
+                players: [String]? = nil, throughDay: String? = nil, fromTime: String? = nil, throughTime: String? = nil) {
         self.day = day
+        self.throughDay = throughDay
+        self.fromTime = fromTime
+        self.throughTime = throughTime
         self.timeZone = timeZone
         self.dateBasis = dateBasis
         self.transition = transition
@@ -44,9 +76,24 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         formatter.calendar = calendar
         formatter.timeZone = zone
         formatter.dateFormat = "yyyy-MM-dd"
-        guard let date = formatter.date(from: day), formatter.string(from: date) == day,
-              let window = calendar.dateInterval(of: .day, for: date) else {
-            throw PlatformError.invalid("Choose a valid calendar date.")
+        func dayInterval(_ value: String) throws -> DateInterval {
+            guard value.utf8.count == 10, let date = formatter.date(from: value),
+                  formatter.string(from: date) == value,
+                  let interval = calendar.dateInterval(of: .day, for: date) else {
+                throw PlatformError.invalid("Choose a valid calendar date.")
+            }
+            return interval
+        }
+        let start = try dayInterval(day)
+        let finish = try throughDay.map(dayInterval) ?? start
+        guard finish.start >= start.start else { throw PlatformError.invalid("The end date must be on or after the start date.") }
+        var window = DateInterval(start: start.start, end: finish.end)
+        if fromTime != nil || throughTime != nil {
+            guard let fromTime, let throughTime, let lower = MontageClock.date(fromTime, on: start.start, in: calendar),
+                  let upper = MontageClock.date(throughTime, on: finish.start, in: calendar), lower < upper else {
+                throw PlatformError.invalid("Choose a valid start time and a later end time.")
+            }
+            window = DateInterval(start: lower, end: upper)
         }
         guard (15...180).contains(maxSeconds), transition == .cut || (0.15...1).contains(transitionSeconds) else {
             throw PlatformError.invalid("Choose a reel length from 15 to 180 seconds and a transition from 0.15 to 1 second.")
@@ -61,7 +108,8 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
             day: day, timeZone: timeZone, dateBasis: dateBasis, transition: transition,
             transitionSeconds: transition == .cut ? 0 : transitionSeconds,
             title: cleanTitle?.isEmpty == false ? cleanTitle : nil, maxSeconds: maxSeconds, cueOverlays: cueOverlays,
-            players: handles.isEmpty ? nil : handles
+            players: handles.isEmpty ? nil : handles, throughDay: throughDay == day ? nil : throughDay,
+            fromTime: fromTime, throughTime: throughTime
         ), window)
     }
 }

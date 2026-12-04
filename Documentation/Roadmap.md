@@ -76,6 +76,8 @@
 - [ ] E18 Coordinate a SwiftBot Highlighter event integration for gameplay notifications.
 - [x] E19 Accumulate animated event symbols as cues happen in newly built highlight and daily reels.
 - [x] E20 Restore the branded opener on individual reels and use the WebUI palette for larger event pills.
+- [x] E21 Build a reel from an inclusive date range of analyzed recordings.
+- [x] E22 Schedule a Discord reel for a custom session that can run past midnight.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
@@ -86,6 +88,8 @@
 - [ ] U03b Authenticated finals.id provider and automatic club roster sync.
 - [x] U03c Attach match stats to a recording by hand or confirm an optional Arenyze timestamp suggestion.
 - [x] U03d Configure an owner-only, write-only Arenyze key in the WebUI and look up current ranked scores for an overlay draft.
+- [x] U03e Reuse the saved player roster for match and rank lookups and reel filters.
+- [x] U03f Save and check an owner-managed finals.id API key and use the documented match and rank endpoints.
 - [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
 - [ ] U04 Investigate synchronized multi-perspective edits.
 

@@ -2059,8 +2059,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
-				CURRENT_PROJECT_VERSION = 3;
-				MARKETING_VERSION = 1.0.2;
+				CURRENT_PROJECT_VERSION = 4;
+				MARKETING_VERSION = 1.0.3;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
@@ -2190,8 +2190,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
-				CURRENT_PROJECT_VERSION = 3;
-				MARKETING_VERSION = 1.0.2;
+				CURRENT_PROJECT_VERSION = 4;
+				MARKETING_VERSION = 1.0.3;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;

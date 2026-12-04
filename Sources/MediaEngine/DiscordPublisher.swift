@@ -52,7 +52,12 @@ public actor DiscordPublisher {
     public func update(_ change: DiscordSettingsUpdate, now: Date = Date()) async throws -> DiscordStatus {
         guard privateStorage else { throw PlatformError.invalid("Keep Discord settings in storage outside the public WebUI directory.") }
         var settings = try preferences()
-        var schedule = try change.schedule.validated()
+        var schedule = change.schedule
+        if change.keepRoster == true {
+            schedule.players = settings.schedule.players
+            schedule.clubURL = settings.schedule.clubURL
+        }
+        _ = try schedule.validated()
         if change.clearWebhook == true {
             settings.webhook = nil
             schedule.enabled = false
@@ -64,15 +69,39 @@ public actor DiscordPublisher {
             throw PlatformError.invalid("Connect a Discord webhook before enabling automatic posts.")
         }
         if schedule.enabled, !settings.schedule.enabled || schedule.time != settings.schedule.time ||
-            schedule.timeZone != settings.schedule.timeZone || schedule.dateBasis != settings.schedule.dateBasis {
+            schedule.timeZone != settings.schedule.timeZone || schedule.dateBasis != settings.schedule.dateBasis ||
+            schedule.sessionStart != settings.schedule.sessionStart || schedule.sessionEnd != settings.schedule.sessionEnd {
             settings.enabledSince = now
         }
         settings.schedule = schedule
+        try save(settings)
+        return try await status(now: now)
+    }
+
+    public func finalsRoster() throws -> FinalsRoster {
+        let schedule = try preferences().schedule
+        return FinalsRoster(players: schedule.players, clubURL: schedule.clubURL)
+    }
+
+    public func updateFinalsRoster(players: [String], clubURL: String?) throws -> FinalsRoster {
+        guard privateStorage else { throw PlatformError.invalid("Keep player settings in storage outside the public WebUI directory.") }
+        var settings = try preferences()
+        let cleaned = players.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        _ = try WatchRoster.handles(cleaned)
+        var seen = Set<String>()
+        settings.schedule.players = cleaned.filter { seen.insert($0.lowercased()).inserted }
+        let club = clubURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.schedule.clubURL = club?.isEmpty == false ? club : nil
+        _ = try settings.schedule.validated()
+        try save(settings)
+        return try finalsRoster()
+    }
+
+    private func save(_ settings: Preferences) throws {
         try writePreferences(settings)
         cached = settings
         waiting = nil
         lastScheduleCheck = .distantPast
-        return try await status(now: now)
     }
 
     public func queue(reelID: UUID) async throws -> DiscordDelivery {
@@ -149,8 +178,8 @@ public actor DiscordPublisher {
 
     private func reel(_ id: UUID) async throws -> DiscordReel? {
         if let report = try await store.montage(id) {
-            let day = report.plan.request.day
-            return DiscordReel(kind: .daily, title: report.plan.request.title ?? "Daily Highlights", day: day,
+            let request = report.plan.request
+            return DiscordReel(kind: .daily, title: request.title ?? request.defaultTitle, day: request.dateLabel,
                                artifact: report.artifact, clipCount: report.plan.clips.count, counts: nil)
         }
         guard let report = try await store.visibleReel(id), let artifact = report.artifact,

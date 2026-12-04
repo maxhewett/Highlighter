@@ -86,6 +86,8 @@ import ServerCore
         let inspector = HUDInspector()
         let matchLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
                                          environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_ARENYZE_API_KEY"])
+        let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
+            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
         let phoneApp: Application?
         if let settings = c.phoneAccess, settings.accessEnabled {
             do {
@@ -94,7 +96,7 @@ import ServerCore
                 do {
                     try configure(remote, configuration: c, store: store, ingestor: ingestor, worker: worker,
                                   discord: discord, phone: access, inspector: inspector, matchLookup: matchLookup,
-                                  sharedOutputs: outputs)
+                                  finalsLookup: finalsLookup, sharedOutputs: outputs)
                     try await remote.asyncBoot()
                     try await remote.server.start(address: nil)
                     phoneApp = remote
@@ -112,7 +114,7 @@ import ServerCore
         do {
             try configure(app, configuration: c, store: store, ingestor: ingestor, worker: worker, discord: discord,
                           phoneURL: phoneApp == nil ? nil : c.phoneAccess?.url, inspector: inspector, matchLookup: matchLookup,
-                          sharedOutputs: outputs)
+                          finalsLookup: finalsLookup, sharedOutputs: outputs)
             let notify: @Sendable () async -> Void = {
                 await broadcastChanges(on: app)
                 if let phoneApp { await broadcastChanges(on: phoneApp) }

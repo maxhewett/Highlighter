@@ -266,6 +266,84 @@ import JobEngine
     }
 }
 
+@Test func finalsIDKeyStaysPrivateAndFeedsMatchAndRankLookups() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    let web = root.appendingPathComponent("web")
+    config.webRoot = web.path
+    let client = ArenyzeMatches(storage: root, webRoot: web, environmentKey: nil, service: .finalsID) { request in
+        let url = try #require(request.url)
+        #expect(url.host == "api.finals.id")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer ftk_synthetic")
+        #expect(request.value(forHTTPHeaderField: "api-key") == nil)
+        let result: String
+        if url.path == "/v1/me" {
+            result = #"{"username":"Fixture#0042"}"#
+        } else if url.path.hasSuffix("/matches") {
+            #expect(url.absoluteString.hasSuffix("/Fixture%230042/matches?limit=12"))
+            result = """
+            {"results":[{"matchId":"opaque-fixture-id","mode":"ranked","kills":6,"deaths":3,
+              "startedAt":"2026-12-01T09:10:00Z","endedAt":"2026-12-01T09:20:00Z",
+              "rounds":[{"map":"Fixture map"}]},
+              {"matchId":"redacted-fixture-id","mode":"ranked","private":true}]}
+            """
+        } else {
+            let hidden = url.absoluteString.hasSuffix("/Hidden%230042")
+            result = """
+            {"username":"\(hidden ? "Hidden" : "Fixture")#0042","rankScoreHidden":\(hidden),
+              "ranked":{"score":19000,"leagueName":"Fixture league"}}
+            """
+        }
+        return (Data(result.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+    }
+    var item = Recording(path: root.appendingPathComponent("fixture.mp4").path,
+                         folder: WatchedFolder(id: "sample", path: root.path), fingerprint: "fixture", fileSize: 1, modified: 1)
+    try await store.insert(item)
+    item.state = .ready
+    item.metadata = MediaMetadata(duration: 120, width: 1280, height: 720, frameRate: 30, codec: "synthetic")
+    try await store.save(item)
+    let recordingPath = "/api/v1/recordings/\(item.id)"
+    let settings = "/api/v1/settings/finals-id"
+    let headers: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+    let app = try await Application.make(.testing)
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, finalsLookup: client)
+        try await app.testing().test(.PUT, settings, headers: headers, body: ByteBuffer(string: #"{"apiKey":"ftk_synthetic"}"#), afterResponse: {
+            #expect($0.status == .ok)
+            #expect(!$0.body.string.contains("ftk_synthetic"))
+        })
+        let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(".finals-id-api-key").path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        try await app.testing().test(.POST, settings + "/check", headers: headers, afterResponse: {
+            #expect($0.status == .ok)
+            #expect($0.body.string.contains("Fixture#0042"))
+        })
+        try await app.testing().test(.POST, recordingPath + "/match/lookup", headers: headers,
+                                     body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: {
+            let rows = try $0.content.decode([MatchCandidate].self)
+            let match = try #require(rows.first?.match)
+            #expect(rows.count == 1 && match.source == .finalsID && match.providerMatchID == "opaque-fixture-id")
+            #expect(match.stats.eliminations == 6 && match.map == "Fixture map")
+        })
+        for (name, score) in [("Fixture#0042", 19_000), ("Hidden#0042", nil)] as [(String, Int?)] {
+            try await app.testing().test(.POST, recordingPath + "/ranked-players/lookup", headers: headers,
+                body: ByteBuffer(bytes: try JSONCoding.encoder().encode(["embarkID": name])), afterResponse: {
+                    let rank = try $0.content.decode(RankedPlayerLookup.self)
+                    #expect(rank.score == score && rank.source == .finalsID)
+                })
+        }
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
 @Test func matchLookupSuggestsTheTimestampOverlapAndOnlyPersistsAConfirmedLink() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -311,9 +389,32 @@ import JobEngine
         ByteBuffer(bytes: try JSONCoding.encoder().encode(value))
     }
     do {
+        let publishing = DiscordPublisher(store: store, storage: root, webRoot: URL(fileURLWithPath: config.webRoot))
         try configure(app, configuration: config, store: store,
                       ingestor: FolderIngestor(store: store, configuration: config),
-                      worker: JobWorker(store: store) { _ in }, matchLookup: provider)
+                      worker: JobWorker(store: store) { _ in }, discord: publishing, matchLookup: provider)
+        let rosterSettings = "/api/v1/settings/finals-roster"
+        try await app.testing().test(.PUT, rosterSettings, headers: host, body: ByteBuffer(string: """
+            {"players":["https://finals.id/player/Fixture%230042","fixture#0042","HUD-only"],"clubURL":"https://finals.id/club/fixture"}
+            """), afterResponse: { response in
+            #expect(response.status == .ok)
+            let roster = try response.content.decode(FinalsRoster.self)
+            #expect(roster.lookupIDs == ["Fixture#0042"])
+            #expect(roster.players.count == 3)
+        })
+        // An already-open Publishing form must retain a roster saved in Settings.
+        try await app.testing().test(.POST, "/api/v1/publishing/discord/settings", headers: host,
+                                     body: ByteBuffer(string: """
+            {"schedule":{"enabled":false,"time":"09:00","timeZone":"Pacific/Auckland","dateBasis":"recorded",
+              "maxSeconds":45,"players":[],"sessionStart":"21:00","sessionEnd":"02:00"},"keepRoster":true}
+            """), afterResponse: { response in
+            #expect(response.status == .ok)
+            let status = try response.content.decode(DiscordStatus.self)
+            #expect(status.schedule.sessionEnd == "02:00")
+            #expect(status.schedule.players.count == 3)
+            #expect(status.schedule.clubURL == "https://finals.id/club/fixture")
+        })
+        let savedPlayer = try #require(try await publishing.finalsRoster().lookupIDs.first)
         let settings = "/api/v1/settings/arenyze"
         try await app.testing().test(.GET, settings, headers: host, afterResponse: { response in
             let status = try response.content.decode(ArenyzeSettingsStatus.self)
@@ -334,7 +435,7 @@ import JobEngine
         #expect(try await restarted.settings().lookupAvailable)
         let rank = "/api/v1/recordings/\(recordingID)/ranked-players/lookup"
         try await app.testing().test(.POST, rank, headers: host,
-                                     body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: { response in
+                                     body: try body(["embarkID": savedPlayer]), afterResponse: { response in
             #expect(response.status == .ok)
             let snapshot = try response.content.decode(RankedPlayerLookup.self)
             #expect(snapshot.score == 24_500)
@@ -342,7 +443,7 @@ import JobEngine
         })
         #expect(try await store.recording(recordingID)?.rankedPlayers == nil)
         try await app.testing().test(.POST, route + "/lookup", headers: host,
-                                     body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: { response in
+                                     body: try body(["embarkID": savedPlayer]), afterResponse: { response in
             #expect(response.status == .ok)
             let candidates = try response.content.decode([MatchCandidate].self)
             #expect(candidates.first?.match.map == "Another synthetic map")
@@ -454,6 +555,9 @@ import JobEngine
             #expect($0.status == .ok)
         })
         let settingsPath = "/api/v1/settings/arenyze"
+        try await app.testing().test(.GET, "/api/v1/settings/finals-roster", headers: host, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
         try await app.testing().test(.GET, settingsPath, headers: host, afterResponse: {
             let status = try $0.content.decode(ArenyzeSettingsStatus.self)
             #expect(status.keySource == .environment)

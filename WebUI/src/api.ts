@@ -8,7 +8,9 @@ export interface Folder { id:string; path:string; game:string; player:string; pa
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
 export interface ServerStatus { localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
-export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string }
+export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
+export type MatchSource = 'manual' | 'arenyze' | 'finalsID';
+export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string; source?:MatchSource }
 export interface FolderScanStatus {
  folder:Folder; state:'waiting'|'watching'|'paused'|'offline'|'partial'; lastScanAt?:string;
  waitingForStability:number; issues:string[];
@@ -33,7 +35,7 @@ export interface ReelProcessingProgress {
 }
 export const jobPreviewURL = (job:Job) => job.state === 'running' && job.reelProgress?.previewTime !== undefined
   ? `/api/v1/jobs/${job.id}/preview?frame=${job.retryCount}-${job.reelProgress.previewTime}` : undefined;
-export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string }
+export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string; source?:MatchSource }
 export interface ReelIdentity { headline:string; mode:string; date:string }
 export interface ReelPlayStats { firstAction:number; eliminations:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }
 export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cashGain'> & {
@@ -98,6 +100,9 @@ export const reelURL = (id: string, download = false) => `/api/v1/reels/${id}/vi
 
 export interface DailyMontageRequest {
  day: string;
+ throughDay?: string;
+ fromTime?: string;
+ throughTime?: string;
  timeZone: string;
  dateBasis: 'recorded' | 'imported';
  transition: 'cut' | 'crossfade' | 'slide' | 'stinger';
@@ -119,7 +124,7 @@ export const montageURL = (id: string, download = false) => `/api/v1/montages/${
 
 export interface DiscordSchedule {
  enabled:boolean; time:string; timeZone:string; dateBasis:'recorded'|'imported';
- maxSeconds:number; players:string[]; clubURL?:string;
+ maxSeconds:number; players:string[]; clubURL?:string; sessionStart?:string; sessionEnd?:string;
 }
 export interface DiscordDelivery {
  kind?:'individual'|'daily'; title?:string;

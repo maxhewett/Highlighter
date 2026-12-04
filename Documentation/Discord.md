@@ -5,7 +5,7 @@
 1. Create an incoming webhook in the Discord channel you want to use.
 2. In Highlighter on the Mac or on an authenticated phone, open **More → Publishing**. Paste the webhook URL and select **Check webhook**. Highlighter reads the webhook's metadata without posting a message. Save the destination when it is correct.
 3. Use **Post to Discord** from a finished highlight or daily reel. Individual posts include the detected eliminations, team wipes, and objective plays when available. A successful post includes the MP4 and can be opened from **Delivery history**.
-4. To send a daily reel automatically, select **Post automatically** and set the local time, time zone, and recording date basis. Keep the Mac and Highlighter running. If the app becomes available later on the posting day, the scheduler can still send the previous day's reel.
+4. To send a daily reel automatically, select **Post automatically** and set the local time, time zone, and recording date basis. Keep the Mac and Highlighter running. If Highlighter comes online later that day, it can still post. Use a session window such as `21:00–02:00` with a `09:00` post to include the evening and early morning in one reel.
 
 If Discord limits an upload, Highlighter retries rate-limited posts after Discord's delay and can prepare a smaller MP4 for delivery. An uncertain result requires checking the channel before any duplicate attempt. Treat the webhook URL as a credential. Highlighter keeps it in its private local settings file and does not return it in the WebUI API.
 

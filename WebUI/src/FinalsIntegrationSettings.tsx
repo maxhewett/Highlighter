@@ -1,10 +1,25 @@
 import { useEffect, useState } from 'react';
 import { request } from './api';
-import type { ArenyzeSettings } from './api';
-
-const route = 'settings/arenyze';
+import type { ArenyzeSettings, FinalsRoster } from './api';
 
 export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
+  return <section className="settings-panel finals-integrations">
+    <h2>THE FINALS integrations</h2>
+    <h3>Saved players</h3>
+    <p>Use one player list for match and rank lookups, reel filters, and scheduled Discord reels.</p>
+    <div className="settings-actions">
+      <a className="secondary-button" href="https://finals.id/player" target="_blank" rel="noreferrer">Find players</a>
+    </div>
+    {canManage && <RosterSettings/>}
+    <ProviderKeySettings name="finals.id" route="settings/finals-id" keyURL="https://finals.id/account/api" canManage={canManage} check/>
+    <ProviderKeySettings name="Arenyze" route="settings/arenyze" keyURL="https://docs.arenyze.com/authentication" canManage={canManage}/>
+    {!canManage && <p>Open Settings on the server Mac or sign in over HTTPS to manage players and API keys.</p>}
+  </section>;
+}
+
+function ProviderKeySettings({name, route, keyURL, canManage, check = false}: {
+  name: string; route: string; keyURL: string; canManage: boolean; check?: boolean;
+}) {
   const [settings, setSettings] = useState<ArenyzeSettings>();
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -17,17 +32,21 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
       if (!abort.signal.aborted) setError(String(reason));
     });
     return () => abort.abort();
-  }, []);
+  }, [route]);
 
-  async function save(remove: boolean) {
-    setBusy(true);
-    setError('');
-    setNotice('');
+  async function change(action: 'save' | 'remove' | 'check') {
+    setBusy(true); setError(''); setNotice('');
     try {
-      const next = await request<ArenyzeSettings>(route, remove ? 'DELETE' : 'PUT', remove ? undefined : {apiKey: key.trim()});
-      setSettings(next);
-      setKey('');
-      setNotice(remove ? 'Saved key removed.' : 'API key saved. Open Match stats or Ranked player overlays to try a lookup.');
+      if (action === 'check') {
+        const account = await request<{embarkID?: string}>(route + '/check', 'POST');
+        setNotice(account.embarkID ? `Connected as ${account.embarkID}.` : 'Key accepted.');
+      } else {
+        const next = await request<ArenyzeSettings>(route, action === 'remove' ? 'DELETE' : 'PUT',
+          action === 'remove' ? undefined : {apiKey: key.trim()});
+        setSettings(next);
+        setKey('');
+        setNotice(action === 'remove' ? 'Saved key removed.' : 'API key saved.');
+      }
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -35,31 +54,74 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
     }
   }
 
-  return <section className="settings-panel finals-integrations">
-    <h2>THE FINALS integrations</h2>
-    <h3>finals.id</h3>
-    <p>Use public profile links in your watch roster, or copy match stats and ranked scores into Highlights. Automatic finals.id sync is unavailable. Their API access page requires Steam sign-in.</p>
-    <div className="settings-actions">
-      <a className="secondary-button" href="https://finals.id/player" target="_blank" rel="noreferrer">Find players</a>
-      <a className="secondary-button" href="https://finals.id/account/api" target="_blank" rel="noreferrer">finals.id API access</a>
-      {canManage && <a href="#publishing">Manage watch roster</a>}
-    </div>
-    <h3>Arenyze lookup</h3>
-    <p>Look up recent matches and current ranked scores by full Embark ID. Confirm the match or player before saving to a recording.</p>
+  return <>
+    <h3>{name}</h3>
+    <p>{check ? <>Highlighter uses this key first for match and rank lookups. <a href="https://api.finals.id/" target="_blank" rel="noreferrer">API reference</a></>
+      : 'Arenyze supplies match and rank lookups when only an Arenyze key is configured.'}</p>
     {settings && <p>{settings.keySource === 'settings' ? 'API key saved' :
       settings.keySource === 'environment' ? 'API key supplied by the server environment' : 'API key needed'}</p>}
-    {!canManage ? <p>Use the WebUI on the server Mac or sign in over HTTPS to set up and run lookups.</p> :
-      settings?.canSaveKey ? <form className="clip-destination-form" onSubmit={event => { event.preventDefault(); void save(false); }}>
-        <label>Arenyze API key<input type="password" autoComplete="off" maxLength={512}
-          value={key} required onChange={event => setKey(event.target.value)}/></label>
-        <div className="settings-actions">
-          <button className="primary-button" type="submit" disabled={busy || !key.trim()}>Save API key</button>
-          {settings.keySource === 'settings' && <button className="secondary-button" type="button" disabled={busy}
-            onClick={() => void save(true)}>Remove saved key</button>}
-          <a href="https://docs.arenyze.com/authentication" target="_blank" rel="noreferrer">Get an Arenyze key</a>
-        </div>
-      </form> : settings && <p>Set an API key via the server environment, or choose private app storage to save it here.</p>}
+    {canManage && settings?.canSaveKey && <form className="clip-destination-form" onSubmit={event => {
+      event.preventDefault(); void change('save');
+    }}>
+      <label>{name} API key<input type="password" autoComplete="off" maxLength={512} placeholder={check ? 'ftk_…' : undefined}
+        value={key} required onChange={event => setKey(event.target.value)}/></label>
+      <div className="settings-actions">
+        <button className="primary-button" type="submit" disabled={busy || !key.trim()}>Save {name} key</button>
+        {settings.keySource === 'settings' && <button className="secondary-button" type="button" disabled={busy}
+          onClick={() => void change('remove')}>Remove key</button>}
+        {check && settings.lookupAvailable && <button className="secondary-button" type="button" disabled={busy}
+          onClick={() => void change('check')}>Check connection</button>}
+        <a href={keyURL} target="_blank" rel="noreferrer">Get a key</a>
+      </div>
+    </form>}
     {error && <p className="media-error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-  </section>;
+  </>;
+}
+
+function RosterSettings() {
+  const [draft, setDraft] = useState<{players: string; clubURL: string}>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const apply = (roster: FinalsRoster) => setDraft({players: roster.players.join('\n'), clubURL: roster.clubURL ?? ''});
+  useEffect(() => {
+    const abort = new AbortController();
+    request<FinalsRoster>('settings/finals-roster', 'GET', undefined, abort.signal).then(apply).catch(reason => {
+      if (!abort.signal.aborted) setError(String(reason));
+    });
+    return () => abort.abort();
+  }, []);
+
+  async function save(value: {players: string; clubURL: string}) {
+    setBusy(true); setSaved(false); setError('');
+    try {
+      apply(await request<FinalsRoster>('settings/finals-roster', 'PUT', {
+        players: value.players.split('\n').map(line => line.trim()).filter(Boolean),
+        clubURL: value.clubURL.trim() || undefined,
+      }));
+      setSaved(true);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    {draft && <form className="clip-destination-form" onSubmit={event => { event.preventDefault(); void save(draft); }}>
+      <label>Saved players<textarea rows={4} value={draft.players} onChange={event => {
+        setSaved(false); setDraft({...draft, players: event.target.value});
+      }} placeholder="One finals.id profile link, Embark ID, or HUD handle per line"/></label>
+      <label>finals.id club link<input type="url" value={draft.clubURL} onChange={event => {
+        setSaved(false); setDraft({...draft, clubURL: event.target.value});
+      }} placeholder="https://finals.id/club/…"/></label>
+      <p>Profile links and full Embark IDs work for lookups. Plain HUD handles can filter reels.</p>
+      <div className="settings-actions">
+        <button type="submit" className="primary-button" disabled={busy}>Save players and club</button>
+        {saved && <span role="status">Saved.</span>}
+      </div>
+    </form>}
+    {error && <p className="media-error" role="alert">{error}</p>}
+  </>;
 }

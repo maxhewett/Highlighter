@@ -1,21 +1,29 @@
 import Foundation
 
 public enum WatchRoster {
-    public static func handle(_ entry: String) -> String? {
+    private static func entryName(_ entry: String) -> String? {
         let value = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name: String
-        if value.hasPrefix("https://") {
-            guard let profile = finalsPage(value, section: "player") else { return nil }
-            name = profile.lastPathComponent
-        } else {
-            name = value
-        }
+        return value.hasPrefix("https://") ? finalsPage(value, section: "player")?.lastPathComponent : value
+    }
+
+    public static func handle(_ entry: String) -> String? {
+        guard let name = entryName(entry) else { return nil }
         let pieces = name.split(separator: "#", omittingEmptySubsequences: false)
         guard (1...2).contains(pieces.count), let base = pieces.first, (1...32).contains(base.count),
               base.allSatisfy({ $0.isLetter || $0.isNumber || "_-. ".contains($0) }),
               pieces.count == 1 || (pieces[1].count == 4 && pieces[1].utf8.allSatisfy { (48...57).contains($0) }),
               !base.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         return base.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    public static func lookupIDs(_ entries: [String]) -> [String] {
+        var seen = Set<String>()
+        return entries.compactMap { entry in
+            guard handle(entry) != nil, let name = entryName(entry),
+                  let id = try? MatchSnapshot.validatedEmbarkID(name),
+                  seen.insert(id.lowercased()).inserted else { return nil }
+            return id
+        }
     }
 
     public static func handles(_ entries: [String]) throws -> [String] {
@@ -35,6 +43,18 @@ public enum WatchRoster {
     }
 }
 
+public struct FinalsRoster: Codable, Sendable {
+    public let players: [String]
+    public let clubURL: String?
+    public let lookupIDs: [String]
+
+    public init(players: [String] = [], clubURL: String? = nil) {
+        self.players = players
+        self.clubURL = clubURL
+        lookupIDs = WatchRoster.lookupIDs(players)
+    }
+}
+
 public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var enabled = false
     public var time = "10:00"
@@ -43,6 +63,8 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var maxSeconds = 60
     public var players: [String] = []
     public var clubURL: String?
+    public var sessionStart: String?
+    public var sessionEnd: String?
 
     public init() {}
 
@@ -55,17 +77,22 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
         if let clubURL, WatchRoster.finalsPage(clubURL, section: "club") == nil {
             throw PlatformError.invalid("Enter a public finals.id club link.")
         }
+        if sessionStart != nil || sessionEnd != nil {
+            guard let sessionStart, let sessionEnd, MontageClock.parse(sessionStart) != nil,
+                  MontageClock.parse(sessionEnd) != nil, sessionStart != sessionEnd else {
+                throw PlatformError.invalid("Choose different start and end times for the session.")
+            }
+            guard sessionStart < sessionEnd || time >= sessionEnd else {
+                throw PlatformError.invalid("Choose a posting time at or after the overnight session ends.")
+            }
+        }
         return self
     }
 
     public func postingTime(on day: Date, in zone: TimeZone) -> Date? {
-        let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
-        guard pieces.count == 2, pieces.allSatisfy({ $0.utf8.count == 2 && $0.utf8.allSatisfy { (48...57).contains($0) } }),
-              let hour = Int(pieces[0]), let minute = Int(pieces[1]), (0...23).contains(hour), (0...59).contains(minute) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day,
-                             matchingPolicy: .nextTime, repeatedTimePolicy: .first)
+        return MontageClock.date(time, on: day, in: calendar)
     }
 
     public func due(on now: Date, enabledSince: Date) -> (day: String, request: DailyMontageRequest, window: DateInterval)? {
@@ -81,10 +108,14 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
         formatter.timeZone = zone
         formatter.dateFormat = "yyyy-MM-dd"
         let day = formatter.string(from: prior)
+        let wraps = sessionStart.flatMap { start in sessionEnd.map { $0 < start } } ?? false
         let request = DailyMontageRequest(day: day, timeZone: timeZone, dateBasis: dateBasis, transition: .stinger,
                                           transitionSeconds: 0.75, title: "Daily Highlights · \(day)",
-                                          maxSeconds: maxSeconds, cueOverlays: true, players: players)
-        return (day, request, DateInterval(start: prior, end: today))
+                                          maxSeconds: maxSeconds, cueOverlays: true, players: players,
+                                          throughDay: wraps ? formatter.string(from: today) : nil,
+                                          fromTime: sessionStart, throughTime: sessionEnd)
+        guard let result = try? request.validated(), result.window.end <= now else { return nil }
+        return (day, request, result.window)
     }
 
     public func nextPost(after now: Date) -> Date? {
@@ -101,6 +132,7 @@ public struct DiscordSettingsUpdate: Codable, Sendable {
     public let schedule: DiscordSchedule
     public let webhook: String?
     public let clearWebhook: Bool?
+    public let keepRoster: Bool?
 }
 
 public struct DiscordWebhookConnection: Codable, Sendable {

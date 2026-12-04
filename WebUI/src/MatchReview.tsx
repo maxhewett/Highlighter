@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, ClipboardList, Link2, Play, Search } from 'lucide-react';
 import { cueNames, duration, request } from './api';
-import type { HUDCue, Recording, ReelReport } from './api';
+import type { HUDCue, MatchSource, Recording, ReelReport } from './api';
+import { lookupChoices, PlayerLookupField } from './PlayerLookupField';
 import './match-review.css';
 
 type MatchStats = {
@@ -10,7 +11,7 @@ type MatchStats = {
   combatScore?: number; supportScore?: number; objectiveScore?: number;
 };
 type Match = {
-  source: 'manual' | 'arenyze'; providerID?: string; url?: string; embarkID: string;
+  source: MatchSource; providerID?: string; providerMatchID?: string; url?: string; embarkID: string;
   map?: string; mode?: string; startedAt?: string; endedAt?: string; placement?: number;
   stats: MatchStats; recordedByPlayer?: boolean;
 };
@@ -18,7 +19,7 @@ type Timing = {overlapSeconds: number; assumedCaptureEdge: 'start' | 'end'};
 type Candidate = {match: Match; timing?: Timing};
 type Review = {
   clock: {timestamp: string; source: 'embeddedDate' | 'fileModified'; duration: number};
-  linkedMatch?: Match; lookupAvailable: boolean;
+  linkedMatch?: Match; lookupAvailable: boolean; lookupSource?: MatchSource;
 };
 
 const statsFields = [
@@ -33,7 +34,7 @@ function dateInputValue(iso?: string) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 }
 
-export function MatchReviewPanel({ recording, playerHints }: {recording: Recording; playerHints: string[]}) {
+export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {recording: Recording; playerHints: string[]; savedPlayers: string[]}) {
   const [review, setReview] = useState<Review>();
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
@@ -41,6 +42,7 @@ export function MatchReviewPanel({ recording, playerHints }: {recording: Recordi
   const [editing, setEditing] = useState(false);
   const [candidates, setCandidates] = useState<Candidate[]>();
   const [notice, setNotice] = useState('');
+  const [lookupID, setLookupID] = useState<string>();
   const path = `recordings/${recording.id}/match`;
 
   useEffect(() => {
@@ -97,7 +99,9 @@ export function MatchReviewPanel({ recording, playerHints }: {recording: Recordi
 
   const linked = review?.linkedMatch;
   const editable = linked?.source === 'manual' ? linked : undefined;
-  const suggestedID = linked?.embarkID ?? (/#[0-9]{4}$/.test(recording.player) ? recording.player : '');
+  const choices = lookupChoices(savedPlayers, linked ? [linked.embarkID, recording.player] : [recording.player],
+    [...playerHints, recording.player]);
+  const suggestedID = lookupID ?? choices.preferred;
   return <details className="match-review">
     <summary><ClipboardList size={17}/> Match stats {linked && <span>{linked.map ?? linked.mode ?? linked.embarkID}</span>}</summary>
     {review && <div className="match-review-body">
@@ -107,7 +111,9 @@ export function MatchReviewPanel({ recording, playerHints }: {recording: Recordi
       {linked && <>
         <div className="match-linked">
           <div><h4>{[linked.map, linked.mode].filter(Boolean).join(' · ') || 'Linked match'}</h4>
-            <p>{linked.embarkID} · {linked.source === 'arenyze' ? 'Arenyze' : 'Manually entered'}
+            <p>{linked.embarkID} · {linked.source === 'finalsID'
+              ? <a href={linked.url ?? 'https://finals.id/'} target="_blank" rel="noreferrer">finals.id</a>
+              : linked.source === 'arenyze' ? 'Arenyze' : 'Manually entered'}
               {linked.startedAt ? ` · ${localTime(linked.startedAt)}` : ''}</p></div>
           {linked.url && <a className="secondary-button" href={linked.url} target="_blank" rel="noreferrer">Open source <ArrowUpRight size={14}/></a>}
           <button type="button" className="secondary-button" disabled={busy} onClick={() => void change(async () => {
@@ -122,7 +128,7 @@ export function MatchReviewPanel({ recording, playerHints }: {recording: Recordi
         {linked.recordedByPlayer === false && <p>Provider data from another player's capture.</p>}
       </>}
       <div className="match-actions">
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => {
+        <button type="button" className="text-button" disabled={busy} onClick={() => {
           setEditing(value => !value); setError(''); setNotice('');
         }}><Link2 size={15}/> {editing ? 'Close entry form' : editable ? 'Edit match stats' : linked ? 'Enter replacement match' : 'Enter match stats'}</button>
       </div>
@@ -143,21 +149,24 @@ export function MatchReviewPanel({ recording, playerHints }: {recording: Recordi
       </form>}
       {review.lookupAvailable ? <>
         <form className="match-lookup" onSubmit={lookup}>
-          <label>Embark ID for Arenyze lookup<input name="embarkID" defaultValue={suggestedID} placeholder="Name#1234" maxLength={80} required/></label>
+          <PlayerLookupField ids={choices.ids} value={suggestedID} onChange={setLookupID} disabled={busy}/>
           <button type="submit" className="secondary-button" disabled={busy}><Search size={15}/> Look up recent matches</button>
         </form>
         {candidates && <div className="match-candidates">
+          {review.lookupSource === 'finalsID' && <p>Match data from <a href="https://finals.id/" target="_blank" rel="noreferrer">finals.id</a>.</p>}
           <p>{candidates.some(candidate => (candidate.timing?.overlapSeconds ?? 0) > 0)
             ? 'Confirm the match using the map, mode, and footage. Timing overlap is a suggestion.'
             : 'No returned matches overlapped the file timestamp. Check the date or review the recent matches below.'}</p>
-          {candidates.length ? <ul>{candidates.map(({match, timing}) => <li key={match.providerID}>
+          {candidates.length ? <ul>{candidates.map(({match, timing}) => <li key={match.providerMatchID ?? match.providerID}>
             <div><strong>{[match.map, match.mode].filter(Boolean).join(' · ') || 'Match'}</strong>
               <small>{match.embarkID} · {localTime(match.startedAt)}</small>
               {timing && timing.overlapSeconds > 0 && <small>{duration(timing.overlapSeconds)} overlap if file date is the capture {timing.assumedCaptureEdge}</small>}</div>
             <button type="button" className="secondary-button" disabled={busy} onClick={() => void change(() => link(match))}>Link match</button>
-          </li>)}</ul> : <p>Arenyze returned no recent matches for this ID.</p>}
+          </li>)}</ul> : <p>No recent matches were available for this player.</p>}
         </div>}
-      </> : <p><a href="https://finals.id/player" target="_blank" rel="noreferrer">Open finals.id</a> to copy stats, or <a href="#settings">set up Arenyze lookup in Settings</a>.</p>}
+      </> : <p><a href="#settings">Set up match lookup in Settings</a>{choices.preferred && <>
+        {' · '}<a href={`https://finals.id/player/${encodeURIComponent(choices.preferred)}`} target="_blank" rel="noreferrer">Open saved player on finals.id</a>
+      </>}</p>}
     </div>}
     {!review && !error && <p>Loading match review…</p>}
     {error && <div className="error" role="alert">{error}

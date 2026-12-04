@@ -28,9 +28,9 @@ Optional phone access lets you use the WebUI in Safari on the same Wi-Fi. The Ma
 
 ## Review matches and deaths
 
-Open **Highlights**, select a THE FINALS recording, and open **Match stats** or **Ranked players**. Use a public finals.id profile or match link as a reference when entering stats. The provider's API access page currently requires Steam sign-in. [finals.id API access](https://finals.id/account/api)
+Save your finals.id profile links or full Embark IDs in **Settings → THE FINALS integrations**. They appear in **Match stats** and **Ranked players** under a recording. HUD handles also work for reel filters.
 
-For match and ranked lookups, save an Arenyze key in **Settings → THE FINALS integrations** on the server Mac or in a signed-in HTTPS session. The server can also use `HIGHLIGHTER_ARENYZE_API_KEY` as a fallback. Use the full Embark ID and review suggestions before linking a match or saving a ranked snapshot. Compare the match time, mode, map and footage. A recording date may be the original capture or a later export. [Arenyze key setup](https://docs.arenyze.com/authentication)
+Save a finals.id API key in **Settings → THE FINALS integrations** on the server Mac or in a signed-in HTTPS session. Highlighter also accepts `HIGHLIGHTER_FINALS_ID_API_KEY`. If only an Arenyze key is configured, lookups use Arenyze. Choose a saved player and review the result before linking a match or saving a ranked snapshot. Compare the match time, mode, map and footage. A recording date may be the original capture or a later export. [finals.id API reference](https://api.finals.id/) · [Arenyze key setup](https://docs.arenyze.com/authentication)
 
 Open **Death review** under a completed analysis and choose **Review lead-in** to jump eight seconds before a repeated death card. Review cover, teammate spacing and objective pressure in the original video.
 
@@ -38,11 +38,11 @@ Use **Re-edit saved scan** in **Highlights** to group the same detected cues int
 
 **Settings → Highlight selection** defaults to two enabled events within eight seconds. Scans that find no qualifying play are saved and reused. To review a recording under new settings, select **Build highlight reel** or **Re-edit saved scan**. **Remove from Highlights** under **Reel tools** hides a result and keeps both the scan and any exported MP4. New videos use animated symbol counters that build up as events happen.
 
-## Build a daily reel
+## Build a reel from multiple recordings
 
-1. In the WebUI, open **Daily reels**. Pick a date and choose **Recorded on** or **Imported on**. The dates follow your browser's time zone. Only recordings with completed, exportable highlights contribute clips.
+1. Open **Reels**. Pick a start date and an optional inclusive end date and choose **Recorded on** or **Imported on**. The dates follow your browser's time zone. Only recordings with completed, exportable highlights contribute clips.
 2. Set the length budget and choose **Branded stinger**, **Crossfade**, **Slide**, or **Hard cut**. Enable **Animated opener** for a title over the first clip. **Animated event counters** shows the detected events as they happen in each play.
-3. Choose **Build daily reel**. Review the finished reel and its source clips, then select **Download MP4**.
+3. Choose **Build reel**. Review the finished reel and its source clips, then select **Download MP4**.
 
 The builder gives different recordings a chance to appear before adding more clips from any one recording. It renders the selected ranges in recording order and keeps the gameplay audio. Daily reels are built on demand.
 
@@ -52,8 +52,8 @@ New highlight and daily reels carry a small H in the corner. The individual reel
 
 1. In the WebUI on the Mac or an authenticated phone, open **Publishing**. Paste an incoming Discord channel webhook into the password field. **Check webhook** verifies the destination without sending a message. Save it when ready.
 2. Use **Post to Discord** on an individual highlight or daily reel to share its MP4. The delivery history records the result and links to the message when Discord returns its channel ID.
-3. To send the previous day's highlights automatically, set the time, time zone, and date basis. Enable **Post automatically**, then save. The Mac needs to be running Highlighter. A scheduled run can catch up later on the same local day if the app was asleep or stopped at the chosen time.
-4. Optionally add HUD handles, Embark names, or public finals.id player links to the watch roster. The scheduled reel includes clips anchored by matching observed player tags. A public finals.id club link keeps the roster's club handy. Add the players you want from that club to the roster. Daily reels can use the saved roster or a separate player filter.
+3. To post automatically, set the time, time zone, and date basis, then enable **Post automatically**. By default the schedule gathers the previous calendar day. **Use a session window** can gather an overnight session such as **21:00–02:00** for a **09:00** post. Highlighter can catch up later on the posting day.
+4. The schedule uses the saved players from **Settings → THE FINALS integrations** to filter observed HUD tags. The finals.id club link opens the club page. Add the club players you want to the saved list. Daily reels can use the saved roster or a separate player filter.
 
 Publishing uploads the finished MP4 and prepares a smaller attachment when needed. The full-quality download remains in Highlighter. Track the result in **Delivery history**.
 

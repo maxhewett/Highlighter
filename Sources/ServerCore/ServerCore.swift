@@ -34,6 +34,7 @@ extension MatchCandidate: @retroactive Content {}
 extension RankedPlayerSnapshot: @retroactive Content {}
 extension RankedPlayerLookup: @retroactive Content {}
 extension ArenyzeSettingsStatus: @retroactive Content {}
+extension FinalsRoster: @retroactive Content {}
 
 private struct ReelRequest: Content {
     let range: ScanRange?
@@ -44,6 +45,8 @@ private struct FolderPauseRequest: Content { let paused: Bool }
 private struct FolderSubfoldersRequest: Content { let includeSubfolders: Bool }
 private struct MatchLookupRequest: Content { let embarkID: String }
 private struct ArenyzeKeyUpdate: Content { let apiKey: String }
+private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
+private struct FinalsAccountStatus: Content { let embarkID: String? }
 private struct RecordingTitleRequest: Content { let title: String }
 private struct DiscordCheckRequest: Content { let webhook: String? }
 private struct HUDProfiles: Content {
@@ -51,16 +54,18 @@ private struct HUDProfiles: Content {
     let drafts: [HUDProfile]
 }
 
-private func providerFailure(_ error: any Error) -> any Error {
-    switch error {
+private func providerFailure(_ error: any Error, service: ArenyzeMatches.Service = .arenyze) -> any Error {
+    let name = service.name
+    return switch error {
     case let PlatformError.invalid(reason): Abort(.badRequest, reason: reason)
-    case ArenyzeMatches.LookupError.missingKey: Abort(.serviceUnavailable, reason: "Save an Arenyze API key in Settings → THE FINALS integrations.")
-    case ArenyzeMatches.LookupError.unauthorized: Abort(.badGateway, reason: "Arenyze rejected the configured API key.")
-    case ArenyzeMatches.LookupError.unknownPlayer: Abort(.notFound, reason: "Arenyze couldn’t find a player with that Embark ID.")
-    case ArenyzeMatches.LookupError.quota: Abort(.tooManyRequests, reason: "Arenyze reached its request limit. Try again later.")
-    case ArenyzeMatches.LookupError.busy: Abort(.conflict, reason: "An Arenyze lookup is already in progress.")
+    case ArenyzeMatches.LookupError.missingKey: Abort(.serviceUnavailable, reason: "Save a provider API key in Settings → THE FINALS integrations.")
+    case ArenyzeMatches.LookupError.unauthorized: Abort(.badGateway, reason: "\(name) rejected the configured API key.")
+    case ArenyzeMatches.LookupError.forbidden: Abort(.forbidden, reason: "The finals.id key cannot read this data. Check its access scope and the player’s privacy settings.")
+    case ArenyzeMatches.LookupError.unknownPlayer: Abort(.notFound, reason: "\(name) couldn’t find a player with that Embark ID.")
+    case ArenyzeMatches.LookupError.quota: Abort(.tooManyRequests, reason: "\(name) reached its request limit. Try again later.")
+    case ArenyzeMatches.LookupError.busy: Abort(.conflict, reason: "A \(name) lookup is already in progress.")
     case is CancellationError: error
-    default: Abort(.badGateway, reason: "Arenyze data couldn’t be read. Try again later.")
+    default: Abort(.badGateway, reason: "\(name) data couldn’t be read. Try again later.")
     }
 }
 
@@ -234,7 +239,8 @@ private func highlightName(recording: Recording?, report: ReelReport) -> String 
 public func configure(_ app: Application, configuration c: ServerConfiguration, store: LibraryStore, ingestor: FolderIngestor,
                       worker: JobWorker, discord: DiscordPublisher? = nil, phone: PhoneAccess? = nil,
                       phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
-                      matchLookup: ArenyzeMatches? = nil, sharedOutputs: ClipOutputs? = nil) throws {
+                      matchLookup: ArenyzeMatches? = nil, finalsLookup: ArenyzeMatches? = nil,
+                      sharedOutputs: ClipOutputs? = nil) throws {
     try c.validate()
     let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: URL(fileURLWithPath: c.storagePath), webRoot: URL(fileURLWithPath: c.webRoot))
     ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
@@ -314,6 +320,18 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         await ingestor.scan()
         return status
     }
+    let finalsRoster = api.grouped("settings", "finals-roster")
+    finalsRoster.get { _ async throws -> FinalsRoster in
+        try requireManagementAccess()
+        return try await discord?.finalsRoster() ?? FinalsRoster()
+    }
+    finalsRoster.put { req async throws -> FinalsRoster in
+        try requireManagementAccess()
+        guard let discord else { throw Abort(.serviceUnavailable) }
+        let input = try req.content.decode(FinalsRosterUpdate.self)
+        do { return try await discord.updateFinalsRoster(players: input.players, clubURL: input.clubURL) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
     let arenyze = api.grouped("settings", "arenyze")
     arenyze.get { _ async throws -> ArenyzeSettingsStatus in
         guard let matchLookup else { return ArenyzeSettingsStatus(keySource: .none, canSaveKey: false) }
@@ -335,9 +353,38 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         do { return try await matchLookup.updateKey(nil) }
         catch ArenyzeMatches.LookupError.busy { throw providerFailure(ArenyzeMatches.LookupError.busy) }
     }
-    @Sendable func lookupEnabled() async -> Bool {
-        guard canManage, let matchLookup, let settings = try? await matchLookup.settings() else { return false }
-        return settings.keySource != .none
+    let finalsAPI = api.grouped("settings", "finals-id")
+    finalsAPI.get { _ async throws -> ArenyzeSettingsStatus in
+        guard let finalsLookup else { return ArenyzeSettingsStatus(keySource: .none, canSaveKey: false) }
+        let saved = try await finalsLookup.settings()
+        return ArenyzeSettingsStatus(keySource: saved.keySource, canSaveKey: canManage && saved.canSaveKey,
+                                     lookupAvailable: canManage && saved.lookupAvailable)
+    }
+    finalsAPI.put { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess()
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        let input = try req.content.decode(ArenyzeKeyUpdate.self)
+        do { return try await finalsLookup.updateKey(input.apiKey) }
+        catch { throw providerFailure(error, service: .finalsID) }
+    }
+    finalsAPI.delete { _ async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess()
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        do { return try await finalsLookup.updateKey(nil) }
+        catch { throw providerFailure(error, service: .finalsID) }
+    }
+    finalsAPI.post("check") { _ async throws -> FinalsAccountStatus in
+        try requireManagementAccess()
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        do { return try await FinalsAccountStatus(embarkID: finalsLookup.accountUsername()) }
+        catch { throw providerFailure(error, service: .finalsID) }
+    }
+    @Sendable func configuredLookup() async throws -> ArenyzeMatches? {
+        guard canManage else { return nil }
+        for provider in [finalsLookup, matchLookup].compactMap({ $0 }) {
+            if try await provider.settings().lookupAvailable { return provider }
+        }
+        return nil
     }
     @Sendable func id(_ req: Request) throws -> UUID { guard let text = req.parameters.get("id"), let id = UUID(uuidString: text) else { throw Abort(.badRequest, reason: "Invalid UUID") }; return id }
     @Sendable func matchRecording(_ req: Request) async throws -> Recording {
@@ -350,8 +397,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     let match = api.grouped("recordings", ":id", "match")
     match.get { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
+        let provider = try? await configuredLookup()
         return try await MatchReview(clock: RecordingMatchClock(recording: recording),
-                                     linkedMatch: store.recordingMatch(recording.id), lookupAvailable: lookupEnabled())
+            linkedMatch: store.recordingMatch(recording.id), lookupAvailable: provider != nil,
+            lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze })
     }
     match.put { req async throws -> MatchSnapshot in
         let recording = try await matchRecording(req)
@@ -362,26 +411,27 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     match.delete { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
         try await store.unlinkMatch(from: recording.id)
-        return await MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil,
-                                 lookupAvailable: lookupEnabled())
+        let provider = try? await configuredLookup()
+        return MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil, lookupAvailable: provider != nil,
+                           lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze })
     }
     match.post("lookup") { req async throws -> [MatchCandidate] in
         try requireManagementAccess()
         let recording = try await matchRecording(req)
-        guard let matchLookup else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
+        guard let provider = try await configuredLookup() else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
         do {
-            let matches = try await matchLookup.recent(for: input.embarkID)
+            let matches = try await provider.recent(for: input.embarkID)
             return MatchCandidate.ranked(matches, using: RecordingMatchClock(recording: recording))
-        } catch { throw providerFailure(error) }
+        } catch { throw providerFailure(error, service: provider.service) }
     }
     api.post("recordings", ":id", "ranked-players", "lookup") { req async throws -> RankedPlayerLookup in
         try requireManagementAccess()
         _ = try await matchRecording(req)
-        guard let matchLookup else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
+        guard let provider = try await configuredLookup() else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
-        do { return try await matchLookup.ranked(for: input.embarkID) }
-        catch { throw providerFailure(error) }
+        do { return try await provider.ranked(for: input.embarkID) }
+        catch { throw providerFailure(error, service: provider.service) }
     }
     let calibration = api.grouped("calibration")
     calibration.get("profiles") { _ async throws -> HUDProfiles in
@@ -513,7 +563,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let montageID = try id(req)
         guard let report = try await store.montage(montageID) else { throw Abort(.notFound) }
         return try await streamExport(req, outputs: outputs, id: montageID,
-                                      size: report.artifact.fileSize, downloadName: "daily-highlights-" + report.plan.request.day)
+                                      size: report.artifact.fileSize, downloadName: report.plan.request.downloadName)
     }
     if let discord {
         let publishing = api.grouped("publishing", "discord")

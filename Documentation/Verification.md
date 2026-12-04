@@ -206,6 +206,16 @@ Rebuilt two supplied gameplay recordings from saved analyses. The 16.83-second s
 
 Verified the ZIP, the ad hoc signatures after extraction, and the arm64 app and server binaries. The packaged server upgraded a copy of a schema 11 library to schema 12 and retained its six recordings and 20 reel reports. The extracted menu bar app reported version 1.0.2, served its bundled WebUI, passed the playback and phone access smoke tests, and served the updated Cashout reel over LAN.
 
+## Date ranges, overnight sessions and finals.id (2026-12-05)
+
+A reel for 19–28 November included three source recordings, including highlights from both endpoint dates. The WebUI loaded the saved range and played the completed 90-second MP4 over LAN. Tests covered an inclusive range over the Auckland spring daylight-saving change and the evening-to-morning window for a 09:00 Discord schedule.
+
+The WebUI exposed separate finals.id and Arenyze key fields and the 21:00–02:00 scheduling controls. HTTP tests with synthetic provider responses verified private key storage, the authenticated account check, roster reuse, and filtering of redacted matches and hidden ranked scores. They did not use live credentials or send a Discord message. The WebUI and native builds, Server tests and playback smoke tests passed.
+
+## Highlighter 1.0.3 release archive (2026-12-05)
+
+Verified the ZIP, signatures after extraction, and arm64 app and server binaries. The extracted app reported version 1.0.3, served the date-range reel and its download over LAN, and bundled the new calendar, session window and finals.id controls. The owner-only player and key-management checks and the original and reel playback smoke tests passed.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

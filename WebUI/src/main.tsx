@@ -22,7 +22,7 @@ const primary = [
   {id: 'dashboard', label: 'Home', icon: House},
   {id: 'library', label: 'Library', icon: Film},
   {id: 'highlights', label: 'Highlights', icon: Scissors},
-  {id: 'daily-reels', label: 'Daily reels', icon: CalendarDays},
+  {id: 'daily-reels', label: 'Reels', icon: CalendarDays},
 ] as const;
 const secondary = [
   {id: 'activity', label: 'Activity', icon: Activity},
@@ -180,7 +180,7 @@ function App() {
           {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}/>}
           {page.id === 'library' && <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
             openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending}/>}
-          {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs}
+          {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
           {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} refresh={refresh}/>}
           {page.id === 'activity' && <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh}/>}
