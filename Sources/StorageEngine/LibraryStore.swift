@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 12, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 13, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -137,6 +137,14 @@ public actor LibraryStore {
                 BEGIN IMMEDIATE;
                 CREATE TABLE highlight_selection(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
                 PRAGMA user_version=12;
+                COMMIT;
+                """)
+            }
+            if version < 13 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE folder_processing_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                PRAGMA user_version=13;
                 COMMIT;
                 """)
             }
@@ -274,14 +282,16 @@ public actor LibraryStore {
         job.progress = 1
         job.completedAt = Date()
         var ready = imported
-        if let current = try recording(ready.id) { ready.favorite = current.favorite }
+        if let current = try recording(ready.id) {
+            ready.favorite = current.favorite
+            ready.highlightProcessingSkipped = current.highlightProcessingSkipped
+        }
         try transaction {
             try write("UPDATE recordings SET json=? WHERE id=?", [try json(ready), ready.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), jobID.uuidString])
-            if automaticHighlights, ready.game == "the-finals", try activeReel(for: ready.id) == nil {
-                var queued = PersistentJob(recordingID: ready.id, priority: -1, type: .highlightReel)
-                queued.highlightSelection = try highlightSelection()
-                try insertJob(queued)
+            if automaticHighlights, ready.game == "the-finals", ready.highlightProcessingSkipped != true,
+               try activeReel(for: ready.id) == nil {
+                _ = try insertReel(for: ready.id, range: nil, analysisSourceID: nil, selection: highlightSelection())
             }
         }
     }
@@ -299,6 +309,19 @@ public actor LibraryStore {
         return selection
     }
 
+    public func folderProcessingSettings(defaults: FolderProcessingSettings) throws -> FolderProcessingSettings {
+        try query("SELECT json FROM folder_processing_settings WHERE id=1").first.map {
+            try decoder.decode(FolderProcessingSettings.self, from: $0)
+        } ?? defaults
+    }
+
+    public func updateFolderProcessingSettings(_ input: FolderProcessingSettings) throws -> FolderProcessingSettings {
+        let settings = try input.validated()
+        try write("INSERT OR REPLACE INTO folder_processing_settings(id,json) VALUES(1,?)", [try json(settings)])
+        changeContinuation.yield(())
+        return settings
+    }
+
     public func enqueueReel(recordingID: UUID, range: ScanRange?, analysisSourceID: UUID? = nil, rescan: Bool = false) throws -> PersistentJob {
         guard let recording = try recording(recordingID),
               recording.state == .ready, let metadata = recording.metadata else {
@@ -306,6 +329,9 @@ public actor LibraryStore {
         }
         guard recording.game == "the-finals" else {
             throw PlatformError.invalid("Automatic highlights currently support THE FINALS.")
+        }
+        guard recording.highlightProcessingSkipped != true else {
+            throw PlatformError.invalid("Resume highlight processing for this recording before building a reel.")
         }
         guard !rescan || analysisSourceID == nil else { throw PlatformError.invalid("Choose a fresh scan or a saved scan.") }
         let selection = try highlightSelection()
@@ -334,15 +360,22 @@ public actor LibraryStore {
         if let previous, previous.reelRemovedAt == nil, previous.reelOutcome == .noEligibleCues,
            previous.highlightSelection == selection,
            analysisSourceID == nil || analysisSourceID == previous.id || analysisSourceID == previous.analysisSourceID,
-           try reel(previous.id)?.sourceFingerprint == recording.fingerprint {
+           let report = try reel(previous.id), report.sourceFingerprint == recording.fingerprint,
+           !report.needsCashoutContextReview, !report.needsCashoutSequenceReview {
             return previous
         }
-        var queued = PersistentJob(recordingID: recordingID, priority: -1, type: .highlightReel, scanRange: checkedRange)
-        queued.analysisSourceID = savedScan
-        queued.highlightSelection = selection
-        try insertJob(queued)
+        let queued = try insertReel(for: recordingID, range: checkedRange, analysisSourceID: savedScan, selection: selection)
         changeContinuation.yield(())
         return queued
+    }
+
+    private func insertReel(for recordingID: UUID, range: ScanRange?, analysisSourceID: UUID?,
+                            selection: HighlightSelection) throws -> PersistentJob {
+        var job = PersistentJob(recordingID: recordingID, priority: -1, type: .highlightReel, scanRange: range)
+        job.analysisSourceID = analysisSourceID
+        job.highlightSelection = selection
+        try insertJob(job)
+        return job
     }
 
     private func latestReelJob(for recordingID: UUID, range: ScanRange?) throws -> PersistentJob? {
@@ -424,13 +457,59 @@ public actor LibraryStore {
         return try reel(jobID)
     }
 
-    public func removeReel(_ id: UUID) throws {
+    public func removeReel(_ id: UUID, action: HighlightRemovalAction = .delete) throws {
         guard var job = try job(id), job.type == .highlightReel, job.state == .completed else {
             throw PlatformError.missing("The finished highlight is unavailable.")
         }
         guard job.reelRemovedAt == nil else { return }
+        guard let recordingID = job.recordingID else { throw PlatformError.missing("Recording not found.") }
         job.reelRemovedAt = Date()
-        try save(job)
+        try transaction {
+            switch action {
+            case .delete:
+                break
+            case .skip:
+                guard let source = try recording(recordingID) else { throw PlatformError.missing("Recording not found.") }
+                _ = try writeHighlightProcessing(source, skipped: true)
+            case .reprocess:
+                guard let source = try recording(recordingID), source.state == .ready, let metadata = source.metadata,
+                      let report = try reel(id), report.sourceFingerprint == source.fingerprint else {
+                    throw PlatformError.invalid("The saved scan no longer matches this recording.")
+                }
+                guard try activeReel(for: recordingID) == nil else {
+                    throw PlatformError.invalid("A highlight job is already queued or running for this recording.")
+                }
+                _ = try writeHighlightProcessing(source, skipped: false)
+                _ = try insertReel(for: recordingID, range: job.scanRange?.validated(for: metadata.duration),
+                                   analysisSourceID: id, selection: highlightSelection())
+            }
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+    }
+
+    public func setHighlightProcessing(_ id: UUID, skipped: Bool) throws -> Recording {
+        guard var source = try recording(id) else { throw PlatformError.missing("Recording not found.") }
+        guard source.game == "the-finals" else { throw PlatformError.invalid("This recording does not support highlight processing.") }
+        guard !skipped || source.state == .ready else { throw PlatformError.invalid("Wait for the recording to finish importing.") }
+        try transaction { source = try writeHighlightProcessing(source, skipped: skipped) }
+        return source
+    }
+
+    private func writeHighlightProcessing(_ source: Recording, skipped: Bool) throws -> Recording {
+        guard (source.highlightProcessingSkipped == true) != skipped else { return source }
+        if skipped, var active = try activeReel(for: source.id) {
+            guard active.state == .queued else {
+                throw PlatformError.invalid("Cancel or finish the running highlight job before skipping this recording.")
+            }
+            active.state = .cancelled
+            active.completedAt = Date()
+            active.error = "Highlight processing was skipped for this recording."
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(active), active.id.uuidString])
+        }
+        var updated = source
+        updated.highlightProcessingSkipped = skipped ? true : nil
+        try write("UPDATE recordings SET json=? WHERE id=?", [try json(updated), updated.id.uuidString])
+        return updated
     }
 
     public func backfillReelCounts() throws {
@@ -567,17 +646,17 @@ public actor LibraryStore {
     public func montageSources(in window: DateInterval, dateBasis: MontageDateBasis) throws -> [MontageSource] {
         try recordings().compactMap { recording in
             let date = dateBasis == .recorded ? recording.recordedAt : recording.importedAt
-            guard recording.state == .ready, date >= window.start, date < window.end else { return nil }
+            guard recording.state == .ready, recording.game == "the-finals", date >= window.start, date < window.end else { return nil }
             // Prefer a whole-recording analysis. A manual partial scan must not replace it.
-            let data = try query("""
+            let rows = try query("""
                 SELECT reels.json FROM reels JOIN jobs ON reels.job_id=jobs.id
                 WHERE jobs.recording_id=? AND json_extract(jobs.json,'$.reelRemovedAt') IS NULL
+                  AND json_extract(reels.json,'$.sourceFingerprint')=?
+                  AND json_array_length(json_extract(reels.json,'$.segments')) > 0
                 ORDER BY json_extract(jobs.json,'$.scanRange') IS NULL DESC, jobs.rowid DESC LIMIT 1
-                """, [recording.id.uuidString]).first
-            guard let data else { return nil }
-            let report = try decoder.decode(ReelReport.self, from: data)
-            guard report.sourceFingerprint == recording.fingerprint, !report.segments.isEmpty else { return nil }
-            return MontageSource(recording: recording, report: report)
+                """, [recording.id.uuidString, recording.fingerprint])
+            guard let data = rows.first else { return nil }
+            return MontageSource(recording: recording, report: try decoder.decode(ReelReport.self, from: data))
         }
     }
 
@@ -643,6 +722,11 @@ public actor LibraryStore {
             ? "SELECT json FROM discord_deliveries WHERE json_extract(json,'$.state')='queued' ORDER BY rowid"
             : "SELECT json FROM discord_deliveries ORDER BY rowid DESC LIMIT 25"
         return try query(sql).map { try decoder.decode(DiscordDelivery.self, from: $0) }
+    }
+
+    public func discordDeliveries(for reelID: UUID) throws -> [DiscordDelivery] {
+        try query("SELECT json FROM discord_deliveries WHERE reel_id=? ORDER BY rowid DESC LIMIT 25",
+                  [reelID.uuidString]).map { try decoder.decode(DiscordDelivery.self, from: $0) }
     }
 
     public func enqueueDiscordDelivery(_ delivery: DiscordDelivery) throws -> DiscordDelivery {
@@ -785,8 +869,13 @@ public actor LibraryStore {
     }
     public func retry(_ id: UUID) throws {
         guard var job = try job(id), [.failed, .cancelled].contains(job.state) else { throw PlatformError.invalid("Only failed or cancelled jobs can be retried") }
-        if job.type == .highlightReel, let recordingID = job.recordingID, try activeReel(for: recordingID) != nil {
-            throw PlatformError.invalid("A highlight job is already queued for this recording.")
+        if job.type == .highlightReel, let recordingID = job.recordingID {
+            guard try recording(recordingID)?.highlightProcessingSkipped != true else {
+                throw PlatformError.invalid("Resume highlight processing for this recording before retrying.")
+            }
+            guard try activeReel(for: recordingID) == nil else {
+                throw PlatformError.invalid("A highlight job is already queued for this recording.")
+            }
         }
         job.state = .queued; job.progress = 0; job.error = nil; job.completedAt = nil; job.startedAt = nil; job.retryCount += 1
         try transaction {

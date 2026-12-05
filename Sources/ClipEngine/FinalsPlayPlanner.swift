@@ -4,15 +4,24 @@ import SharedModels
 
 public struct PlannedPlay: Sendable {
     public let segment: ReelSegment
+    /// Optional search around the opening cut for the start of a burst of audio activity.
+    public let audioLeadWindow: ScanRange?
     /// An optional search window after the last protected cue.
     public let audioCutWindow: ScanRange?
 
-    public func cutting(at quietTime: Double?) -> ReelSegment {
-        guard let quietTime, let window = audioCutWindow, (window.start...window.end).contains(quietTime) else {
-            return segment
+    public func cutting(at quietTime: Double?, startingAt leadTime: Double? = nil) -> ReelSegment {
+        let start: Double
+        if let leadTime, let window = audioLeadWindow, (window.start...segment.start).contains(leadTime) {
+            start = leadTime
+        } else {
+            start = segment.start
         }
-        return ReelSegment(start: segment.start, end: quietTime, cues: segment.cues,
-                           caption: segment.caption, endReason: .quietAudio, activity: segment.activity)
+        if let quietTime, let window = audioCutWindow, (window.start...window.end).contains(quietTime) {
+            return ReelSegment(start: start, end: quietTime, cues: segment.cues,
+                               caption: segment.caption, endReason: .quietAudio, activity: segment.activity)
+        }
+        return ReelSegment(start: start, end: segment.end, cues: segment.cues,
+                           caption: segment.caption, endReason: segment.endReason, activity: segment.activity)
     }
 }
 
@@ -41,13 +50,10 @@ public enum FinalsPlayPlanner {
     public static func plan(cues: [HUDCue], in range: ScanRange, selection: HighlightSelection = .init()) -> [PlannedPlay] {
         guard range.start.isFinite, range.end.isFinite, range.end > range.start else { return [] }
         var seen = Set<UUID>()
-        let candidates = cues.filter {
+        let candidates = HighlightScoring.mergingRepeatedEliminationBanners(cues.filter {
             $0.suitableForReel && $0.ocrConfidence.isFinite && (0.3...1).contains($0.ocrConfidence) &&
                 $0.firstSeen >= range.start && $0.firstSeen < range.end && seen.insert($0.id).inserted
-        }.sorted {
-            if $0.firstSeen != $1.firstSeen { return $0.firstSeen < $1.firstSeen }
-            return $0.id.uuidString < $1.id.uuidString
-        }
+        })
         let deaths = deathOnsets(cues, in: range)
         let anchors = candidates.filter { wipe in
             guard selection.events.contains(wipe.kind) else { return false }
@@ -125,7 +131,13 @@ public enum FinalsPlayPlanner {
     }
 
     private static func qualifies(_ cues: [HUDCue], selection: HighlightSelection) -> Bool {
-        guard selection.minimumEvents > 0, cues.count >= selection.minimumEvents else { return false }
+        guard selection.minimumEvents > 0 else { return false }
+        if selection.minimumEvents == 2, cues.contains(where: { cue in
+            cue.kind == .cashoutComplete && cue.cashoutSequence.map {
+                (0...selection.windowSeconds).contains(cue.firstSeen - $0.contest.end)
+            } == true
+        }) { return true }
+        guard cues.count >= selection.minimumEvents else { return false }
         let separation = selection.minimumEvents - 1
         return cues.indices.dropFirst(separation).contains { last in
             cues[last].firstSeen - cues[last - separation].firstSeen <= selection.windowSeconds
@@ -134,11 +146,13 @@ public enum FinalsPlayPlanner {
 
     private static func plan(_ group: Group, deaths: [Double], range: ScanRange, participation: [HUDCue]) -> PlannedPlay? {
         guard let first = group.cues.first, let last = group.cues.last else { return nil }
-        let lead = group.cues.contains { $0.kind.isObjective } ? 9.0 : 7.0
-        let start = max(range.start, group.left?.time ?? range.start, first.firstSeen - lead)
+        let objective = group.cues.contains { $0.kind.isObjective }
+        let lead = objective ? 12.0 : 7.0
+        let sequenceLead = group.cues.compactMap(\.cashoutSequence?.suggestedStart).min() ?? first.firstSeen - lead
+        let start = max(range.start, group.left?.time ?? range.start, min(first.firstSeen - lead, sequenceLead))
         let minimumEnd = min(range.end, last.firstSeen + 0.05)
         let endOfAction = group.cues.map(visibleEnd).max() ?? last.firstSeen
-        let naturalEnd = endOfAction + 5.0
+        let naturalEnd = endOfAction + (objective ? 7.0 : 5.0)
         let terminalDeath = group.isSpectator ? nil : deaths.first {
             $0 > last.firstSeen + 0.15 && $0 <= endOfAction + 6.0
         }
@@ -158,11 +172,13 @@ public enum FinalsPlayPlanner {
         let segment = ReelSegment(start: start, end: end, cues: group.cues.map(\.id),
                                   caption: HighlightScoring.caption(for: group.cues, from: start, to: end, participation: participation),
                                   endReason: reason, activity: group.cues.map(ReelActivityCue.init))
-        let windowStart = max(minimumEnd, endOfAction + 3.0)
-        let windowEnd = min(cap.time, endOfAction + 8.0)
+        let windowStart = max(minimumEnd, endOfAction + (objective ? 5.0 : 3.0))
+        let windowEnd = min(cap.time, endOfAction + (objective ? 10.0 : 8.0))
         let window = reason == .activityGap && windowEnd - windowStart >= 0.8
             ? ScanRange(start: windowStart, end: windowEnd) : nil
-        return PlannedPlay(segment: segment, audioCutWindow: window)
+        let earliestLead = max(range.start, group.left?.time ?? range.start, start - 4, (window?.end ?? end) - maximumPlayDuration)
+        let leadWindow = start - earliestLead >= 0.8 ? ScanRange(start: earliestLead, end: min(first.firstSeen, start + 1.25)) : nil
+        return PlannedPlay(segment: segment, audioLeadWindow: leadWindow, audioCutWindow: window)
     }
 
     private static func visibleEnd(_ cue: HUDCue) -> Double {
@@ -184,6 +200,8 @@ public enum FinalsPlayPlanner {
 
     private static func changesView(from left: HUDCue, to right: HUDCue) -> Bool {
         if left.deathOverlay || right.deathOverlay { return false }
+        if (left.kind.isObjective && left.perspective == .unknown) ||
+            (right.kind.isObjective && right.perspective == .unknown) { return false }
         if (left.perspective == .spectator) != (right.perspective == .spectator) { return true }
         return left.player != nil && right.player != nil && left.player?.lowercased() != right.player?.lowercased()
     }

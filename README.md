@@ -8,7 +8,7 @@ Working name for a local, unofficial gameplay media platform, initially for THE 
 
 1. Start Highlighter and open **Folders** in the WebUI. Add the absolute path to a local recordings folder or a share mounted on the Mac. Select **THE FINALS** and set the player name associated with the source.
 2. Highlighter checks the folder and its subfolders for new recordings. Clear **Include subfolders** to scan only the top level. Stable new recordings queue for HUD analysis after import. The server groups repeated cues into clips and renders an MP4 when it finds eligible moments.
-3. Open **Highlights** in the WebUI. Select a recording to play the reel, inspect its HUD cues or **Download MP4**. For an item already in the library, choose **Build highlight reel**. You can analyze the entire recording or enter a time range.
+3. Open **Highlights** in the WebUI. Select a recording to play the reel, inspect its HUD cues or **Download MP4**. Select earlier builds in **Saved reel versions**. For an item already in the library, choose **Build highlight reel**. You can analyze the entire recording or enter a time range.
 
 The preview uses Apple Vision on the Mac and targets the English 16:9 HUD observed in the supplied recordings. It processes AVFoundation-readable videos such as the supplied MP4s. Both the reel and its experimental HUD cues can be reviewed before upload. The Library and Dashboard can show a thumbnail selected near a detected highlight once a reel has been analyzed with the updated renderer. The original recording stays where it was. Set `automaticHighlights` to `false` to switch watched recordings to manual analysis.
 
@@ -22,26 +22,26 @@ Reel thumbnails show badges for detected eliminations, team wipes, objective pla
 
 Open **Calibration** and choose a recording, or follow an **Inspect** link in a reel's cue list. Scrub to a frame, then choose **Draw region** or **Load sample regions**. Select a region and choose **Read crop** to review its text and confidence. Enable **Luminance** to compare a grayscale read. Save a draft on the Mac or import and export it as JSON. Drafts are used by the calibration bench.
 
-## Open Highlighter on an iPhone
+## Open Highlighter on another device
 
-Optional phone access lets you use the WebUI in Safari on the same Wi-Fi. The Mac menu shows the URL and a **Require Access Code** setting. Enable the setting to switch the phone listener to HTTPS and sign-in. [See setup instructions](Documentation/Deployment.md#test-from-an-iphone)
+Open an address listed in **Settings → Network access** from any device with a route to the Mac. Full-access trusted-network and authenticated HTTPS sessions can manage the same settings. [Network access setup](Documentation/Deployment.md#test-from-an-iphone)
 
 ## Review matches and deaths
 
 Save your finals.id profile links or full Embark IDs in **Settings → THE FINALS integrations**. They appear in **Match stats** and **Ranked players** under a recording. HUD handles also work for reel filters.
 
-Save a finals.id API key in **Settings → THE FINALS integrations** on the server Mac or in a signed-in HTTPS session. Highlighter also accepts `HIGHLIGHTER_FINALS_ID_API_KEY`. If only an Arenyze key is configured, lookups use Arenyze. Choose a saved player and review the result before linking a match or saving a ranked snapshot. Compare the match time, mode, map and footage. A recording date may be the original capture or a later export. [finals.id API reference](https://api.finals.id/) · [Arenyze key setup](https://docs.arenyze.com/authentication)
+Save a finals.id API key in **Settings → THE FINALS integrations** from any full-access Highlighter session. Highlighter also accepts `HIGHLIGHTER_FINALS_ID_API_KEY`. If only an Arenyze key is configured, lookups use Arenyze. Choose a saved player and review the result before linking a match or saving a ranked snapshot. Compare the match time, mode, map and footage. A recording date may be the original capture or a later export. [finals.id API reference](https://api.finals.id/) · [Arenyze key setup](https://docs.arenyze.com/authentication)
 
 Open **Death review** under a completed analysis and choose **Review lead-in** to jump eight seconds before a repeated death card. Review cover, teammate spacing and objective pressure in the original video.
 
-Use **Re-edit saved scan** in **Highlights** to group the same detected cues into a new reel. Open the play list to see the source windows, which cues stayed together, and where the planner ended each play. Linked matches supply exact mode labels when available. Cashout cues can identify the Cashout family. **Rename in library** in the original player changes the display title while keeping the original file path.
+Use **Build another version** in **Highlights** to use the saved scan with the current highlight settings. Open the play list to see the source windows, which cues stayed together, and where the planner ended each play. Linked matches supply exact mode labels when available. Cashout cues can identify the Cashout family. **Rename in library** in the original player changes the display title while keeping the original file path.
 
-**Settings → Highlight selection** defaults to two enabled events within eight seconds. Scans that find no qualifying play are saved and reused. To review a recording under new settings, select **Build highlight reel** or **Re-edit saved scan**. **Remove from Highlights** under **Reel tools** hides a result and keeps both the scan and any exported MP4. New videos use animated symbol counters that build up as events happen.
+**Settings → Highlight selection** defaults to two enabled events within eight seconds. Scans that find no qualifying play are saved and reused. To review a recording under new settings, choose **Build new version**. **Remove this version** hides one result and keeps both the scan and any exported MP4. New videos use animated symbol counters that build up as events happen.
 
 ## Build a reel from multiple recordings
 
 1. Open **Reels**. Pick a start date and an optional inclusive end date and choose **Recorded on** or **Imported on**. The dates follow your browser's time zone. Only recordings with completed, exportable highlights contribute clips.
-2. Set the length budget and choose **Branded stinger**, **Crossfade**, **Slide**, or **Hard cut**. Enable **Animated opener** for a title over the first clip. **Animated event counters** shows the detected events as they happen in each play.
+2. Set the length budget and choose **Branded stinger**, **Crossfade**, **Slide**, or **Hard cut**. Enable **Full-screen opening and closing cards** for separate animated title frames. **Animated event counters** shows the detected events as they happen in each play.
 3. Choose **Build reel**. Review the finished reel and its source clips, then select **Download MP4**.
 
 The builder gives different recordings a chance to appear before adding more clips from any one recording. It renders the selected ranges in recording order and keeps the gameplay audio. Daily reels are built on demand.
@@ -50,12 +50,12 @@ New highlight and daily reels carry a small H in the corner. The individual reel
 
 ## Publish to Discord
 
-1. In the WebUI on the Mac or an authenticated phone, open **Publishing**. Paste an incoming Discord channel webhook into the password field. **Check webhook** verifies the destination without sending a message. Save it when ready.
+1. From a full-access WebUI session, open **Publishing**. Paste an incoming Discord channel webhook into the password field. **Check webhook** verifies the destination without sending a message. Save it when ready.
 2. Use **Post to Discord** on an individual highlight or daily reel to share its MP4. The delivery history records the result and links to the message when Discord returns its channel ID.
 3. Set the time, time zone and date basis, then save with **Automatically build and post** enabled. Highlighter builds the reel from analyzed recordings and posts it. **Use a session window** can gather an overnight session such as **21:00–02:00** for a **09:00** post. Use **Build and post latest session** to run the saved session on demand.
 4. Choose **Only include saved players** to filter by HUD tags. Manage the roster in **Settings → THE FINALS integrations**. The finals.id club link opens the club page.
 
-Publishing sends the original MP4 when it fits the selected **Discord upload limit**. A larger reel gets a separate compressed copy. See which copy was sent in **Delivery history** and download the full-quality MP4 from Highlighter.
+Publishing sends the original MP4 when it fits the selected **Discord upload limit**. A larger reel gets a separate compressed copy. If Discord refuses the size, Highlighter retries with a smaller copy from the same reel. See what happened on the reel or in **Delivery history** and download the full-quality MP4 from Highlighter.
 
 See [Discord setup and SwiftBot options](Documentation/Discord.md).
 
@@ -73,7 +73,7 @@ cd ..
 python3 Scripts/xcode.py Highlighter build
 ```
 
-Run the Highlighter scheme from Xcode to use the checkout's `Configuration/local.json`. Click the film icon in the menu bar and choose **Open WebUI** once the server is running. Manage recording folders from **Folders**. Use **Open Configuration** for server settings such as port and storage, then restart the server to apply those changes. The default file stability period is 30 seconds.
+Run the Highlighter scheme from Xcode to use the checkout's `Configuration/local.json`. Click the film icon in the menu bar and choose **Open WebUI** once the server is running. Manage recording folders from **Folders**. Use **Settings** for network access, automatic highlights, folder scan timing and clip destinations. Deployment configuration sets the primary loopback port and storage path.
 
 For headless development, build the **Server** scheme, run `.build/xcode/Build/Products/Debug/highlighter-server` from the checkout, and open http://127.0.0.1:8797.
 

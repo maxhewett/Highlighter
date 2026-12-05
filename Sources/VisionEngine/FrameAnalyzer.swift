@@ -385,6 +385,187 @@ private final class OCRRegionReader {
 }
 
 extension FrameAnalyzer {
+    /// Bounded review of the cyan team's projected payout bar on the sampled Cashout layout.
+    public static func cashoutSequences(source: URL, payouts: [HUDCue], within range: ScanRange) async throws -> [UUID: CashoutSequence] {
+        guard !payouts.isEmpty, let scoreboard = TheFinalsHUDTracker.profile.regions.first(where: {
+            $0.id == TheFinalsHUDTracker.scoreboard
+        }) else { return [:] }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1920, height: 1080)
+        generator.requestedTimeToleranceBefore = CMTime(value: 40, timescale: 1_000)
+        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.usesLanguageCorrection = true
+        var result: [UUID: CashoutSequence] = [:]
+        for payout in payouts.prefix(6) {
+            var samples: [(time: Double, state: CashoutProjection)] = []
+            let start = max(range.start, payout.firstSeen - 37)
+            for time in stride(from: start, to: payout.firstSeen, by: 0.25) {
+                try Task.checkCancellation()
+                if let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)),
+                   let state = projectedCashout(in: frame.image, region: scoreboard) {
+                    samples.append((frame.actualTime.seconds, state))
+                }
+            }
+            guard var sequence = TheFinalsHUDTracker.resolvedCashout(payout: payout.firstSeen, samples: samples) else { continue }
+            let subtitle = TheFinalsHUDTracker.cashoutCommentaryRegion
+            var confirmedCalls: [Double] = []
+            let reviewEnd = min(sequence.contest.start, sequence.projectionStart + 7)
+            for time in stride(from: sequence.projectionStart + 0.5, to: reviewEnd, by: 0.5) {
+                try Task.checkCancellation()
+                guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)),
+                      let image = bannerCrop(frame.image, region: subtitle),
+                      (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { continue }
+                let text = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+                    .filter { $0.confidence >= 0.6 }.map(\.string).joined(separator: " ").uppercased()
+                let lines = text.split { !$0.isLetter }.joined(separator: " ")
+                if ["STEAL A CASHOUT", "STEALS A CASHOUT", "STOLE A CASHOUT"].contains(where: lines.contains),
+                   !["TRYING", "ABOUT TO", "ATTEMPT"].contains(where: lines.contains) {
+                    confirmedCalls.append(frame.actualTime.seconds)
+                    if confirmedCalls.count == 2 {
+                        sequence.teamStealCall = confirmedCalls.first
+                        break
+                    }
+                }
+            }
+            result[payout.id] = sequence
+        }
+        return result
+    }
+
+    private static func projectedCashout(in image: CGImage, region: HUDRegion) -> CashoutProjection? {
+        // Coordinates are in the measured scoreboard crop, scaled to the sample's 1080p pixel grid.
+        let width = 318, height = 260, stride = width * 4
+        let bounds = CGRect(x: Double(image.width) * region.x, y: Double(image.height) * region.y,
+                            width: Double(image.width) * region.width, height: Double(image.height) * region.height).integral
+        guard let crop = image.cropping(to: bounds),
+              let pixels = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride,
+                                     space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let data = pixels.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        pixels.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+        enum Paint: Equatable { case cyan, yellow, orange, other }
+        func paint(at offset: Int) -> Paint {
+            let red = Int(data[offset]), green = Int(data[offset + 1]), blue = Int(data[offset + 2])
+            if blue >= 135, green >= 94, min(green, blue) - red >= 33, blue - green >= 3 { return .cyan }
+            guard red >= 150, green >= 48, red - blue >= 70, green - blue > 15 else { return .other }
+            if red - green <= 61, green >= 112 { return .yellow }
+            return red - green >= 70 ? .orange : .other
+        }
+        var pending = 0
+        var contested = 0
+        var previous: (row: Int, column: Int, state: CashoutProjection)?
+        for row in Swift.stride(from: 42, to: 170, by: 2) {
+            let colors = (0..<width).map { paint(at: row * stride + $0 * 4) }
+            for column in Swift.stride(from: 151, to: 235, by: 2) {
+                let edge = colors[column..<(column + 4)].filter { $0 == .yellow || $0 == .orange }.count
+                guard edge >= 3, colors[(column - 24)..<(column - 3)].filter({ $0 == .cyan }).count >= 15 else { continue }
+                let bar = colors[column..<(column + 26)]
+                let yellow = bar.filter { $0 == .yellow }.count
+                let orange = bar.filter { $0 == .orange }.count
+                guard yellow + orange >= 17, max(yellow, orange) >= 14 else { continue }
+                let state: CashoutProjection = orange > yellow ? .contested : .pending
+                if let previous, row - previous.row <= 4, abs(column - previous.column) <= 8, state == previous.state {
+                    if state == .contested { contested += 1 } else { pending += 1 }
+                }
+                previous = (row, column, state)
+                break
+            }
+        }
+        guard pending + contested > 0 else { return nil }
+        return contested >= pending ? .contested : .pending
+    }
+
+    /// Recheck weak, named action readings immediately before a confirmed cashout using the color center banner.
+    public static func corroborateCashoutLeadIn(source: URL, cues: [HUDCue], within range: ScanRange) async throws -> [HUDCue] {
+        let payouts = cues.filter { $0.kind == .cashoutComplete && $0.suitableForReel }
+        let candidates = cues.indices.filter { index in
+            let cue = cues[index]
+            return cue.isWeakCashoutAction && payouts.contains { (0...8).contains($0.firstSeen - cue.firstSeen) }
+        }
+        guard !candidates.isEmpty, let region = TheFinalsHUDTracker.profile.regions.first(where: {
+            $0.id == TheFinalsHUDTracker.center
+        }) else { return cues }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 2560, height: 1440)
+        generator.requestedTimeToleranceBefore = CMTime(value: 35, timescale: 1_000)
+        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.usesLanguageCorrection = false
+        var revised = cues
+        for index in candidates.prefix(8) {
+            let cue = cues[index]
+            var readings: [String: [(time: Double, evidence: String, confidence: Double)]] = [:]
+            for frameIndex in -6...1 {
+                try Task.checkCancellation()
+                let time = cue.firstSeen + 0.16 * Double(frameIndex)
+                guard time >= range.start, time < range.end,
+                      let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 60_000)),
+                      let image = bannerCrop(frame.image, region: region),
+                      (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { continue }
+                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence >= 0.5 }
+                let words = lines.map(\.string).joined(separator: " ").uppercased().split { !$0.isLetter && !$0.isNumber }
+                let evidence: String
+                let key: String
+                if cue.kind == .elimination, let banner = words.firstIndex(of: "ELIMINATED") {
+                    let target = Array(words.dropFirst(banner + 1).prefix(2))
+                    guard target.first != "BY", let last = target.last, last.count >= 4, last.contains(where: \.isLetter) else { continue }
+                    key = String(last)
+                    evidence = "ELIMINATED " + target.joined(separator: " ")
+                } else if cue.kind == .stealStopped,
+                          words.joined().contains("STOPPEDASTEAL") || words.joined().contains("STEALSTOPPED") {
+                    key = "STEAL STOPPED"
+                    evidence = key
+                } else {
+                    continue
+                }
+                let actual = frame.actualTime.seconds
+                guard let confidence = lines.map(\.confidence).max(), actual.isFinite,
+                      readings[key, default: []].allSatisfy({ abs($0.time - actual) >= 0.08 }) else { continue }
+                readings[key, default: []].append((actual, evidence, Double(confidence)))
+            }
+            // If a second target also has repeated readings, don't assign either to the original weak cue.
+            let supported = readings.values.filter { $0.count >= 2 }
+            guard supported.count == 1, let matches = supported.first, let first = matches.first, let last = matches.last else { continue }
+            let time = min(first.time, cue.firstSeen)
+            let duplicates = revised.contains {
+                $0.id != cue.id && $0.kind == cue.kind && $0.suitableForReel && abs($0.firstSeen - time) <= 1.25
+                    && $0.player?.lowercased() == cue.player?.lowercased()
+            }
+            guard !duplicates else { continue }
+            var recovered = HUDCue(kind: cue.kind, timestamp: time, evidence: first.evidence,
+                                   ocrConfidence: max(cue.ocrConfidence, first.confidence),
+                                   perspective: cue.perspective, deathOverlay: cue.deathOverlay, player: cue.player,
+                                   cashGain: cue.cashGain)
+            recovered.id = cue.id
+            recovered.lastSeen = max(cue.lastSeen, last.time)
+            recovered.samples = matches.count
+            recovered.cashGainObservedAt = cue.cashGainObservedAt
+            recovered.roundSecondsRemaining = cue.roundSecondsRemaining
+            revised[index] = recovered
+        }
+        return revised.sorted { $0.firstSeen < $1.firstSeen }
+    }
+
+    private static func bannerCrop(_ image: CGImage, region: HUDRegion) -> CGImage? {
+        let width = Double(image.width), height = Double(image.height)
+        let bounds = CGRect(x: width * region.x, y: height * region.y,
+                            width: width * region.width, height: height * region.height).integral
+        guard let crop = image.cropping(to: bounds),
+              let context = CGContext(data: nil, width: crop.width * 2, height: crop.height * 2, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        return context.makeImage()
+    }
+
     /// Inspect retained objective cues only. Weak or inconsistent readings leave the report's clock empty.
     public static func roundClocks(source: URL, cues: [HUDCue], within range: ScanRange) async throws -> [UUID: Int] {
         guard !cues.isEmpty else { return [:] }

@@ -27,6 +27,51 @@ public struct HUDTextLine: Sendable {
     }
 }
 
+public enum CashoutProjection: Sendable, Equatable {
+    case pending, contested
+}
+
+extension TheFinalsHUDTracker {
+    /// Observed on the supplied 1080p Cashout sample. This subtitle crop is experimental.
+    public static let cashoutCommentaryRegion = HUDRegion(id: "cashout-commentary", x: 0.28, y: 0.85,
+                                                          width: 0.52, height: 0.047)
+
+    public static func resolvedCashout(payout: Double, samples: [(time: Double, state: CashoutProjection)]) -> CashoutSequence? {
+        let before = samples.filter { $0.time.isFinite && $0.time < payout }.sorted { $0.time < $1.time }
+        guard let last = before.last, last.state == .pending, payout - last.time <= 2 else { return nil }
+        var projectionStart = last.time
+        for sample in before.dropLast().reversed() {
+            guard projectionStart - sample.time <= 2.25 else { break }
+            projectionStart = sample.time
+        }
+        var contestStart: Double?
+        var lastContest: Double?
+        var pendingStart: Double?
+        var confirmed: ScanRange?
+        for sample in before where sample.time >= projectionStart {
+            switch sample.state {
+            case .contested:
+                if contestStart == nil { contestStart = sample.time }
+                lastContest = sample.time
+                pendingStart = nil
+            case .pending:
+                guard let start = contestStart, let lastContest else { continue }
+                if let cleared = pendingStart, sample.time - cleared >= 0.2 {
+                    if lastContest - start >= 0.75, cleared - lastContest <= 1.5 {
+                        confirmed = ScanRange(start: start, end: cleared)
+                    }
+                    contestStart = nil
+                    pendingStart = nil
+                } else if pendingStart == nil {
+                    pendingStart = sample.time
+                }
+            }
+        }
+        guard contestStart == nil, let confirmed, (0...8).contains(payout - confirmed.end) else { return nil }
+        return CashoutSequence(projectionStart: projectionStart, contest: confirmed)
+    }
+}
+
 public struct TheFinalsHUDTracker: Sendable {
     public static let center = "center-banner"
     public static let death = "death-card-heading"

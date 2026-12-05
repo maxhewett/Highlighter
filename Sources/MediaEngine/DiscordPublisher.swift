@@ -23,6 +23,7 @@ public actor DiscordPublisher {
         var schedule = DiscordSchedule()
         var webhook: String?
         var enabledSince = Date.distantFuture
+        var acceptedFallbackMB: Int?
     }
 
     private let store: LibraryStore
@@ -35,6 +36,9 @@ public actor DiscordPublisher {
     private var waiting: String?
     private var lastScheduleCheck = Date.distantPast
     private var ticking = false
+    private var problem: String?
+    private var lastCheckedAt: Date?
+    private var preparingDelivery: String?
 
     public init(store: LibraryStore, storage: URL, webRoot: URL, sharedOutputs: ClipOutputs? = nil,
                 transport: DiscordTransport = .live) {
@@ -48,25 +52,37 @@ public actor DiscordPublisher {
         self.transport = transport
     }
 
-    public func status(now: Date = Date()) async throws -> DiscordStatus {
+    public func status(now: Date = Date(), reelID: UUID? = nil) async throws -> DiscordStatus {
         let settings = try preferences()
-        let deliveries = try await store.discordDeliveries()
+        let deliveries: [DiscordDelivery]
+        if let reelID {
+            let destination = try endpoint()?.destination
+            deliveries = try await store.discordDeliveries(for: reelID).filter { $0.webhookID == destination }
+        } else {
+            deliveries = try await store.discordDeliveries()
+        }
         var builds: [DiscordBuildStatus] = []
-        for delivery in deliveries where delivery.scheduled && [.queued, .failed].contains(delivery.state) {
+        for delivery in deliveries where [.queued, .failed].contains(delivery.state) {
             if let job = try await store.job(delivery.reelID) { builds.append(DiscordBuildStatus(job)) }
         }
         let nextPost = settings.schedule.nextPost(after: now)
         let next = nextPost.flatMap { settings.schedule.session(forPostingOn: $0) }
         let latest = settings.schedule.latestCompletedSession(at: now)
-        return DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: nextPost,
+        var status = DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: nextPost,
                              waiting: settings.schedule.enabled ? waiting : nil, deliveries: deliveries,
                              latestSession: latest.map { DiscordSessionWindow(day: $0.day, window: $0.window) },
                              nextSession: next.map { DiscordSessionWindow(day: $0.day, window: $0.window) }, builds: builds)
+        status.problem = problem
+        status.lastCheckedAt = lastCheckedAt
+        status.preparingDelivery = preparingDelivery
+        status.effectiveUploadLimitMB = settings.acceptedFallbackMB
+        return status
     }
 
     public func update(_ change: DiscordSettingsUpdate, now: Date = Date()) async throws -> DiscordStatus {
         guard privateStorage else { throw PlatformError.invalid("Keep Discord settings in storage outside the public WebUI directory.") }
         var settings = try preferences()
+        let previousWebhook = settings.webhook
         var schedule = change.schedule
         if change.keepRoster == true {
             schedule.players = settings.schedule.players
@@ -82,6 +98,9 @@ public actor DiscordPublisher {
         }
         guard !schedule.enabled || settings.webhook != nil else {
             throw PlatformError.invalid("Connect a Discord webhook before enabling automatic posts.")
+        }
+        if previousWebhook != settings.webhook || schedule.configuredUploadLimitMB != settings.schedule.configuredUploadLimitMB {
+            settings.acceptedFallbackMB = nil
         }
         if schedule.enabled, !settings.schedule.enabled || schedule.time != settings.schedule.time ||
             schedule.timeZone != settings.schedule.timeZone || schedule.dateBasis != settings.schedule.dateBasis ||
@@ -154,7 +173,7 @@ public actor DiscordPublisher {
         let data: Data
         let response: HTTPURLResponse
         do {
-            (data, response) = try await transport.send(webhook.connectionRequest, Data())
+            (data, response) = try await transport.send(webhook.connectionRequest, nil)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -177,19 +196,50 @@ public actor DiscordPublisher {
             }
             try await store.retry(job.id)
         }
+        let recoveryLimit = try legacyRecoveryLimit(for: delivery)
         delivery.state = .queued
         delivery.detail = nil
         delivery.retryAfter = nil
         delivery.attempts = 0
+        delivery.fallbackLimitMB = recoveryLimit
         if delivery.scheduled { delivery.requestedManually = true }
         try await store.updateDiscordDelivery(delivery)
         return delivery
+    }
+
+    private func legacyRecoveryLimit(for delivery: DiscordDelivery) throws -> Int? {
+        // Version 1.0.4 stored a single size rejection with the actual rejected file size.
+        guard delivery.detail?.hasPrefix("Discord rejected the attachment size.") == true,
+              let bytes = delivery.attachmentBytes else { return nil }
+        let settings = try preferences()
+        let configured = settings.schedule.configuredUploadLimitMB
+        let limit = min(configured, settings.acceptedFallbackMB ?? configured)
+        guard DiscordSchedule.attachmentBudget(limitMB: limit) >= bytes else { return nil }
+        return smallerUploadLimit(than: limit, forAttachmentOf: bytes)
+    }
+
+    private func smallerUploadLimit(than limit: Int, forAttachmentOf bytes: Int) -> Int? {
+        [500, 250, 100, 50, 20, 10, 5].first {
+            $0 < limit && DiscordSchedule.attachmentBudget(limitMB: $0) < bytes
+        }
     }
 
     public func tick(now: Date = Date()) async throws {
         guard !ticking else { return }
         ticking = true
         defer { ticking = false }
+        lastCheckedAt = now
+        do {
+            try await advance(now: now)
+            problem = nil
+        } catch {
+            try Task.checkCancellation()
+            problem = error.localizedDescription
+            throw error
+        }
+    }
+
+    private func advance(now: Date) async throws {
         let settings = try preferences()
         guard let webhook = try settings.webhook.map(DiscordWebhook.init) else { return }
         if now.timeIntervalSince(lastScheduleCheck) >= 15 {
@@ -207,11 +257,16 @@ public actor DiscordPublisher {
                 try await deliver(delivery, reel: reel, now: now)
                 break
             }
-            guard let job = try await store.job(delivery.reelID) else { continue }
+            guard let job = try await store.job(delivery.reelID) else {
+                try await finish(delivery, state: .failed, detail: "The reel job is missing. Build the reel again and post the new result.")
+                continue
+            }
             if job.reelRemovedAt != nil {
                 try await finish(delivery, state: .failed, detail: "This reel was removed from Highlights.")
             } else if job.state == .failed || job.state == .cancelled {
                 try await finish(delivery, state: .failed, detail: job.error ?? "The reel build did not finish.")
+            } else if job.state == .completed {
+                try await finish(delivery, state: .failed, detail: "The finished job has no reel to post.")
             }
         }
     }
@@ -287,21 +342,35 @@ public actor DiscordPublisher {
     }
 
     private func deliver(_ pending: DiscordDelivery, reel: DiscordReel, now: Date) async throws {
-        let destination = storage.appendingPathComponent("temporary").appendingPathComponent("discord-\(pending.reelID.uuidString).mp4")
-        defer { try? FileManager.default.removeItem(at: destination) }
+        let staging = storage.appendingPathComponent("temporary")
+        let stem = "discord-\(UUID().uuidString)"
+        let destination = staging.appendingPathComponent(stem + ".mp4")
+        let multipart = staging.appendingPathComponent(stem + ".upload")
+        defer {
+            preparingDelivery = nil
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.removeItem(at: multipart)
+        }
+        preparingDelivery = pending.id
         let request: URLRequest
-        let body: Data
         let attachmentBytes: Int
         let attachmentCompressed: Bool
+        let configuredLimit: Int
+        let limitMB: Int
         do {
-            let budget = try preferences().schedule.attachmentBudget
+            let settings = try preferences()
+            configuredLimit = settings.schedule.configuredUploadLimitMB
+            limitMB = min(configuredLimit, settings.acceptedFallbackMB ?? configuredLimit, pending.fallbackLimitMB ?? configuredLimit)
+            let budget = DiscordSchedule.attachmentBudget(limitMB: limitMB)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
             let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact,
                                                                   destination: destination, maxBytes: budget)
-            let settings = try preferences()
+            let current = try preferences()
             guard let webhook = try endpoint(), webhook.destination == pending.webhookID,
-                  canSend(pending, schedule: settings.schedule), settings.schedule.attachmentBudget == budget else { return }
-            (request, body) = try DiscordPost.makeRequest(webhook: webhook, source: attachment, reel: reel, maxBytes: budget)
+                  canSend(pending, schedule: current.schedule), current.schedule.configuredUploadLimitMB == configuredLimit else { return }
+            request = try DiscordPost.makeRequest(webhook: webhook, source: attachment, reel: reel, maxBytes: budget,
+                                                  multipart: multipart)
             attachmentBytes = try attachment.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             attachmentCompressed = attachment != source
         } catch {
@@ -316,12 +385,13 @@ public actor DiscordPublisher {
         delivery.attempts += 1
         delivery.attachmentBytes = attachmentBytes
         delivery.attachmentCompressed = attachmentCompressed
-        delivery.detail = nil
+        delivery.detail = pending.fallbackLimitMB.map { "Retrying with a \($0) MB limit after Discord rejected the larger upload." }
+        preparingDelivery = nil
         try await store.updateDiscordDelivery(delivery)
 
         let outcome: DiscordPost
         do {
-            let (data, response) = try await transport.send(request, body)
+            let (data, response) = try await transport.send(request, multipart)
             outcome = try DiscordPost.confirmed(data: data, response: response)
         } catch DiscordSendError.rateLimit(let delay) {
             if delivery.attempts < 5 {
@@ -331,6 +401,17 @@ public actor DiscordPublisher {
                 try await store.updateDiscordDelivery(delivery)
             } else {
                 try await finish(delivery, state: .failed, detail: "Discord repeatedly rate limited this post.")
+            }
+            return
+        } catch DiscordSendError.attachmentTooLarge {
+            if let lower = smallerUploadLimit(than: limitMB, forAttachmentOf: attachmentBytes) {
+                delivery.state = .queued
+                delivery.fallbackLimitMB = lower
+                delivery.retryAfter = nil
+                delivery.detail = "Discord rejected the attachment size. Preparing a smaller copy at \(lower) MB."
+                try await store.updateDiscordDelivery(delivery)
+            } else {
+                try await finish(delivery, state: .failed, detail: "Discord rejected the attachment even at this size. Try a shorter reel or check the webhook’s channel.")
             }
             return
         } catch DiscordSendError.rejected(let detail) {
@@ -344,6 +425,14 @@ public actor DiscordPublisher {
         delivery.messageURL = outcome.messageURL
         delivery.postedAt = Date()
         try await finish(delivery, state: .posted, detail: nil)
+        if delivery.fallbackLimitMB != nil {
+            var settings = try preferences()
+            if settings.schedule.configuredUploadLimitMB == configuredLimit, try endpoint()?.destination == delivery.webhookID {
+                settings.acceptedFallbackMB = limitMB
+                try writePreferences(settings)
+                cached = settings
+            }
+        }
     }
 
     private func finish(_ input: DiscordDelivery, state: DiscordDeliveryState, detail: String?) async throws {

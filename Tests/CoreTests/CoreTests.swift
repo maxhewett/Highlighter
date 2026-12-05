@@ -96,12 +96,19 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
         generator.maximumSize = CGSize(width: 64, height: 36)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let first = try await generator.image(at: CMTime(value: 15, timescale: 30)).image
-        let second = try await generator.image(at: CMTime(value: 63, timescale: 30)).image
+        let offset = options.title == nil ? 0 : DailyMontageRequest.openingSeconds
+        let first = try await generator.image(at: CMTime(seconds: offset + 0.5, preferredTimescale: 600)).image
+        let second = try await generator.image(at: CMTime(seconds: offset + 2.1, preferredTimescale: 600)).image
         let red = try centerPixel(first)
         let green = try centerPixel(second)
         #expect(red[0] > 160 && red[1] < 80 && red[2] < 80, "\(transition): first clip should still be red")
         #expect(green[0] < 80 && green[1] > 160 && green[2] < 80, "\(transition): second clip should still be green")
+        if options.title != nil {
+            let opening = try await generator.image(at: CMTime(value: 15, timescale: 30)).image
+            let closing = try await generator.image(at: CMTime(seconds: artifact.duration - 0.3, preferredTimescale: 600)).image
+            #expect(try centerPixel(opening) != red)
+            #expect(try centerPixel(closing) != green)
+        }
     }
 }
 

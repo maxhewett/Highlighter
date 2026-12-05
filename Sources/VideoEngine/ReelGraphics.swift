@@ -25,6 +25,65 @@ enum ReelGraphics {
     private static let accent = CGColor(red: 0.95, green: 0.12, blue: 0.26, alpha: 1)
     private static let charcoal = CGColor(red: 0.065, green: 0.055, blue: 0.065, alpha: 1)
 
+    enum CardRole { case opening, closing }
+
+    private static func texture(_ name: String, theme: ReelTheme) -> CGImage? {
+        loadImage(theme.artwork?.deletingLastPathComponent().appendingPathComponent(name + ".png"), maxPixels: 1920)
+    }
+
+    static func addMotionCard(_ title: String, subtitle: String, to parent: CALayer, canvas: CGSize,
+                              begin: Double, duration: Double, role: CardRole, theme: ReelTheme) {
+        let unit = canvas.width / 1920
+        let card = CALayer()
+        card.frame = CGRect(origin: .zero, size: canvas)
+        card.backgroundColor = charcoal
+        card.contents = texture(role == .opening ? "opening-grid" : "closing-reticle", theme: theme)
+        card.contentsGravity = .resizeAspectFill
+        card.opacity = 0
+        card.masksToBounds = true
+        parent.addSublayer(card)
+        let height = canvas.height
+        let edge = canvas.width
+
+        for (offset, width, transparency) in [(0.0, 340.0, 0.92), (365.0, 82.0, 0.60), (470.0, 14.0, 0.95)] {
+            let band = CAShapeLayer()
+            let x = edge * 0.65 + offset * unit
+            band.frame = card.bounds
+            band.path = polygon([CGPoint(x: x - 490 * unit, y: 0), CGPoint(x: x + (width - 490) * unit, y: 0),
+                                 CGPoint(x: x + width * unit, y: height), CGPoint(x: x, y: height)])
+            band.fillColor = accent.copy(alpha: transparency)
+            card.addSublayer(band)
+            band.add(animation("transform.translation.x", values: [edge * 0.65, 0, -36 * unit, -edge * 0.75],
+                               keys: [0, 0.32, 0.84, 1], begin: begin, duration: duration), forKey: "travel")
+        }
+
+        let panel = CALayer()
+        panel.frame = CGRect(x: 116 * unit, y: 180 * unit, width: 1200 * unit, height: 560 * unit)
+        card.addSublayer(panel)
+        let logo = CALayer()
+        logo.frame = CGRect(x: 0, y: 368 * unit, width: 415 * unit, height: 100 * unit)
+        if let image = loadImage(theme.logo, maxPixels: 960) ?? loadImage(theme.wordmark, maxPixels: 960) {
+            logo.contents = image
+            logo.contentsGravity = .resizeAspect
+        } else {
+            logo.contents = textImage("HIGHLIGHTER", pointSize: 69 * unit, size: logo.frame.size)
+        }
+        panel.addSublayer(logo)
+        let rule = CALayer()
+        rule.frame = CGRect(x: 0, y: 313 * unit, width: 156 * unit, height: 8 * unit)
+        rule.backgroundColor = accent
+        panel.addSublayer(rule)
+        addText(title.uppercased(), to: panel, x: 0, y: 142, width: 1190, height: 151,
+                size: role == .opening ? 114 : 92, unit: unit)
+        if !subtitle.isEmpty {
+            addText(subtitle.uppercased(), to: panel, x: 0, y: 60, width: 1090, height: 66, size: 42, unit: unit)
+        }
+        panel.add(animation("transform.translation.x", values: [-85 * unit, 0, 11 * unit, 45 * unit],
+                            keys: [0, 0.25, 0.85, 1], begin: begin, duration: duration), forKey: "travel")
+        card.add(animation("opacity", values: [1, 1, 1, 0], keys: [0, 0.24, 0.94, 1],
+                           begin: begin, duration: duration), forKey: "visibility")
+    }
+
     static func addReelOpener(_ identity: ReelIdentity, to parent: CALayer, canvas: CGSize, duration: Double, theme: ReelTheme) {
         guard duration > 0 else { return }
         let unit = canvas.width / 1920
@@ -84,7 +143,7 @@ enum ReelGraphics {
 
     static func addStingers(to parent: CALayer, canvas: CGSize, ranges: [CMTimeRange], theme: ReelTheme) {
         guard !ranges.isEmpty else { return }
-        let picture = loadImage(theme.artwork, maxPixels: 1920)
+        let picture = texture("impact-halftone", theme: theme) ?? loadImage(theme.artwork, maxPixels: 1920)
         let logo = loadImage(theme.logo, maxPixels: 960) ?? loadImage(theme.wordmark, maxPixels: 960)
         let scale = canvas.width / 1920
         let wordmark = logo == nil ? textImage("HIGHLIGHTER", pointSize: 76 * scale,
@@ -292,7 +351,8 @@ enum ReelGraphics {
             : CGRect(x: 70 * unit, y: canvas.height * 0.22, width: 1020 * unit, height: 142 * unit)
         layer.opacity = 0
         if fullFrame {
-            addPlayBackdrop(to: layer, canvas: canvas, unit: unit, begin: begin, duration: duration)
+            addPlayBackdrop(to: layer, canvas: canvas, unit: unit, begin: begin, duration: duration,
+                            artwork: texture(caption.kind.isObjective ? "objective-hatch" : "closing-reticle", theme: theme))
             if let logo = loadImage(theme.logo, maxPixels: 600) ?? loadImage(theme.wordmark, maxPixels: 600) {
                 let mark = CALayer()
                 mark.frame = CGRect(x: 126 * unit, y: 855 * unit, width: 232 * unit, height: 45 * unit)
@@ -304,7 +364,17 @@ enum ReelGraphics {
                 addText(title.uppercased(), to: layer, x: 126, y: 799, width: 1060, height: 42, size: 34, unit: unit)
             }
 
-            if let player = caption.player {
+            if caption.kind.isObjective, let story = caption.story {
+                let phrases = [" against ", " just before ", " before ", " with "]
+                if let split = phrases.compactMap({ story.title.range(of: $0) }).first {
+                    let action = String(story.title[..<split.lowerBound]).uppercased()
+                    let outcome = story.title[split.lowerBound...].trimmingCharacters(in: .whitespaces).uppercased()
+                    addText(action, to: layer, x: 122, y: 490, width: 1490, height: 165, size: 118, unit: unit)
+                    addText(outcome, to: layer, x: 126, y: 416, width: 1370, height: 76, size: 60, unit: unit)
+                } else {
+                    addText(story.title.uppercased(), to: layer, x: 122, y: 414, width: 1510, height: 210, size: 132, unit: unit)
+                }
+            } else if let player = caption.player {
                 addText([view, headline].compactMap { $0 }.joined(separator: "  /  "), to: layer,
                         x: 122, y: 629, width: 1200, height: 69, size: 51, unit: unit)
                 addText(player.uppercased(), to: layer,
@@ -339,7 +409,9 @@ enum ReelGraphics {
             strike.fillColor = accent
             layer.addSublayer(strike)
             let subheading = [view, title?.uppercased() ?? headline].compactMap { $0 }.joined(separator: "  /  ")
-            if let player = caption.player {
+            if caption.cashoutSequence != nil, let story = caption.story {
+                addText(story.title.uppercased(), to: layer, x: 58, y: 40, width: 900, height: 65, size: 48, unit: unit)
+            } else if let player = caption.player {
                 addText(subheading, to: layer, x: 60, y: 92, width: 482, height: 36, size: 28, unit: unit)
                 addText(player.uppercased(), to: layer, x: 57, y: 33, width: 475, height: 62, size: 58, unit: unit)
             } else {
@@ -352,7 +424,9 @@ enum ReelGraphics {
                 addText(rank, to: layer, x: 60, y: 3, width: 490, height: 29, size: 25, unit: unit)
             }
             let compact = metrics.count > 3 ? metrics.filter { $0.icon != .squad } : metrics
-            addMetrics(compact, to: layer, at: CGPoint(x: 545, y: 47), unit: unit, compact: true)
+            if caption.cashoutSequence == nil || caption.story == nil {
+                addMetrics(compact, to: layer, at: CGPoint(x: 545, y: 47), unit: unit, compact: true)
+            }
             layer.add(animation("transform.translation.x", values: [-65 * unit, 0, 0, 38 * unit],
                                 keys: [0, 0.19, 0.76, 1], begin: begin, duration: duration), forKey: "travel")
         }
@@ -404,7 +478,15 @@ enum ReelGraphics {
         return parts.joined(separator: "  /  ")
     }
 
-    private static func addPlayBackdrop(to layer: CALayer, canvas: CGSize, unit: CGFloat, begin: Double, duration: Double) {
+    private static func addPlayBackdrop(to layer: CALayer, canvas: CGSize, unit: CGFloat, begin: Double,
+                                        duration: Double, artwork: CGImage?) {
+        if let artwork {
+            let texture = CALayer()
+            texture.frame = layer.bounds
+            texture.contents = artwork
+            texture.contentsGravity = .resizeAspectFill
+            layer.addSublayer(texture)
+        }
         let shade = CAGradientLayer()
         shade.frame = layer.bounds
         shade.startPoint = CGPoint(x: 0, y: 0.42)
@@ -551,6 +633,15 @@ enum ReelGraphics {
         underline.backgroundColor = accent
         panel.addSublayer(underline)
         parent.addSublayer(panel)
+
+        let version = CALayer()
+        version.frame = CGRect(x: panel.frame.minX, y: panel.frame.minY - 21 * scale, width: side, height: 17 * scale)
+        version.backgroundColor = charcoal.copy(alpha: 0.55)
+        version.cornerRadius = 4 * scale
+        version.opacity = 0.72
+        version.contents = textImage("v\(HighlighterVersion.current)", pointSize: 12 * scale,
+                                     size: version.bounds.size, centered: true)
+        parent.addSublayer(version)
     }
 
     private static func polygon(_ points: [CGPoint]) -> CGPath {

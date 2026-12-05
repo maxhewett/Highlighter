@@ -24,6 +24,14 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
   ).sort((a, b) => filters.sort === 'duration' ? (b.metadata?.duration ?? 0) - (a.metadata?.duration ?? 0) :
     filters.sort === 'oldest' ? a.recordedAt.localeCompare(b.recordedAt) : b.recordedAt.localeCompare(a.recordedAt));
   const optionCount = Number(filters.ready) + Number(Boolean(filters.folder)) + Number(filters.sort !== 'newest');
+  const options = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function close(event: PointerEvent) {
+      if (options.current && !options.current.contains(event.target as Node)) options.current.open = false;
+    }
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
   function update(changes: Partial<Filters>) { setFilters({...filters, ...changes}); }
 
   return <>
@@ -32,7 +40,11 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
         onChange={event => update({query: event.target.value})} placeholder="Search recordings" aria-label="Search recordings"/></label>
       <button className="secondary-button library-favorites" aria-pressed={filters.favorite} type="button"
         onClick={() => update({favorite: !filters.favorite})}><Star size={16} fill={filters.favorite ? 'currentColor' : 'none'}/> Favorites</button>
-      <details className="library-options">
+      <details className="library-options" ref={options} onKeyDown={event => {
+        if (event.key !== 'Escape' || !options.current?.open) return;
+        options.current.open = false;
+        options.current.querySelector('summary')?.focus();
+      }}>
         <summary className="secondary-button"><SlidersHorizontal size={16}/> Filters{optionCount > 0 && ` (${optionCount})`}</summary>
         <div className="filter-menu">
           <label><span><ArrowDown size={14}/> Sort by</span>

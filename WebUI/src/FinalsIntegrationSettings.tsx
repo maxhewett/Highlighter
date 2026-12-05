@@ -13,7 +13,7 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
     {canManage && <RosterSettings/>}
     <ProviderKeySettings name="finals.id" route="settings/finals-id" keyURL="https://finals.id/account/api" canManage={canManage} check/>
     <ProviderKeySettings name="Arenyze" route="settings/arenyze" keyURL="https://docs.arenyze.com/authentication" canManage={canManage}/>
-    {!canManage && <p>Open Settings on the server Mac or sign in over HTTPS to manage players and API keys.</p>}
+    {!canManage && <p>Use a full-access Highlighter address to manage players and API keys.</p>}
   </section>;
 }
 

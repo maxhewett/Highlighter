@@ -26,6 +26,8 @@ enum MontageClock {
 }
 
 public struct DailyMontageRequest: Codable, Sendable, Equatable {
+    public static let openingSeconds = 1.25
+    public static let closingSeconds = 0.70
     public let day: String
     public let throughDay: String?
     public let fromTime: String?

@@ -21,7 +21,8 @@
 - [x] F10 Add and pause watch folders in the WebUI, with per-folder scan status and settings that survive a restart.
 - [x] F11 Simplify the playback workspace and provide phone navigation without a fixed sidebar.
 - [x] F12 Persist per-folder controls for including subfolders and skip Highlighter exports during discovery.
-- [x] F13 Enable, disable, and discover local network access from the Highlighter menu.
+- [x] F13 Enable, disable, and discover local network access in the WebUI, with a shortcut and link in the Highlighter menu.
+- [x] F14 Configure scan frequency, file stability and automatic highlights in the WebUI.
 
 ## M2 — Calibrated detection proof of concept
 - [x] D01 Standalone sequential frame sampler with configurable OCR regions and JSON metrics.
@@ -31,6 +32,9 @@
 - [ ] D05 Detailed candidate scan, precision/recall benchmark and regression corpus.
 - [x] D06 Repeated first-person and spectator handle reads, and corroborating team cash changes for the sampled cyan Cashout HUD.
 - [ ] D07 Validate completed steal and stopped-steal cues with annotated footage across HUD layouts.
+- [x] D08 Detect the contested projected payout on the supplied cyan-team Cashout sample and corroborate its earlier team steal with subtitles.
+- [x] D09 Compare the contested-payout rule against ordinary payouts and successful ownership transfers in other recordings.
+- [ ] D10 Validate projected payouts from a zero balance and short contest flashes against additional reviewed matches.
 
 ## M3 — Highlights
 - [x] H01 Deterministic tested scoring/grouping/boundary primitives.
@@ -51,6 +55,11 @@
 - [x] H16 Group consecutive eliminations from the same view and require elimination evidence for team-wipe highlights.
 - [x] H17 Configure the event types, minimum count and time window for a qualifying play in the WebUI.
 - [x] H18 Reuse saved scans that yielded no qualifying play and allow completed results to be removed from Highlights and rebuilt.
+- [x] H19 Show saved versions alongside the highlighted video. Rebuild using the selected scan and show which version was retained.
+- [x] H20 Use relative audio around play boundaries and protect more lead-in and aftermath in daily objective clips.
+- [x] H21 Build play titles from corroborated HUD actions, camera identity and round-clock evidence.
+- [x] H22 Preserve the lead-up through payout for a contested Cashout sequence and title the defense when the camera and elimination evidence agree.
+- [x] H23 Delete a highlight directly, reprocess its saved scan, and manage persistent recording skips from Settings.
 
 ## M4 — Exports and montages
 - [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.
@@ -80,6 +89,11 @@
 - [x] E22 Schedule a Discord reel for a custom session that can run past midnight.
 - [x] E23 Show the next and latest completed sessions, build progress, and delivery history in Publishing. Allow a one-off build and post from the saved schedule.
 - [x] E24 Preserve the original MP4 when it fits the Discord upload limit. Choose the upload limit in Publishing and verify the size and duration of any compressed copy.
+- [x] E25 Retry confirmed Discord size rejections without rerendering the reel. Show upload errors and retry on the reel itself.
+- [x] E26 Show the latest Discord session’s status and recovery action together. Recover confirmed size failures saved by version 1.0.4 using the existing reel.
+- [x] E26 Add separate full-screen daily title and closing cards, locally drawn motion textures, and a shared list of scheduled and manual reel versions.
+- [x] E27 Recount overlay events after trims and transition overlaps. Merge repeated sightings of the same named elimination banner when rebuilding from a saved scan.
+- [x] E28 Give saved reels and new builds separate views. Keep a reel’s preview independent of date filters and show its queue, progress, and recovery actions in context.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
@@ -93,6 +107,7 @@
 - [x] U03e Reuse the saved player roster for match and rank lookups and reel filters.
 - [x] U03f Save and check an owner-managed finals.id API key and use the documented match and rank endpoints.
 - [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
+- [x] U01e Offer full WebUI settings on trusted routed private networks and apply network listener changes from the WebUI.
 - [ ] U04 Investigate synchronized multi-perspective edits.
 
 Checkboxes mean implementation and relevant verification completed; partial work remains unchecked. See Verification.md for evidence and limits.

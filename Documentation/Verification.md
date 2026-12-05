@@ -226,6 +226,55 @@ A stored 90-second 1080p daily reel used for the upload check was 121,094,703 by
 
 All 45 tests in the Server scheme passed in its Debug test configuration. The WebUI, Release MediaAnalyzer and Release Highlighter app built successfully. The packaged and extracted Apple silicon app and server passed signature verification. The extracted app reported version 1.0.4 and served the Discord status endpoint and updated Publishing assets from an isolated library.
 
+## Routed settings, Discord retries and motion preview (2026-12-05)
+
+The local preview exposed full management from a test listener on `10.0.0.206` to a host on `192.168.2.8`. An isolated test changed recording settings from the network listener and verified that loopback saw the same values. The test then changed the listener port and disabled network access from the network listener itself. Loopback remained available and cross-origin writes failed. The browser showed network settings, recording processing, delivery controls, and saved highlight and daily reel versions.
+
+The installed 1.0.4 server's delivery history showed confirmed size rejections for one manual and one scheduled reel, both approximately 88 MB. The new test sent a synthetic MP4 to a simulated webhook, observed a size rejection, then sent a smaller copy from the same saved reel and remembered the successful limit. No live post was sent during verification.
+
+A 24.47-second MP4 rendered three excerpts from a saved montage at 1920×1080 with one audio track. Checked frames showed the full-screen title card, red halftone stinger, gameplay with its corner mark, and full-screen closing card. The WebUI, Server tests and both native builds passed. The preview app and four original raster textures were packaged separately.
+
+The corrected 42.17-second preview used the same three source plays and retained the complete elimination sequence in the final play. Frame checks showed the repeated RETERN banner holding at one elimination. The final play had a multikill card and its counter advanced from one to two. The Server suite passed 49 tests, including duplicate-banner handling in a saved scan and overlay counts after trims and transitions.
+
+## Contextual cashout edit and title (2026-12-05)
+
+An isolated copy of the sample library rebuilt the `Stopped a steal` recording from its saved analysis with the default two-event threshold. Color frames corroborated the weak named elimination before the cashout. Both the individual and daily builds kept source time 19.38–40.67 and titled the play “JONWATSO gets an elimination before the cashout.” The daily render was 23.27 seconds at 1920×1080 with one audio track. Rendered frames showed the approach, gunfight, payout, and qualification screen. The WebUI and both native builds passed, along with all 51 tests.
+
+Rebuilding the same sample with the contested-cashout tracker detected the cyan projected payout at source time 5.00 seconds, the earlier steal announcement at 7.48 seconds, and the contest interval at 23.50–29.75 seconds. The known payout began at 33.85 seconds. The individual and daily exports both used source time 0.00–40.67 and the title “JONWATSO defends the cashout against a late steal.” The 42.63-second daily export retained the early firefight, announcer subtitle, later contest, payout, and qualification. Its title card occupied separate opening frames. The WebUI and native builds passed, along with all 53 tests.
+
+### Cross-recording cashout audit
+
+Ran the current cashout review on retained cues from two local recordings and three additional recordings on the server. Compared the results with original scoreboard and gameplay frames, and ran fresh local scans of three short windows where the saved server report lacked a cash gain. The server was used for read-only access.
+
+| Source window | Manually reviewed HUD evidence | Current review |
+| --- | --- | --- |
+| Local defense, 0:23–0:34 | Cyan projection changes to orange, returns to yellow, and pays out | Defense detected again |
+| Server match A, 0:24, 3:18, and 5:59 | Three ordinary cyan payouts of $8,000, $12,000, and $18,000. The first two include an active opponent cashout and scoreboard reordering | All three qualified for color review. Zero defense tags |
+| Server match A, 10:19–11:16 | Projection switches from cyan to pink and then back to cyan at 10:38. The team subsequently banks $25,000 | The saved successful-steal cue at 10:38 retained “Cashout changes hands” in the planner. The payout lacked a verified balance increase in both automated scans |
+| Server match B, 14:44–14:55 | Cyan has $0 when its short projected bar briefly flashes orange/red around 14:45.5. It returns to yellow and the team banks $10,000 around 14:50 | The fresh scan confirms the $10,000 gain. No defense tag. The short bar begins at the badge without the cyan balance bar required by the experimental rule |
+| Server match C, 4:42–4:56 | The contested pink projection moves to cyan, which subsequently banks $10,000 | The payout lacked a verified balance increase in both automated scans |
+| Local short clip, 0:00–0:04 | The payout appears at the opening cut with limited visible lead-in | Insufficient context for defense review |
+
+The thresholds were kept at their existing values. This spot check found zero false defense claims among the three eligible ordinary payouts. It also exposed coverage gaps for payouts from a $0 balance and very brief contest flashes. The sample is too small for a precision or recall estimate.
+
+## Publishing recovery and WebUI polish (2026-12-05)
+
+The installed 1.0.4 library contained one successful post and two completed daily reels that Discord rejected for attachment size. The scheduled attempt sent 88,342,891 bytes and the manual attempt sent 88,777,268 bytes. The saved limit was 100 MB. Discord’s webhook metadata check confirmed the saved destination. No live post was sent during this check.
+
+The native recovery test exercised both a new size rejection and a saved 1.0.4 failure against a simulated webhook. The legacy test modeled an 88 MB attachment sent with a 100 MB limit. The retry used a 50 MB budget and uploaded a smaller copy from the existing reel in one attempt. The overnight test still built and posted automatically to its simulated destination. An isolated browser fixture displayed the original error and attempted size, then moved the latest session to “Smaller upload queued” when the retry button was clicked. Publishing and Library fit a 390-pixel viewport, and Escape closed the Library filter with focus returned to its control.
+
+The WebUI build and all 53 Server scheme tests passed. The ad hoc signature verified after extraction, and the packaged arm64 server served the bundled WebUI and the Publishing API with an empty test library.
+
+## Signed 1.0.5 server upgrade (2026-12-05)
+
+Xcode signed the `com.maxhewett.highlighter` app and its embedded server with the Max Hewett Apple Development identity. Both signatures verified. On the server, 1.0.5 started and migrated a copy of the seven-recording library to schema 13. The live trial served the new WebUI and Publishing API. A NAS range request then stalled while macOS prompted for Network Volumes access for the new bundle identity. Restoring 1.0.4 with its original SQLite snapshot preserved the three Discord delivery records and restored NAS playback. The signed upgrade is staged for the permission check.
+
+## Highlight management and Reels workflow (2026-12-05)
+
+The Server suite verified deleting and reprocessing a version, rejecting a skip during an active render, cancelling a queued build when skipping, and resuming after reopening SQLite. The deleted video route returned HTTP 404. The original still returned its requested byte range and both export files stayed on disk. An isolated browser run exercised **Delete and skip** and **Unskip** through the refreshed Settings.
+
+On the copied library, the new browser builder used one recording in the Auckland window from 27 November at 21:00 through 28 November at 02:00. The Activity pie showed 85% while the reel rendered and returned to idle after completion. The resulting 1080p reel stayed selected, and copying its settings restored both dates and times. The version appeared in Settings and under the corner H in rendered frames from both an individual highlight and the overnight reel. The Reels and Settings layouts fit a 390-pixel viewport. All 54 Server scheme tests and the WebUI, MediaAnalyzer, and menu bar builds passed.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

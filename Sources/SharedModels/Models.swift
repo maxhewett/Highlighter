@@ -48,6 +48,23 @@ public struct FolderMonitor: Codable, Sendable {
         self.scanIntervalSeconds = scanIntervalSeconds; self.automaticHighlights = automaticHighlights
     }
 }
+public struct FolderProcessingSettings: Codable, Sendable {
+    public var stabilitySeconds: Double
+    public var scanIntervalSeconds: Double
+    public var automaticHighlights: Bool
+
+    public init(stabilitySeconds: Double = 30, scanIntervalSeconds: Double = 15, automaticHighlights: Bool = true) {
+        self.stabilitySeconds = stabilitySeconds; self.scanIntervalSeconds = scanIntervalSeconds
+        self.automaticHighlights = automaticHighlights
+    }
+
+    public func validated() throws -> Self {
+        guard (1...3600).contains(stabilitySeconds), (1...3600).contains(scanIntervalSeconds) else {
+            throw PlatformError.invalid("Use between 1 and 3,600 seconds for both folder scan timings.")
+        }
+        return self
+    }
+}
 public struct PhoneAccessConfiguration: Codable, Sendable {
     public var enabled: Bool?
     public let address: String
@@ -57,9 +74,12 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
     public let privateKeyPath: String?
     public let passwordPath: String?
     public let trustProfilePath: String?
+    public var automaticAddress: Bool?
+    public var trustedAdministration: Bool?
 
     public var accessEnabled: Bool { enabled != false }
     public var authenticationRequired: Bool { requireAuthentication ?? false }
+    public var allowsAdministration: Bool { authenticationRequired || trustedAdministration != false }
     public var url: String { "\(authenticationRequired ? "https" : "http")://\(address):\(port)" }
 
     public static func isPrivateIPv4(_ value: String) -> Bool {
@@ -69,8 +89,26 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
         return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) || (octets[0] == 192 && octets[1] == 168)
     }
 
+    public static func isTrustedPeer(_ address: String) -> Bool {
+        let ipv4 = address.hasPrefix("::ffff:") ? String(address.dropFirst(7)) : address
+        let parts = ipv4.split(separator: ".").compactMap { UInt8($0) }
+        return isPrivateIPv4(ipv4) || ipv4 == "127.0.0.1"
+            || (parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+                && parts.map(String.init).joined(separator: ".") == ipv4)
+    }
+
+    public init(address: String, port: Int, enabled: Bool? = nil, requireAuthentication: Bool? = nil,
+                certificatePath: String? = nil, privateKeyPath: String? = nil, passwordPath: String? = nil,
+                trustProfilePath: String? = nil, automaticAddress: Bool? = nil, trustedAdministration: Bool? = nil) {
+        self.address = address; self.port = port; self.enabled = enabled
+        self.requireAuthentication = requireAuthentication; self.certificatePath = certificatePath
+        self.privateKeyPath = privateKeyPath; self.passwordPath = passwordPath; self.trustProfilePath = trustProfilePath
+        self.automaticAddress = automaticAddress; self.trustedAdministration = trustedAdministration
+    }
+
     public func validate(localPort: Int) throws {
-        guard Self.isPrivateIPv4(address), (1024...65535).contains(port), port != localPort else {
+        guard (Self.isPrivateIPv4(address) || (address == "auto" && !authenticationRequired)),
+              (1024...65535).contains(port), port != localPort else {
             throw PlatformError.invalid("Phone access needs a private LAN IPv4 address and a separate port.")
         }
         let paths = [certificatePath, privateKeyPath, passwordPath, trustProfilePath].compactMap { $0 }
@@ -80,6 +118,34 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
         if authenticationRequired, certificatePath == nil || privateKeyPath == nil || passwordPath == nil {
             throw PlatformError.invalid("Access-code mode requires a certificate, private key and password file.")
         }
+    }
+}
+
+public struct NetworkAccessOptions: Codable, Sendable, Equatable {
+    public var enabled: Bool
+    public var port: Int
+    public var address: String?
+    public var requireAuthentication: Bool
+    public var trustedAdministration: Bool?
+
+    public init(enabled: Bool, port: Int = 8798, address: String? = nil, requireAuthentication: Bool = false,
+                trustedAdministration: Bool? = nil) {
+        self.enabled = enabled; self.port = port; self.address = address
+        self.requireAuthentication = requireAuthentication; self.trustedAdministration = trustedAdministration
+    }
+}
+
+public struct NetworkAccessStatus: Codable, Sendable {
+    public let settings: NetworkAccessOptions
+    public let urls: [String]
+    public let httpsAvailable: Bool
+    public let problem: String?
+    public let applying: Bool?
+
+    public init(settings: NetworkAccessOptions, urls: [String], httpsAvailable: Bool, problem: String? = nil,
+                applying: Bool? = nil) {
+        self.settings = settings; self.urls = urls; self.httpsAvailable = httpsAvailable; self.problem = problem
+        self.applying = applying
     }
 }
 public struct ServerConfiguration: Codable, Sendable {
@@ -125,6 +191,7 @@ public struct Recording: Codable, Sendable, Identifiable, Equatable {
     public var detectedGameMode: String?
     public var linkedGameMode: String?
     public var rankedPlayers: [RankedPlayerSnapshot]?
+    public var highlightProcessingSkipped: Bool?
     public var gameMode: String? { linkedGameMode ?? detectedGameMode }
     public init(id: UUID = UUID(), path: String, folder: WatchedFolder, fingerprint: String, fileSize: Int64, modified: Double) {
         self.id = id; title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent; filename = URL(fileURLWithPath: path).lastPathComponent; sourcePath = path
@@ -158,9 +225,13 @@ public struct LibrarySnapshot: Codable, Sendable {
     public var recordings: [Recording]; public var jobs: [PersistentJob]; public var folders: [WatchedFolder]; public var scanErrors: [String]
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
+public enum HighlighterVersion {
+    public static let current = "1.0.5"
+}
+
 public struct ServerStatus: Codable, Sendable {
     public var name = "Highlighter"
-    public var version = "1.0.4"
+    public var version = HighlighterVersion.current
     public var phase = "Release"
     public var localOnly: Bool
     public var phoneURL: String?

@@ -1,12 +1,15 @@
 // Mirrors SharedModels. Dates are ISO-8601 strings on the wire.
 export type RecordingState = 'queued'|'processing'|'ready'|'failed';
 export interface Metadata { duration:number; width:number; height:number; frameRate:number; codec:string; bitrate:number; audioTracks:number; playbackCompatible:boolean }
-export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[] }
+export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean }
+export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
 export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
-export interface ServerStatus { localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
+export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
+export interface NetworkAccessOptions { enabled:boolean; port:number; address?:string; requireAuthentication:boolean; trustedAdministration?:boolean }
+export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
 export type MatchSource = 'manual' | 'arenyze' | 'finalsID';
@@ -15,6 +18,7 @@ export interface FolderScanStatus {
  folder:Folder; state:'waiting'|'watching'|'paused'|'offline'|'partial'; lastScanAt?:string;
  waitingForStability:number; issues:string[];
 }
+export interface FolderProcessingSettings { stabilitySeconds:number; scanIntervalSeconds:number; automaticHighlights:boolean }
 export interface FolderMonitor {
  folders:FolderScanStatus[]; stabilitySeconds:number; scanIntervalSeconds:number; automaticHighlights:boolean;
 }
@@ -39,7 +43,8 @@ export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:n
 export interface ReelIdentity { headline:string; mode:string; date:string }
 export interface ReelPlayStats { firstAction:number; eliminations:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }
 export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cashGain'> & {
- timestamp:number; rankedPlayer?:RankedPlayerSnapshot; play?:ReelPlayStats;
+ timestamp:number; rankedPlayer?:RankedPlayerSnapshot; play?:ReelPlayStats; story?:{title:string};
+ cashoutSequence?:{projectionStart:number; contest:ScanRange; teamStealCall?:number};
 };
 export const cueNames: Record<HUDCue['kind'], string> = {
  elimination:'Elimination', assist:'Assist', death:'Death card', teamWipe:'Team wipe',
@@ -132,12 +137,13 @@ export interface DiscordDelivery {
  kind?:'individual'|'daily'; title?:string;
  id:string; reelID:string; day:string; scheduled:boolean; requestedManually?:boolean; state:'queued'|'sending'|'posted'|'failed'|'uncertain';
  createdAt:string; detail?:string; retryAfter?:string; postedAt?:string; messageURL?:string;
- attachmentBytes?:number; attachmentCompressed?:boolean;
+ attachmentBytes?:number; attachmentCompressed?:boolean; fallbackLimitMB?:number;
 }
 export interface DiscordSessionWindow { day:string; start:string; end:string }
 export interface DiscordStatus {
  schedule:DiscordSchedule; configured:boolean; nextPost?:string; waiting?:string; deliveries:DiscordDelivery[];
  latestSession?:DiscordSessionWindow; nextSession?:DiscordSessionWindow;
  builds?:{reelID:string; state:Job['state']; progress:number}[];
+ problem?:string; lastCheckedAt?:string; preparingDelivery?:string; effectiveUploadLimitMB?:number;
 }
 export interface DiscordWebhookConnection { name?:string; channelURL?:string }

@@ -71,31 +71,39 @@ struct DiscordWebhook: Codable, Sendable, Equatable {
 
 public struct DiscordTransport: Sendable {
     public typealias Send = @Sendable (URLRequest, Data) async throws -> (Data, HTTPURLResponse)
-    let send: Send
+    private typealias Upload = @Sendable (URLRequest, URL?) async throws -> (Data, HTTPURLResponse)
+    let send: @Sendable (URLRequest, URL?) async throws -> (Data, HTTPURLResponse)
 
-    public init(send: @escaping Send) { self.send = send }
+    public init(send: @escaping Send) {
+        self.send = { request, file in
+            try await send(request, file.map { try Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data())
+        }
+    }
 
-    public static let live = Self { request, payload in
+    private init(upload: @escaping Upload) { self.send = upload }
+
+    public static let live = Self(upload: { request, payload in
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 150
+        config.timeoutIntervalForResource = 900
         let session = URLSession(configuration: config, delegate: RejectWebhookRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (data, response): (Data, URLResponse)
-        if request.httpMethod == "GET" {
-            (data, response) = try await session.data(for: request)
+        if let payload {
+            (data, response) = try await session.upload(for: request, fromFile: payload)
         } else {
-            (data, response) = try await session.upload(for: request, from: payload)
+            (data, response) = try await session.data(for: request)
         }
         guard let http = response as? HTTPURLResponse else { throw DiscordSendError.uncertain }
         return (data, http)
-    }
+    })
 }
 
 enum DiscordSendError: Error {
     case uncertain
     case rateLimit(Double)
     case rejected(String)
+    case attachmentTooLarge
 }
 
 private final class RejectWebhookRedirects: NSObject, URLSessionTaskDelegate {
@@ -109,13 +117,12 @@ struct DiscordPost: Sendable {
     let messageID: String
     let messageURL: String?
 
-    static func makeRequest(webhook: DiscordWebhook, source: URL, reel: DiscordReel, maxBytes: Int) throws -> (URLRequest, Data) {
+    static func makeRequest(webhook: DiscordWebhook, source: URL, reel: DiscordReel, maxBytes: Int,
+                            multipart: URL) throws -> URLRequest {
         let count = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard count > 0, count <= maxBytes else {
             throw PlatformError.media("The reel attachment is unavailable or exceeds the upload budget.")
         }
-        let video = try Data(contentsOf: source, options: .mappedIfSafe)
-        guard video.count == count else { throw PlatformError.media("The reel attachment changed before delivery.") }
         let boundary = "highlighter-\(UUID().uuidString)"
         let filename = reel.kind == .daily ? "daily-highlights-\(reel.day).mp4" : "highlighter-\(reel.day).mp4"
         var fields: [[String: Any]] = [
@@ -134,15 +141,30 @@ struct DiscordPost: Sendable {
             "allowed_mentions": ["parse": [String]()],
             "attachments": [["id": 0, "filename": filename]],
         ]
-        var data = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".utf8)
-        data.append(try JSONSerialization.data(withJSONObject: payload))
-        data.append(Data("\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"\(filename)\"\r\nContent-Type: video/mp4\r\n\r\n".utf8))
-        data.append(video)
-        data.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        guard FileManager.default.createFile(atPath: multipart.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw PlatformError.media("Could not stage the Discord upload in local storage.")
+        }
+        let output = try FileHandle(forWritingTo: multipart)
+        defer { try? output.close() }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        try output.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".utf8))
+        try output.write(contentsOf: try JSONSerialization.data(withJSONObject: payload))
+        try output.write(contentsOf: Data("\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"\(filename)\"\r\nContent-Type: video/mp4\r\n\r\n".utf8))
+        var written = 0
+        while let data = try input.read(upToCount: 1_048_576), !data.isEmpty {
+            try Task.checkCancellation()
+            written += data.count
+            guard written <= count else { throw PlatformError.media("The reel attachment changed before delivery.") }
+            try output.write(contentsOf: data)
+        }
+        guard written == count else { throw PlatformError.media("The reel attachment changed before delivery.") }
+        try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+        try output.close()
         var request = URLRequest(url: webhook.url)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        return (request, data)
+        return request
     }
 
     static func confirmed(data: Data, response: HTTPURLResponse) throws -> Self {
@@ -153,10 +175,15 @@ struct DiscordPost: Sendable {
             throw DiscordSendError.rateLimit(delay.isFinite ? min(24 * 3600, max(delay, 1)) : 30)
         }
         if (400..<500).contains(status) {
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let code = body?["code"] as? Int
+            if status == 413 || code == 40005 { throw DiscordSendError.attachmentTooLarge }
+            if code == 220001 || code == 220002 {
+                throw DiscordSendError.rejected("Discord requires a thread destination. Use a regular text channel or save a webhook URL with the thread ID.")
+            }
             let message = switch status {
             case 401, 403, 404: "Discord rejected the webhook. Replace it or check its channel permissions."
-            case 413: "Discord rejected the attachment size. Lower the upload limit in Publishing and retry, or use a shorter reel."
-            default: "Discord rejected the post (HTTP \(status))."
+            default: "Discord rejected the post (HTTP \(status)\(code.map { ", Discord code \($0)" } ?? ""))."
             }
             throw DiscordSendError.rejected(message)
         }

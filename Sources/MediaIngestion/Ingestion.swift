@@ -41,6 +41,18 @@ public actor FolderIngestor {
         try await store.watchedFolders(configured: configuration.watchedFolders)
     }
 
+    public func settings() async throws -> FolderProcessingSettings {
+        try await store.folderProcessingSettings(defaults: FolderProcessingSettings(
+            stabilitySeconds: configuration.stabilitySeconds, scanIntervalSeconds: configuration.scanIntervalSeconds,
+            automaticHighlights: configuration.automaticHighlights != false))
+    }
+
+    public func monitor() async throws -> FolderMonitor {
+        let processing = try await settings()
+        return try await FolderMonitor(folders: status(), stabilitySeconds: processing.stabilitySeconds,
+                                       scanIntervalSeconds: processing.scanIntervalSeconds, automaticHighlights: processing.automaticHighlights)
+    }
+
     public func status() async throws -> [FolderScanStatus] {
         try await folders().map { folder in
             if folder.paused == true {
@@ -98,6 +110,7 @@ public actor FolderIngestor {
         defer { scanning = false }
         do {
             let current = try await folders()
+            let processing = try await settings()
             guard !stopped else { return }
             let active = current.filter { $0.paused != true }
             let reachable = active.filter { Self.accessibleDirectory($0.path) }
@@ -105,7 +118,8 @@ public actor FolderIngestor {
             var results: [String: FolderScanStatus] = [:]
             for folder in active {
                 try Task.checkCancellation()
-                results[folder.id] = try await scan(folder, reachable: reachable.contains(folder), now: now)
+                results[folder.id] = try await scan(folder, reachable: reachable.contains(folder), now: now,
+                                                    stabilitySeconds: processing.stabilitySeconds)
             }
             for folder in current where folder.paused == true {
                 results[folder.id] = FolderScanStatus(folder: folder, state: .paused, lastScanAt: scans[folder.id]?.lastScanAt)
@@ -140,7 +154,7 @@ public actor FolderIngestor {
             directory.boolValue && FileManager.default.isReadableFile(atPath: path)
     }
 
-    private func scan(_ folder: WatchedFolder, reachable: Bool, now: Date) async throws -> FolderScanStatus {
+    private func scan(_ folder: WatchedFolder, reachable: Bool, now: Date, stabilitySeconds: Double) async throws -> FolderScanStatus {
         var issues: [String] = []
         var options: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles, .skipsPackageDescendants]
         if folder.includeSubfolders == false { options.insert(.skipsSubdirectoryDescendants) }
@@ -171,7 +185,7 @@ public actor FolderIngestor {
                 let before = try MediaPaths.signature(url)
                 if try await store.knownUnchanged(path: url.path, size: before.0, modified: before.1) { continue }
                 guard try await store.observe(path: url.path, size: before.0, modified: before.1,
-                                              now: now.timeIntervalSince1970, stability: configuration.stabilitySeconds) else {
+                                              now: now.timeIntervalSince1970, stability: stabilitySeconds) else {
                     waiting += 1
                     continue
                 }

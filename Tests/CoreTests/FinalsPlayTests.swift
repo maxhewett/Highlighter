@@ -1,5 +1,7 @@
 import ClipEngine
+import EventEngine
 import Foundation
+import GamePluginKit
 import SharedModels
 import Testing
 @testable import VideoEngine
@@ -11,6 +13,44 @@ private func cue(_ kind: HUDCueKind, _ time: Double, player: String? = nil,
     event.samples = 3
     event.lastSeen = time + 0.8
     return event
+}
+
+@Test func projectedCashoutNeedsASustainedContestAndReturnToPending() throws {
+    let before: [(Double, CashoutProjection)] = stride(from: 5.0, through: 33.5, by: 0.5).map {
+        ($0, (23.5...29.5).contains($0) ? .contested : .pending)
+    }
+    let sequence = try #require(TheFinalsHUDTracker.resolvedCashout(payout: 34, samples: before))
+    #expect(sequence.projectionStart == 5)
+    #expect(sequence.contest == ScanRange(start: 23.5, end: 30))
+    let flash: [(Double, CashoutProjection)] = [(31, .pending), (32, .contested), (32.5, .pending), (33, .pending)]
+    #expect(TheFinalsHUDTracker.resolvedCashout(payout: 34, samples: flash) == nil)
+    let stillContested = before.map { $0.0 > 29.5 ? ($0.0, CashoutProjection.contested) : $0 }
+    #expect(TheFinalsHUDTracker.resolvedCashout(payout: 34, samples: stillContested) == nil)
+}
+
+@Test func contestedCashoutKeepsTheEarlierSequenceAndRequiresTheDefenseForItsTitle() throws {
+    let elimination = cue(.elimination, 32, player: "FixturePlayer", perspective: .spectator)
+    var payout = cue(.cashoutComplete, 34, perspective: .unknown)
+    payout.cashGain = 18_500
+    payout.cashoutSequence = CashoutSequence(projectionStart: 5, contest: .init(start: 23.5, end: 30), teamStealCall: 8.5)
+    let scan = ScanRange(start: 0, end: 45)
+    let cues = [elimination, payout]
+    let play = try #require(FinalsPlayPlanner.plan(cues: cues, in: scan).first)
+    #expect(play.segment.start == 0)
+    #expect(play.segment.caption?.story?.title == "FixturePlayer defends the cashout against a late steal")
+    #expect(FinalsPlayPlanner.plan(cues: [payout], in: scan).first?.segment.caption?.story?.title ==
+            "The team holds the cashout through a late steal")
+    let trimmed = MontageExporter.visiblePlay(caption: play.segment.caption, activity: play.segment.activity,
+                                              sourceStart: 26, editStart: 0, onscreen: 0..<12)
+    #expect(trimmed.caption?.story == nil)
+    let recording = Recording(path: "/tmp/synthetic.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic", detectorVersion: 1, range: scan, decodedFrames: 0, sampledFrames: 0, scanSeconds: 0,
+        cues: cues, segments: [play.segment], artifact: nil)
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 25)
+    #expect(DailyMontagePlanner.plan(request: request, sources: [.init(recording: recording, report: report)]).clips.isEmpty)
 }
 
 @Test func selectionRequiresACloseBurstOfDistinctEnabledEvents() throws {
@@ -138,6 +178,59 @@ private func cue(_ kind: HUDCueKind, _ time: Double, player: String? = nil,
     #expect(abs(result - 15.625) < 0.0001)
 }
 
+@Test func objectivePlayKeepsItsLeadUpAndAftersUnderAMontageBudget() throws {
+    let payout = cue(.cashoutComplete, 20)
+    let range = ScanRange(start: 0, end: 35)
+    let play = try #require(FinalsPlayPlanner.plan(cues: [payout], in: range,
+                                                  selection: .init(minimumEvents: 1)).first)
+    #expect(play.segment.start <= 8)
+    #expect(play.segment.end >= 27)
+    let window = try #require(play.audioLeadWindow)
+    let onset = try #require(QuietCutAudio.leadingTime(in: window,
+        energy: [0.002, 0.002, 0.014, 0.018, 0.017, 0.016], preferred: play.segment.start))
+    #expect(play.cutting(at: nil, startingAt: onset).start < play.segment.start)
+    #expect(QuietCutAudio.leadingTime(in: window, energy: [0.02, 0.02, 0.02, 0.02, 0.02],
+                                     preferred: play.segment.start) == nil)
+
+    let recording = Recording(path: "/tmp/synthetic.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0, scanSeconds: 0,
+        cues: [payout], segments: [play.segment], artifact: nil)
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 15)
+    let clip = try #require(DailyMontagePlanner.plan(request: request,
+        sources: [.init(recording: recording, report: report)]).clips.first)
+    #expect(clip.start <= 11)
+    #expect(clip.end >= 25)
+    #expect(clip.duration <= 15)
+}
+
+@Test func objectiveTitlesNeedEvidenceForThePlayerActionAndTiming() throws {
+    var payout = cue(.cashoutComplete, 21)
+    payout.cashGain = 18_500
+    payout.player = "FixturePlayer"
+    payout.roundSecondsRemaining = 0
+    var elimination = cue(.elimination, 18, player: "FixturePlayer", perspective: .spectator)
+    elimination.deathOverlay = true
+    let neutral = try #require(HighlightScoring.caption(for: [payout], from: 8, to: 28))
+    #expect(neutral.story?.title == "The team banks the cashout")
+    payout.player = nil
+    let supported = try #require(HighlightScoring.caption(for: [elimination, payout], from: 8, to: 28))
+    #expect(supported.story?.title == "FixturePlayer gets an elimination before the cashout")
+    let trimmed = supported.withVisibleActivity([ReelActivityCue(payout)], includesAllObjectives: true)
+    #expect(trimmed?.story == nil)
+
+    var stopped = cue(.stealStopped, 20, player: "FixturePlayer")
+    stopped.roundSecondsRemaining = 1
+    let explicit = try #require(HighlightScoring.caption(for: [stopped, payout], from: 8, to: 28))
+    #expect(explicit.kind == .stealStopped)
+    #expect(explicit.story?.title == "FixturePlayer stops a cashout steal with 1s left in the round")
+    stopped.roundSecondsRemaining = 0
+    let overtime = try #require(HighlightScoring.caption(for: [stopped, payout], from: 8, to: 28))
+    #expect(overtime.story?.title == "FixturePlayer stops a cashout steal just before payout")
+}
+
 @Test func dailyReelPreservesLongPlaysAndSkipsAPlayThatCannotFit() throws {
     let folder = WatchedFolder(id: "sample", path: "/tmp")
     let recording = Recording(path: "/tmp/synthetic.mp4", folder: folder, fingerprint: "fixture", fileSize: 1, modified: 1)
@@ -157,4 +250,58 @@ private func cue(_ kind: HUDCueKind, _ time: Double, player: String? = nil,
     #expect(daily(budget: 45, overlays: false).clips.first?.activity == nil)
     #expect(daily(budget: 34).clips.first?.end == 37)
     #expect(daily(budget: 15).clips.isEmpty)
+}
+
+@Test func repeatedNamedBannerFromASavedScanCountsOnce() throws {
+    var first = cue(.elimination, 10, player: "Fixture", perspective: .spectator)
+    first.evidence = "ELIMINATED TARGET ONE"
+    first.deathOverlay = true
+    var repeated = cue(.elimination, 12, player: "Fixture", perspective: .spectator)
+    repeated.evidence = "Eliminated  Target One"
+    repeated.deathOverlay = true
+    var distinct = cue(.elimination, 12.5, player: "Fixture", perspective: .spectator)
+    distinct.evidence = "ELIMINATED TARGET TWO"
+    distinct.deathOverlay = true
+    let range = ScanRange(start: 0, end: 20)
+    #expect(FinalsPlayPlanner.plan(cues: [first, repeated], in: range).isEmpty)
+    let play = try #require(FinalsPlayPlanner.plan(cues: [first, repeated, distinct], in: range).first)
+    #expect(play.segment.cues == [first.id, distinct.id])
+    #expect(play.segment.caption?.play?.eliminations == 2)
+
+    let recording = Recording(path: "/tmp/synthetic.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0, scanSeconds: 0,
+        cues: [first, repeated], segments: [.init(start: 1, end: 18, cues: [first.id, repeated.id])], artifact: nil)
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45)
+    let clip = try #require(DailyMontagePlanner.plan(request: request, sources: [.init(recording: recording, report: report)]).clips.first)
+    #expect(clip.activity == [ReelActivityCue(first)])
+    #expect(clip.caption?.play?.eliminations == 1)
+}
+
+@Test func overlayRecountsEliminationsAfterTrimsAndTransitions() throws {
+    let hiddenByTransition = cue(.elimination, 10.1)
+    let shown = cue(.elimination, 13)
+    let trimmed = cue(.elimination, 17)
+    let wipe = cue(.teamWipe, 18)
+    let activity = [hiddenByTransition, shown, trimmed, wipe].map(ReelActivityCue.init)
+    let stats = ReelPlayStats(firstAction: 10.1, eliminations: 3, teamWipes: 1,
+                              teamCashGain: nil, roundSecondsRemaining: nil)
+    let combat = ReelCaption(cue: shown, play: stats)
+    let cropped = MontageExporter.visiblePlay(caption: combat, activity: activity, sourceStart: 10,
+                                              editStart: 20, onscreen: 20.5..<27)
+    #expect(cropped.activity == [ReelActivityCue(shown)])
+    #expect(cropped.caption?.play?.eliminations == 1)
+    #expect(cropped.caption?.play?.firstAction == shown.firstSeen)
+    #expect(cropped.caption?.play?.teamWipes == 0)
+
+    let missingWipe = MontageExporter.visiblePlay(caption: ReelCaption(cue: wipe, play: stats),
+                                                   activity: activity, sourceStart: 10,
+                                                   editStart: 20, onscreen: 20.5..<27)
+    #expect(missingWipe.caption == nil)
+    let complete = MontageExporter.visiblePlay(caption: combat, activity: activity, sourceStart: 10,
+                                               editStart: 20, onscreen: 20.5..<29)
+    #expect(complete.caption?.play?.eliminations == 2)
+    #expect(complete.caption?.play?.teamWipes == 1)
 }

@@ -33,9 +33,10 @@ export function ActivityView({jobs, recordings, refresh}: {
   }
 
   const rows = (items: Job[]) => <ul className="job-list">{items.map(job => {
+    const recording = recordings.find(item => item.id === job.recordingID);
     const title = job.reelTitle ?? (job.type === 'dailyMontage'
       ? job.montageRequest?.title || `Daily reel · ${job.montageRequest?.day ?? ''}`
-      : recordings.find(item => item.id === job.recordingID)?.title ?? 'Recording');
+      : recording?.title ?? 'Recording');
     const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' :
       job.analysisSourceID ? 'Re-edit' : 'Highlight reel';
     const active = job.state === 'queued' || job.state === 'running';
@@ -48,7 +49,10 @@ export function ActivityView({jobs, recordings, refresh}: {
         {job.state === 'running' && <ReelProcessing job={job} showPreview/>}
       </div>
       <span className={`state ${job.state}`}>{job.state}</span>
-      {(active || job.state === 'failed' || job.state === 'cancelled') &&
+      {!active && job.type === 'highlightReel' && recording?.highlightProcessingSkipped &&
+        (job.state === 'failed' || job.state === 'cancelled') ?
+        <a className="text-button" href="#settings?section=highlights">Processing skipped</a>
+      : (active || job.state === 'failed' || job.state === 'cancelled') &&
         <button className="secondary-button" disabled={busy !== ''} onClick={() => void change(job, active ? 'cancel' : 'retry')}>
           {active ? 'Cancel' : job.renderReady ? 'Retry save' : 'Retry'}
         </button>}

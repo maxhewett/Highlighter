@@ -7,6 +7,15 @@ public enum QuietCutAudio {
     private static let bucketSeconds = 0.25
 
     public static func cuts(source: URL, windows: [ScanRange?], preferred: [Double]) async throws -> [Double?] {
+        try await cuts(source: source, windows: windows, preferred: preferred, choose: quietTime)
+    }
+
+    public static func leadingCuts(source: URL, windows: [ScanRange?], preferred: [Double]) async throws -> [Double?] {
+        try await cuts(source: source, windows: windows, preferred: preferred, choose: leadingTime)
+    }
+
+    private static func cuts(source: URL, windows: [ScanRange?], preferred: [Double],
+                             choose: @escaping @Sendable (ScanRange, [Double?], Double) -> Double?) async throws -> [Double?] {
         let unchanged = Array<Double?>(repeating: nil, count: windows.count)
         guard windows.contains(where: { $0 != nil }), windows.count == preferred.count else { return unchanged }
         let asset = AVURLAsset(url: source)
@@ -20,7 +29,7 @@ public enum QuietCutAudio {
                 guard let window else { return nil }
                 do {
                     let energy = try buckets(in: window, asset: asset, track: track)
-                    return quietTime(in: window, energy: energy, preferred: target)
+                    return choose(window, energy, target)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
@@ -88,5 +97,19 @@ public enum QuietCutAudio {
             let left = abs($0.time - preferred), right = abs($1.time - preferred)
             return left != right ? left < right : $0.energy < $1.energy
         }?.time
+    }
+
+    static func leadingTime(in window: ScanRange, energy: [Double?], preferred: Double) -> Double? {
+        // A quiet half-second followed by sustained louder audio suggests a useful lead-in.
+        // This detects a change in the soundtrack, without identifying its source.
+        guard energy.count >= 5 else { return nil }
+        return (2...(energy.count - 3)).reversed().compactMap { index -> Double? in
+            let cut = window.start + Double(index - 1) * bucketSeconds
+            guard cut < preferred, preferred - cut >= 0.35,
+                  let first = energy[index - 2], let second = energy[index - 1],
+                  let a = energy[index], let b = energy[index + 1], let c = energy[index + 2],
+                  min(a, b, c) >= max(0.000_001, 3 * max(first, second)) else { return nil }
+            return cut
+        }.first
     }
 }

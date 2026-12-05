@@ -7,11 +7,13 @@ import Vapor
 
 public struct PhoneAccess: Sendable {
     let settings: PhoneAccessConfiguration
+    let addresses: [String]
     let tls: TLSConfiguration?
     let sessions: PhoneSessions?
 
-    public init(settings: PhoneAccessConfiguration, webRoot: String) throws {
+    public init(settings: PhoneAccessConfiguration, webRoot: String, addresses: [String]? = nil) throws {
         self.settings = settings
+        self.addresses = addresses ?? [settings.address]
         guard settings.authenticationRequired else {
             tls = nil
             sessions = nil

@@ -128,7 +128,7 @@ export function WatchFolders({ recordings, refreshLibrary, canManage }: {
       <button type="submit" className="primary-button" disabled={working || !path.trim() || !player.trim()}><FolderPlus size={16}/> Add folder</button>
     </form> : <section className="folder-add-panel">
       <h2><FolderPlus size={20}/> Add a watch folder</h2>
-      <p>Use the WebUI on the server Mac or sign in over HTTPS to add a new path.</p>
+      <p>This address has limited settings. Use a full-access Highlighter address to add a watch path.</p>
     </section>}
     {notice && <span role="status">{notice}</span>}
   </div>;

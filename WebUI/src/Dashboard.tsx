@@ -1,4 +1,4 @@
-import { ArrowRight, FolderPlus, Play } from 'lucide-react';
+import { ArrowRight, CircleAlert, FolderPlus, Play } from 'lucide-react';
 import { duration, reelPosterURL, thumbURL } from './api';
 import type { Job, Library, Recording } from './api';
 import { HighlightBadges } from './HighlightBadges';
@@ -15,7 +15,8 @@ export function Dashboard({library, reels, openRecording, highlightLink}: {
   const poster = featuredJob?.reelPosterTime !== undefined ? reelPosterURL(featuredJob.id) : undefined;
   const original = featured?.thumbnail ? thumbURL(featured.id) : undefined;
   const [reelName, ...reelDetails] = featuredJob?.reelTitle?.split(' · ') ?? [];
-  const recent = ready.filter(item => item.id !== featured?.id).slice(0, 3);
+  const recent = ready.filter(item => item.id !== featured?.id)
+    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)).slice(0, 3);
 
   return <>
     <section className="dashboard-feature" aria-labelledby="feature-title">
@@ -37,6 +38,10 @@ export function Dashboard({library, reels, openRecording, highlightLink}: {
         </div>
       </div>
     </section>
+    {library.scanErrors.length > 0 && <a href="#folders" className="folder-review-link">
+      <CircleAlert size={17}/>
+      {library.scanErrors.length === 1 ? 'A watch folder needs attention' : 'Watch folders need attention'} <ArrowRight size={15}/>
+    </a>}
     {recent.length > 0 && <section className="recent-recordings" aria-labelledby="recent-title">
       <div className="section-heading"><h2 id="recent-title">Recent recordings</h2>
         <a href="#library" className="text-button">View library <ArrowRight size={16}/></a>
@@ -44,8 +49,5 @@ export function Dashboard({library, reels, openRecording, highlightLink}: {
       <div className="media-grid">{recent.map(recording =>
         <RecordingCard key={recording.id} recording={recording} reel={reels.get(recording.id)} openRecording={openRecording}/>)}</div>
     </section>}
-    {library.scanErrors.length > 0 && <a href="#folders" className="folder-review-link">
-      {library.scanErrors.length === 1 ? 'A watch folder needs attention' : 'Watch folders need attention'} <ArrowRight size={15}/>
-    </a>}
   </>;
 }

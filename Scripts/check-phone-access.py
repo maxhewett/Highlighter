@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import ssl
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
@@ -19,14 +19,23 @@ class KeepRedirects(HTTPRedirectHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("Configuration/local.json"))
+    parser.add_argument("--url", help="Network address of the running WebUI")
     parser.add_argument("--ca-file", type=Path, help="Trusted CA PEM for a custom server certificate")
     args = parser.parse_args()
-    settings = json.loads(args.config.read_text())["phoneAccess"]
-    if not settings.get("enabled", True):
-        parser.error("Network access is disabled in this configuration.")
-    auth_required = settings.get("requireAuthentication", False)
-    scheme = "https" if auth_required else "http"
-    base = f"{scheme}://{settings['address']}:{settings['port']}"
+    config = json.loads(args.config.read_text())
+    settings = config.get("phoneAccess") or {}
+    base = args.url
+    if base is None:
+        host = config.get("host", "127.0.0.1")
+        host = f"[{host}]" if host == "::1" else host
+        localhost = build_opener(ProxyHandler({}))
+        with localhost.open(f"http://{host}:{config.get('port', 8797)}/api/v1/status", timeout=5) as response:
+            base = json.load(response).get("phoneURL")
+        if not base:
+            parser.error("The running server reports no network URL.")
+    base = base.rstrip("/")
+    network_url = urlsplit(base)
+    auth_required = network_url.scheme == "https"
     context = None
     handlers = [ProxyHandler({}), KeepRedirects()]
     if auth_required:
@@ -48,7 +57,7 @@ def main():
             return response.headers, response.read(limit)
 
     def check_socket(headers, expected):
-        args = (settings["address"], settings["port"])
+        args = (network_url.hostname, network_url.port)
         connection = HTTPSConnection(*args, context=context, timeout=10) if auth_required else HTTPConnection(*args, timeout=10)
         try:
             connection.request("GET", "/api/v1/changes", headers=headers)
@@ -72,10 +81,12 @@ def main():
             assert len(chunk) == 512 and headers["Content-Range"].startswith("bytes 0-511/")
             check(path + "/match", 200)
             check(path + "/favorite?value=true", 403, {}, {"Origin": "https://example.invalid"})
-        check("/api/v1/folders", 403, {}, origin)
-        check("/api/v1/publishing/discord", 403)
+        _, status = check("/api/v1/status", 200)
+        full_access = json.loads(status)["canManageSettings"]
+        check("/api/v1/folders", 403, {}, {"Origin": "https://example.invalid"})
+        check("/api/v1/publishing/discord", 200 if full_access else 403)
         check_socket(websocket, 101)
-        print("Verified access-code-free WebUI, library and playback, same-origin writes, and protected management routes.")
+        print(f"Verified trusted-network WebUI, same-origin writes, and {'full' if full_access else 'limited'} management.")
         return
 
     assert b'action="/phone/sign-in"' in login

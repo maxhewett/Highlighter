@@ -4,6 +4,7 @@ Read Documentation/Architecture.md and Documentation/Roadmap.md before substanti
 
 - Swift 6, actors, Sendable values; macOS-native processing. Vapor HTTP handlers must not run blocking media work on event loops.
 - Keep SQLite and processing on the server. React is the primary UI, and the macOS menu bar app manages the local service. Use versioned API models.
+- Expose operational settings in the WebUI. Full-access sessions on the Mac, routed private networks and authenticated HTTPS use the same settings and validation. Add a remote-access test when introducing a settings restriction.
 - Keep originals safe. Reference-only ingestion by default; no deletion while any retained virtual clip depends on a source. Automatic deletion remains off.
 - No generative AI, paid API, cloud inference, Windows agent or game-process interaction.
 - Never invent HUD regions, templates, benchmark results, gameplay events or recognition accuracy. Explicitly label fixtures and uncalibrated profiles.

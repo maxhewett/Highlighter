@@ -69,7 +69,9 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var uploadLimitMB: Int?
 
     public var reelPlayers: [String] { savedPlayersOnly == false ? [] : players }
-    public var attachmentBudget: Int { (uploadLimitMB ?? 20) * 1_000_000 - 200_000 }
+    public var configuredUploadLimitMB: Int { uploadLimitMB ?? 20 }
+    public static func attachmentBudget(limitMB: Int) -> Int { limitMB * 1_000_000 - 200_000 }
+    public var attachmentBudget: Int { Self.attachmentBudget(limitMB: configuredUploadLimitMB) }
 
     public init() {}
 
@@ -78,8 +80,8 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
               (15...180).contains(maxSeconds) else {
             throw PlatformError.invalid("Choose a valid posting time, time zone, and reel length.")
         }
-        guard uploadLimitMB.map({ [10, 20, 50, 100].contains($0) }) ?? true else {
-            throw PlatformError.invalid("Choose a Discord upload limit of 10, 20, 50, or 100 MB.")
+        guard (5...1_000).contains(configuredUploadLimitMB) else {
+            throw PlatformError.invalid("Enter a Discord upload limit from 5 to 1,000 MB.")
         }
         _ = try WatchRoster.handles(players)
         if let clubURL, WatchRoster.finalsPage(clubURL, section: "club") == nil {
@@ -195,6 +197,7 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public var postedAt: Date?
     public var attachmentBytes: Int?
     public var attachmentCompressed: Bool?
+    public var fallbackLimitMB: Int?
     public var state = DiscordDeliveryState.queued
 
     public init(reelID: UUID, day: String, webhookID: String, scheduled: Bool, now: Date = Date(),
@@ -244,6 +247,10 @@ public struct DiscordStatus: Codable, Sendable {
     public let latestSession: DiscordSessionWindow?
     public let nextSession: DiscordSessionWindow?
     public let builds: [DiscordBuildStatus]?
+    public var problem: String?
+    public var lastCheckedAt: Date?
+    public var preparingDelivery: String?
+    public var effectiveUploadLimitMB: Int?
 
     public init(schedule: DiscordSchedule, configured: Bool, nextPost: Date?, waiting: String?, deliveries: [DiscordDelivery],
                 latestSession: DiscordSessionWindow? = nil, nextSession: DiscordSessionWindow? = nil,

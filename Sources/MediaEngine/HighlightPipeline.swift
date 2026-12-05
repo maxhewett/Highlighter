@@ -40,20 +40,32 @@ public struct HighlightPipeline: Sendable {
         try await store.setReelProgress(job.id, phase: .planning)
         try Task.checkCancellation()
         _ = try await validateSource(recording)
+        var reviewedCues = scan.needsCashoutContextReview
+            ? try await FrameAnalyzer.corroborateCashoutLeadIn(source: source, cues: scan.cues, within: scan.range)
+            : scan.cues
+        if scan.needsCashoutSequenceReview {
+            let payouts = reviewedCues.filter { $0.kind == .cashoutComplete && $0.suitableForReel && ($0.cashGain ?? 0) > 0 }
+            let sequences = try await FrameAnalyzer.cashoutSequences(source: source, payouts: payouts, within: scan.range)
+            for index in reviewedCues.indices {
+                reviewedCues[index].cashoutSequence = sequences[reviewedCues[index].id]
+            }
+        }
         let selection: HighlightSelection
         if let saved = job.highlightSelection { selection = saved }
         else { selection = try await store.highlightSelection() }
-        let plays = FinalsPlayPlanner.plan(cues: scan.cues, in: scan.range, selection: selection)
+        let plays = FinalsPlayPlanner.plan(cues: reviewedCues, in: scan.range, selection: selection)
         let quietCuts = try await QuietCutAudio.cuts(source: source, windows: plays.map(\.audioCutWindow),
                                                    preferred: plays.map { $0.segment.end })
-        let cuts = zip(plays, quietCuts).map { $0.cutting(at: $1) }
-        let objectives = scan.cues.filter { cue in
+        let leadCuts = try await QuietCutAudio.leadingCuts(source: source, windows: plays.map(\.audioLeadWindow),
+                                                         preferred: plays.map { $0.segment.start })
+        let cuts = zip(plays, zip(quietCuts, leadCuts)).map { $0.cutting(at: $1.0, startingAt: $1.1) }
+        let objectives = reviewedCues.filter { cue in
             cue.kind.isObjective && cue.suitableForReel && cue.roundSecondsRemaining == nil && cuts.contains {
                 $0.cues.contains(cue.id) && $0.start <= cue.firstSeen && cue.firstSeen < $0.end
             }
         }
         let clocks = try await FrameAnalyzer.roundClocks(source: source, cues: objectives, within: scan.range)
-        let cues = scan.cues.map { cue in
+        let cues = reviewedCues.map { cue in
             var updated = cue
             updated.roundSecondsRemaining = clocks[cue.id] ?? cue.roundSecondsRemaining
             return updated
@@ -100,7 +112,8 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 6
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 11,
+            cashoutContextReviewed: true, cashoutSequenceReviewed: true
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

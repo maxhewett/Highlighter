@@ -49,7 +49,7 @@ export function ClipDestinationSettings({ canManage }: {canManage: boolean}) {
         <input type="text" value={draft.customPath ?? ''} required placeholder="/Volumes/Gameplay/Exports" spellCheck={false}
           onChange={event => { setSaved(false); setDraft({...draft, customPath: event.target.value}); }}/>
       </label>}
-      {!canManage && <p>Use the WebUI on the server Mac or sign in over HTTPS to set a custom folder.</p>}
+      {!canManage && <p>Use a full-access Highlighter address to set a custom folder.</p>}
       <p>Highlighter skips its own exported videos. Daily reels with sources in different folders use the app’s export folder unless a custom destination is set.</p>
       <div><button className="primary-button" type="submit" disabled={busy || (!canManage && draft.destination === 'custom')}>Save destination</button>
         {saved && <span role="status"> Saved for future exports.</span>}

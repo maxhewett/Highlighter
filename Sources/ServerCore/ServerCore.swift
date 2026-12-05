@@ -15,6 +15,7 @@ extension ServerStatus: @retroactive Content {}
 extension WatchedFolder: @retroactive Content {}
 extension AddWatchedFolder: @retroactive Content {}
 extension FolderMonitor: @retroactive Content {}
+extension FolderProcessingSettings: @retroactive Content {}
 extension ClipExportSettings: @retroactive Content {}
 extension HighlightSelection: @retroactive Content {}
 extension HardwareCapabilities: @retroactive Content {}
@@ -35,6 +36,18 @@ extension RankedPlayerSnapshot: @retroactive Content {}
 extension RankedPlayerLookup: @retroactive Content {}
 extension ArenyzeSettingsStatus: @retroactive Content {}
 extension FinalsRoster: @retroactive Content {}
+extension NetworkAccessOptions: @retroactive Content {}
+extension NetworkAccessStatus: @retroactive Content {}
+
+public struct NetworkAccessControl: Sendable {
+    let status: @Sendable () async -> NetworkAccessStatus
+    let update: @Sendable (NetworkAccessOptions) async throws -> NetworkAccessStatus
+
+    public init(status: @escaping @Sendable () async -> NetworkAccessStatus,
+                update: @escaping @Sendable (NetworkAccessOptions) async throws -> NetworkAccessStatus) {
+        self.status = status; self.update = update
+    }
+}
 
 private struct ReelRequest: Content {
     let range: ScanRange?
@@ -76,11 +89,12 @@ private struct AccessMiddleware: AsyncMiddleware {
         let host = request.headers.first(name: .host)?.lowercased() ?? ""
         let origin = request.headers.first(name: .origin)
         if let phone {
-            guard host == "\(phone.settings.address):\(phone.settings.port)" else {
-                throw Abort(.forbidden, reason: "Use the configured phone address.")
+            guard phone.addresses.contains(where: { host == "\($0):\(phone.settings.port)" }) else {
+                throw Abort(.forbidden, reason: "Use one of the Highlighter addresses shown in Network access.")
             }
             let isRead = [.GET, .HEAD].contains(request.method)
-            guard origin == phone.settings.url || (origin == nil && isRead) else {
+            let expectedOrigin = (phone.sessions == nil ? "http://" : "https://") + host
+            guard origin == expectedOrigin || (origin == nil && isRead) else {
                 throw Abort(.forbidden, reason: "Same-origin access required.")
             }
             if let sessions = phone.sessions {
@@ -92,8 +106,9 @@ private struct AccessMiddleware: AsyncMiddleware {
                     }
                     throw Abort(.unauthorized, reason: "Sign in to Highlighter.")
                 }
-            } else if let peer = request.remoteAddress?.ipAddress, !PhoneAccessConfiguration.isPrivateIPv4(peer) {
-                throw Abort(.forbidden, reason: "Phone access without an access code requires a private LAN connection.")
+            } else if request.remoteAddress?.ipAddress.map(PhoneAccessConfiguration.isTrustedPeer) != true,
+                      request.application.environment.name != "testing" {
+                throw Abort(.forbidden, reason: "Trusted network access requires a private network or VPN connection.")
             }
         } else {
             let local = ["localhost", "127.0.0.1", "[::1]"]
@@ -111,7 +126,9 @@ private struct AccessMiddleware: AsyncMiddleware {
     }
 
     private func headers(_ response: Response) -> Response {
-        let socket = phone.map { "\($0.sessions == nil ? "ws" : "wss")://\($0.settings.address):\($0.settings.port)" }
+        let socket = phone.map { entry in
+            entry.addresses.map { "\(entry.sessions == nil ? "ws" : "wss")://\($0):\(entry.settings.port)" }.joined(separator: " ")
+        }
             ?? "ws://localhost:* ws://127.0.0.1:*"
         response.headers.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
         response.headers.replaceOrAdd(name: "Referrer-Policy", value: "same-origin")
@@ -240,12 +257,12 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
                       worker: JobWorker, discord: DiscordPublisher? = nil, phone: PhoneAccess? = nil,
                       phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
                       matchLookup: ArenyzeMatches? = nil, finalsLookup: ArenyzeMatches? = nil,
-                      sharedOutputs: ClipOutputs? = nil) throws {
+                      sharedOutputs: ClipOutputs? = nil, network: NetworkAccessControl? = nil) throws {
     try c.validate()
     let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: URL(fileURLWithPath: c.storagePath), webRoot: URL(fileURLWithPath: c.webRoot))
     ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
     ContentConfiguration.global.use(decoder: JSONCoding.decoder(), for: .json)
-    app.http.server.configuration.hostname = phone?.settings.address ?? c.host
+    app.http.server.configuration.hostname = phone.map { $0.settings.address == "auto" ? "0.0.0.0" : $0.settings.address } ?? c.host
     app.http.server.configuration.port = phone?.settings.port ?? c.port
     app.http.server.configuration.tlsConfiguration = phone?.tls
     app.routes.defaultMaxBodySize = "16kb"
@@ -256,12 +273,24 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     app.storage[ChangeHubKey.self] = changes
     app.lifecycle.use(ChangeHubLifecycle(hub: changes))
     let api = app.grouped("api", "v1")
-    let canManage = phone == nil || phone?.sessions != nil
+    let canManage = phone?.settings.allowsAdministration ?? true
     @Sendable func requireManagementAccess() throws {
-        guard canManage else { throw Abort(.forbidden, reason: "Use Highlighter on the server Mac or sign in over HTTPS to manage this setting.") }
+        guard canManage else { throw Abort(.forbidden, reason: "This listener is set to playback access. Sign in through the HTTPS listener or switch the network access mode.") }
     }
-    let status = ServerStatus(localOnly: phone == nil, phoneURL: phoneURL, canManageSettings: canManage)
-    api.get("status") { _ in status }
+    @Sendable func serverStatus() async -> ServerStatus {
+        let address = await network?.status().urls.first ?? phoneURL
+        return ServerStatus(localOnly: phone == nil, phoneURL: address, canManageSettings: canManage)
+    }
+    api.get("status") { _ in await serverStatus() }
+    if let network {
+        api.get("settings", "network") { _ in await network.status() }
+        api.put("settings", "network") { req async throws -> NetworkAccessStatus in
+            try requireManagementAccess()
+            let input = try req.content.decode(NetworkAccessOptions.self)
+            do { return try await network.update(input) }
+            catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        }
+    }
     api.get("capabilities") { _ async in await Task.detached(priority: .utility) { HardwareCapabilities.current() }.value }
     api.get("library") { _ async throws -> LibrarySnapshot in
         let recordings = try await store.recordings(); let jobs = try await store.jobs(); let errors = await ingestor.errors
@@ -271,8 +300,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     api.get("jobs") { _ async throws in try await store.jobs() }
     api.get("folders") { _ async throws in try await ingestor.folders() }
     api.get("folders", "monitor") { _ async throws in
-        try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
-                                scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
+        try await ingestor.monitor()
+    }
+    api.get("settings", "folder-processing") { _ in try await ingestor.settings() }
+    api.put("settings", "folder-processing") { req async throws -> FolderProcessingSettings in
+        try requireManagementAccess()
+        let options = try req.content.decode(FolderProcessingSettings.self)
+        do { return try await store.updateFolderProcessingSettings(options) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     api.post("folders") { req async throws -> WatchedFolder in
         try requireManagementAccess()
@@ -285,8 +320,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let input = try req.content.decode(FolderPauseRequest.self)
         do {
             try await ingestor.setPaused(folder, paused: input.paused)
-            return try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
-                                           scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
+            return try await ingestor.monitor()
         } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
     }
     api.post("folders", ":folder", "subfolders") { req async throws -> FolderMonitor in
@@ -294,8 +328,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let input = try req.content.decode(FolderSubfoldersRequest.self)
         do {
             try await ingestor.setSubfolders(folder, include: input.includeSubfolders)
-            return try await FolderMonitor(folders: ingestor.status(), stabilitySeconds: c.stabilitySeconds,
-                                           scanIntervalSeconds: c.scanIntervalSeconds, automaticHighlights: c.automaticHighlights != false)
+            return try await ingestor.monitor()
         } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
     }
     api.get("settings", "clip-exports") { _ async throws -> ClipExportSettings in
@@ -318,7 +351,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.post("scan") { _ async throws -> ServerStatus in
         await ingestor.scan()
-        return status
+        return await serverStatus()
     }
     let finalsRoster = api.grouped("settings", "finals-roster")
     finalsRoster.get { _ async throws -> FinalsRoster in
@@ -530,9 +563,28 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let reel = try await store.visibleReel(id(req)) else { throw Abort(.notFound) }
         return reel
     }
-    api.delete("reels", ":id") { req async throws -> HTTPStatus in
-        do { try await store.removeReel(id(req)); return .noContent }
+    api.put("recordings", ":id", "highlight-processing") { req async throws -> Recording in
+        let input = try req.content.decode(HighlightProcessingUpdate.self)
+        do { return try await store.setHighlightProcessing(id(req), skipped: input.skipped) }
         catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
+    api.delete("reels", ":id") { req async throws -> HTTPStatus in
+        let reelID = try id(req)
+        let rawAction = req.query[String.self, at: "after"]
+        guard let action = HighlightRemovalAction(rawValue: rawAction ?? "delete") else {
+            throw Abort(.badRequest, reason: "Choose delete, skip, or reprocess.")
+        }
+        if action == .reprocess {
+            guard let reel = try await store.reel(reelID), let recording = try await store.recording(reel.recordingID) else {
+                throw Abort(.notFound)
+            }
+            do { _ = try await MediaPaths.authorized(recording, folders: ingestor.folders()) }
+            catch { throw Abort(.conflict, reason: error.localizedDescription) }
+        }
+        do { try await store.removeReel(reelID, action: action); return .noContent }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
     }
     api.get("reels", ":id", "poster") { req async throws -> Response in
         let reelID = try id(req)
@@ -567,10 +619,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     if let discord {
         let publishing = api.grouped("publishing", "discord")
-        publishing.get { _ async throws -> Response in
+        publishing.get { req async throws -> Response in
             try requireManagementAccess()
             do {
-                let status = try await discord.status()
+                let status = try await discord.status(reelID: req.query[UUID.self, at: "reelID"])
                 let response = Response(headers: ["Cache-Control": "private, no-store"])
                 try response.content.encode(status)
                 return response

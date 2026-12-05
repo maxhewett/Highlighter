@@ -22,25 +22,19 @@ The server defaults to http://127.0.0.1:8797. A storage lock gives each library 
 
 ## Access from another device
 
-In the Mac menu bar, choose **Highlighter → Network Access → Enable Network Access**. Highlighter selects a private IPv4 address and restarts its managed server. Use **Copy Network Link** to share the URL. If the Mac changes networks, choose **Use Current Network Address** for an HTTP listener. The toggle preserves saved certificate settings when access is turned off.
+Open **Settings → Network access** and copy an address shown there. The menu bar app enables private network access unless you turn it off. Headless deployments can enable access from the local WebUI. Networks only need a route to the selected address; devices can be on different subnets. If the link works on the server but fails on another device, check routing and the Mac firewall.
 
-For a checkout or to set up HTTPS access codes, use the Mac's private IPv4 address with the setup script.
+**Trusted network · full access** provides the same settings from any device that can reach the listener from a private network. Choose **Trusted network · limited settings** to restrict administration. Automatic address selection exposes the Mac's private IPv4 interfaces. Leave the main listener's `host` set to `127.0.0.1` and use a separate port for network access. Network changes apply from the WebUI.
+
+For HTTPS with an access code, first prepare the certificate, private key and access code for the server's private IPv4 address:
 
 ```sh
 python3 Scripts/setup-phone-access.py --address 192.168.1.50
 ```
 
-Replace the example address with the Mac's Wi-Fi IP. Restart Highlighter and open the HTTP address from **Highlighter → Network Access** on another machine or phone. The Mac WebUI also shows this address under **Settings → Network access**. The access code is off by default for a newly configured phone listener. Anyone who can reach that address on the private LAN can view the library and use ordinary editing controls.
+Restart after provisioning the certificate files. Then choose **HTTPS with access code** in **Settings → Network access**. Use the address in the certificate. For iPhone, choose **Highlighter → Network Access → Show iPhone Setup Profile**, install the profile on the phone and enable trust in **Settings → General → About → Certificate Trust Settings**. [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390)
 
-The setup script prepares a private key, an access code and a certificate profile. Turn on **Highlighter → Network Access → Require Access Code** to switch to HTTPS and require the code. Highlighter restarts its managed server to apply the change. For headless operation, set `phoneAccess.requireAuthentication` in the configuration and restart the server. Then set up your iPhone for HTTPS:
-
-1. Use **Highlighter → Network Access → Show iPhone Setup Profile** on the Mac and AirDrop the revealed profile to your iPhone.
-2. Install it in iPhone Settings, then open **General → About → Certificate Trust Settings** and enable trust for the Highlighter certificate you installed. [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390)
-3. Open the displayed HTTPS URL in Safari and use **Copy Access Code** in the Mac menu to retrieve the code. A session ends after 12 hours, on sign-out, or on server restart.
-
-Keep the listener on your trusted LAN. If the Mac's IP changes, run setup with `--renew`. In access-code mode, also install the replacement profile after an IP change or after the 90-day certificate expires. Remove the previous profile in iPhone Settings. Run `python3 Scripts/setup-phone-access.py --disable` and restart Highlighter to turn off the listener. Phone access also accepts a locally configured, phone-trusted server certificate and private key. Run `python3 Scripts/check-phone-access.py` to check the running setup from the Mac.
-
-For an installed app on a trusted private LAN, open the actual configuration using the Highlighter menu and add a top-level entry such as `"phoneAccess": {"address": "192.168.1.50", "port": 8798, "requireAuthentication": false}`. Keep `host` set to `127.0.0.1` and use a different port for the LAN listener. Restart the server and open the exact address shown in the menu. If it works on the server but not from another device, check that their networks can reach one another and that the Mac firewall permits the server. Use the configured IP in the URL, since the listener checks the request host.
+For an IP change or certificate renewal, run the setup script with `--renew` and install the replacement profile. A phone-trusted server certificate and private key can also be configured. Run `python3 Scripts/check-phone-access.py` to check the running setup from the Mac.
 
 Originals are referenced in place. Configure the final reel folder in **Settings → Clip destination**. Saving retries use the retained MP4 in the app storage directory. Ensure the configured paths are readable/writable by the service account and SMB shares are mounted before ingestion. Missing roots appear as scan errors and are retried by reconciliation. MP4/MOV with native-compatible codecs play directly; unsupported containers can be indexed and thumbnailed by FFmpeg but may require a local player until proxy generation is implemented.
 
@@ -50,13 +44,15 @@ Mount the SMB share and add its absolute recording-directory path to `watchedFol
 
 ## Menu bar app
 
-Build the WebUI first, then run `python3 Scripts/xcode.py Highlighter build --release`. The app embeds the server executable and production WebUI. Launch the resulting `.build/xcode/Build/Products/Release/Highlighter.app` from Finder. The H icon shows the server state and opens the WebUI, configuration and managed server log.
+Build the WebUI first, then run `python3 Scripts/xcode.py Highlighter build --release --sign`. The app target uses Xcode automatic signing with bundle ID `com.maxhewett.highlighter` and the Max Hewett development team. The build requires a usable Apple Development signing identity. Omit `--sign` for local builds without team signing. The app embeds the server executable and production WebUI. Launch the resulting `.build/xcode/Build/Products/Release/Highlighter.app` from Finder. The H icon shows the server state and opens the WebUI, configuration and managed server log.
 
 A standalone launch creates `~/Library/Application Support/Highlighter/Configuration.json` and stores the database, thumbnails and `server.log` under its `Library` directory. Use **Open Configuration** to add watched folders and restart with the menu's **Stop Server** and **Start Server** actions. Relative storage paths resolve from that Application Support directory.
 
 The Xcode scheme runs from the project directory and uses `Configuration/local.json` when present. An explicit `HIGHLIGHTER_CONFIG` takes precedence and retains the launch working directory for relative paths. App-managed processes serve the bundled WebUI using the `HIGHLIGHTER_WEB_ROOT` override.
 
 The app starts the server on launch. It recognizes a Highlighter server already running at the configured address. Stop and Quit signal only the process launched by the app. Quit waits for that server's graceful shutdown. Use launchd for unattended operation.
+
+When upgrading from 1.0.4 to the `com.maxhewett.highlighter` bundle, macOS may ask for Network Volumes access the first time the new app opens a recording on a mounted share. Approve that prompt in the server's desktop session. The WebUI can start while macOS is waiting for a response, so verify playback from the share after the upgrade.
 
 ## launchd and headless operation
 

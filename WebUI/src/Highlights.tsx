@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crop, Download, Film, LoaderCircle, Play, Scissors, Trash2 } from 'lucide-react';
+import { Crop, Download, Film, LoaderCircle, Play, RotateCcw, Scissors, SkipForward, Trash2 } from 'lucide-react';
 import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, reelPosterURL, reelURL, request, thumbURL } from './api';
-import type { ArenyzeSettings, FinalsRoster, HighlightCounts, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
+import type { ArenyzeSettings, FinalsRoster, HighlightCounts, HighlightRemovalAction, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
 import { VideoPlayer } from './VideoPlayer';
@@ -33,7 +33,7 @@ export function Highlights({ recordings, jobs, canManage, recordingID, onSelect,
   const reels = jobs.filter(job => job.type === 'highlightReel' && !job.reelRemovedAt);
   const withReels = featuredReels(reels);
   const current = eligible.find(item => item.id === recordingID)
-    ?? eligible.find(item => withReels.has(item.id)) ?? eligible[0];
+    ?? eligible.find(item => withReels.has(item.id)) ?? eligible.find(item => !item.highlightProcessingSkipped) ?? eligible[0];
   if (!current) {
     return <div className="empty"><Scissors size={32}/><h3>No recordings to analyze yet</h3>
       <p>Add a THE FINALS recording to a watched folder.</p></div>;
@@ -55,7 +55,8 @@ export function Highlights({ recordings, jobs, canManage, recordingID, onSelect,
           {cover || original ? <img src={cover ?? original} alt=""
             onError={event => { if (original && event.currentTarget.getAttribute('src') !== original) event.currentTarget.src = original; }}/> : <Film size={26}/>}
           <span><strong>{reel?.reelTitle ?? item.title}</strong>
-            {(!reel || job?.state !== 'completed') && <small>{job ? jobState(job) : 'Ready to analyze'}</small>}
+            {item.highlightProcessingSkipped ? <small>Processing skipped</small>
+              : (!reel || job?.state !== 'completed') && <small>{job ? jobState(job) : 'Ready to analyze'}</small>}
             <HighlightBadges counts={reel?.highlightCounts}/>
           </span>
         </button>;
@@ -95,6 +96,10 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState(String(Math.floor((recording.metadata?.duration ?? 0) * 1000) / 1000));
   const [rescan, setRescan] = useState(false);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ReelReport>();
+  const [deleteError, setDeleteError] = useState('');
+  const skipped = recording.highlightProcessingSkipped === true;
   const latest = jobs[0];
 
   useEffect(() => {
@@ -115,7 +120,7 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
       const result = await request<Job>(path, 'POST', body);
       if (selectResult) setHistoryID(result.id);
       if (selectResult && result.state === 'completed' && result.reelOutcome === 'noEligibleCues') {
-        setNotice('Reused the saved scan result for these settings.');
+        setNotice('No play matched your current settings in this saved scan. Earlier versions are still available.');
       }
       await refresh();
     } catch (reason) {
@@ -125,24 +130,34 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
     }
   }
 
-  async function remove(result: ReelReport) {
-    const detail = result.artifact ? ' The MP4 stays in its folder.' : '';
-    if (!window.confirm('Remove this result from Highlights?' + detail)) return;
+  async function remove(result: ReelReport, after: HighlightRemovalAction) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    setDeleteError('');
+    try {
+      await request<void>(`reels/${result.jobID}?after=${after}`, 'DELETE');
+      setHistoryID('');
+      setRescan(false);
+      await refresh();
+      setDeleteTarget(undefined);
+      setNotice(after === 'reprocess' ? 'Deleted. Reprocessing queued with your current settings.'
+        : after === 'skip' ? 'Deleted. Processing is skipped for this recording.' : 'Deleted from Highlights.');
+    } catch (reason) {
+      setDeleteError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setSkipped(value: boolean) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await request<void>(`reels/${result.jobID}`, 'DELETE');
-      const range = completed.find(job => job.id === result.jobID)?.scanRange;
-      setScope(range ? 'range' : 'entire');
-      if (range) {
-        setStart(String(range.start));
-        setEnd(String(range.end));
-      }
-      setHistoryID('');
-      setRescan(false);
+      await request<Recording>(`recordings/${recording.id}/highlight-processing`, 'PUT', {skipped: value});
       await refresh();
-      setNotice('Removed from Highlights. Build again to use your current settings.');
+      setNotice(value ? 'Highlight processing skipped.' : 'Highlight processing resumed. You can build a reel from this recording.');
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -162,7 +177,10 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
         setError('Choose an end time after the start time.');
         return;
       }
-      void run(`recordings/${recording.id}/reels`, {range, rescan}, true);
+      const selectedScope = completed.find(job => job.id === visibleReport?.jobID)?.scanRange;
+      const sameScope = range?.start === selectedScope?.start && range?.end === selectedScope?.end;
+      const source = !rescan && sameScope ? visibleReport?.jobID : undefined;
+      void run(`recordings/${recording.id}/reels`, source ? {analysisSourceID: source} : {range, rescan}, true);
     }}>
       <label>Analyze
         <select value={scope} onChange={event => setScope(event.target.value === 'range' ? 'range' : 'entire')}>
@@ -174,16 +192,20 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
         <label>Start (seconds)<input type="number" min={0} step="0.001" required value={start} onChange={event => setStart(event.target.value)}/></label>
         <label>End (seconds)<input type="number" min={0.001} max={recording.metadata?.duration} step="0.001" required value={end} onChange={event => setEnd(event.target.value)}/></label>
       </>}
-      <button type="submit" className="primary-button" disabled={busy}><Scissors size={15}/> Build highlight reel</button>
-      {visibleReport && <button type="button" className="secondary-button" disabled={busy || rescan}
-        onClick={() => void run(`recordings/${recording.id}/reels`, {analysisSourceID: visibleReport.jobID}, true)}>
-        Re-edit saved scan
-      </button>}
+      <label className="daily-check"><input type="checkbox" checked={rescan}
+        onChange={event => setRescan(event.target.checked)}/> Scan the source video again</label>
+      <button type="submit" className="primary-button" disabled={busy}>{visibleReport ? <RotateCcw size={15}/> : <Scissors size={15}/>}
+        {visibleReport ? 'Build new version' : 'Build highlight reel'}</button>
     </form>;
   return <section className="reel-workspace" aria-label={`Highlights for ${recording.title}`}>
     {reportError && <div className="error" role="alert">{reportError}</div>}
+    {skipped && <div className="reel-skip-status">
+      <div><strong><SkipForward size={16}/> Processing skipped</strong><a href="#settings?section=highlights&focus=skipped">Manage skipped recordings</a></div>
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => void setSkipped(false)}>Resume processing</button>
+    </div>}
     {visibleReport ? <ReelResult key={visibleReport.jobID} recording={recording} report={visibleReport}
-      counts={completed.find(job => job.id === visibleReport.jobID)?.highlightCounts}/>
+      counts={completed.find(job => job.id === visibleReport.jobID)?.highlightCounts} busy={busy}
+      onDelete={() => { setDeleteError(''); setDeleteTarget(visibleReport); }}/>
       : selectedID && !reportError ? <p className="reel-hint" role="status">Opening reel…</p>
       : <div className="reel-heading"><div><h2>{recording.title}</h2>
         <p>{recording.metadata ? `${duration(recording.metadata.duration)} · ${recording.metadata.height}p original` : 'Original recording'}</p>
@@ -197,35 +219,74 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
     </div>}
     {error && <div className="error" role="alert">{error}</div>}
     {notice && <p className="reel-hint" role="status">{notice}</p>}
-    {(latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
+    {!skipped && (latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
       <p>{latest.error ?? jobState(latest)}</p>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
     </div>}
-    {!active && !visibleReport?.artifact && buildForm}
-    <details className="reel-tools">
-      <summary>Reel tools</summary>
+    {completed.length > 1 && <label className="reel-run-picker daily-history">Saved highlight versions
+      <select value={selectedID ?? ''} onChange={event => {
+        setHistoryID(event.target.value);
+        const range = completed.find(job => job.id === event.target.value)?.scanRange;
+        setScope(range ? 'range' : 'entire');
+        if (range) { setStart(String(range.start)); setEnd(String(range.end)); }
+      }}>
+        {completed.map((job, index) => <option key={job.id} value={job.id}>
+          {index === 0 ? 'Latest · ' : ''}{jobState(job)} · {job.scanRange
+            ? `${duration(job.scanRange.start)}–${duration(job.scanRange.end)}` : 'Entire recording'} · {new Date(job.createdAt).toLocaleString()}
+        </option>)}
+      </select>
+    </label>}
+    {!active && !skipped && <details className="reel-tools" open={builderOpen || !visibleReport?.artifact}
+      onToggle={event => setBuilderOpen(event.currentTarget.open)}>
+      <summary>{visibleReport ? 'Build another version' : 'Build highlights'}</summary>
       <div className="reel-tools-body">
         <p className="reel-hint">{recording.title}
           {gameMode(recording) && <span title={gameModeEvidence(recording)}> · {gameMode(recording)}</span>}</p>
-      {completed.length > 1 && <label className="reel-run-picker">Reel version
-        <select value={selectedID === historyID ? historyID : ''} onChange={event => setHistoryID(event.target.value)}>
-          <option value="">{featuredID ? 'Featured reel' : 'Latest analysis'}</option>
-          {completed.map((job, index) => <option key={job.id} value={job.id}>
-            {job.reelTitle ?? `Analysis ${completed.length - index}`} · {new Date(job.createdAt).toLocaleString()}
-          </option>)}
-        </select>
-      </label>}
-        {!active && visibleReport?.artifact && buildForm}
-        {!active && <label className="daily-check"><input type="checkbox" checked={rescan}
-          onChange={event => setRescan(event.target.checked)}/> Scan original again on next build</label>}
-        {visibleReport && <button type="button" className="secondary-button" disabled={busy}
-          onClick={() => void remove(visibleReport)}><Trash2 size={15}/> Remove from Highlights</button>}
+        <p className="reel-hint">Rebuild with your current <a href="#settings?section=highlights">highlight settings</a>. A saved scan is reused when available.</p>
+        {buildForm}
+        <button type="button" className="text-button" disabled={busy}
+          onClick={() => void setSkipped(true)}><SkipForward size={15}/> Skip processing for this recording</button>
       </div>
-    </details>
+    </details>}
     {rosterError && <p role="alert">Saved players could not load. {rosterError}</p>}
     <MatchReviewPanel recording={recording} playerHints={playerHints} savedPlayers={savedPlayers}/>
     <RankedOverlays recording={recording} hudNames={rankedHints} savedPlayers={savedPlayers} refresh={refresh}/>
+    {deleteTarget && <DeleteHighlightDialog report={deleteTarget} busy={busy} error={deleteError}
+      processing={active?.state} skipped={skipped} close={() => setDeleteTarget(undefined)}
+      confirm={after => void remove(deleteTarget, after)}/>}
   </section>;
+}
+
+function DeleteHighlightDialog({report, busy, error, processing, skipped, close, confirm}: {
+  report: ReelReport; busy: boolean; error: string; processing?: Job['state']; skipped: boolean;
+  close: () => void; confirm: (action: HighlightRemovalAction) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  return <dialog ref={dialog} className="delete-highlight-dialog" aria-labelledby="delete-highlight-title"
+    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+    <h2 id="delete-highlight-title">{report.artifact ? 'Delete this highlight?' : 'Delete this result?'}</h2>
+    <p>Removes this version from Highlighter. The original recording and any exported MP4 stay on disk.</p>
+    <div className="delete-highlight-choices">
+      <button className="secondary-button" type="button" disabled={busy || Boolean(processing)}
+        onClick={() => confirm('reprocess')}><RotateCcw size={17}/><span><strong>Delete and reprocess</strong>
+          <small>{skipped ? 'Resume processing and rebuild this version.' : 'Rebuild this version with your current highlight settings.'}</small></span></button>
+      <button className="secondary-button" type="button" disabled={busy || processing === 'running'}
+        onClick={() => confirm('skip')}><SkipForward size={17}/><span><strong>Delete and skip</strong>
+          <small>{processing === 'queued' ? 'Cancel the queued build and skip future processing.' : 'Skip future highlight processing for this recording.'}</small></span></button>
+    </div>
+    {processing === 'running' && <p>Finish or cancel the running build to reprocess or skip.</p>}
+    {error && <p className="media-error" role="alert">{error}</p>}
+    <div className="delete-highlight-footer">
+      <button className="secondary-button" type="button" autoFocus disabled={busy} onClick={close}>Cancel</button>
+      <button className="primary-button" type="button" disabled={busy} onClick={() => confirm('delete')}>
+        <Trash2 size={16}/> {report.artifact ? 'Delete highlight' : 'Delete result'}
+      </button>
+    </div>
+  </dialog>;
 }
 
 function RankedOverlays({ recording, hudNames, savedPlayers, refresh }: {
@@ -333,12 +394,14 @@ function RankedOverlays({ recording, hudNames, savedPlayers, refresh }: {
     <button type="button" className="text-button" onClick={() => setManual(value => !value)}>
       {manual ? 'Close manual entry' : 'Enter rank manually'}
     </button>
-    {!lookupAvailable && <p><a href="#settings">Set up ranked lookup in Settings</a></p>}
+    {!lookupAvailable && <p><a href="#settings?section=integrations">Set up ranked lookup in Settings</a></p>}
     {feedback && <p role="status">{feedback}</p>}
   </details>;
 }
 
-function ReelResult({ recording, report, counts }: {recording: Recording; report: ReelReport; counts?: HighlightCounts}) {
+function ReelResult({ recording, report, counts, busy, onDelete }: {
+  recording: Recording; report: ReelReport; counts?: HighlightCounts; busy: boolean; onDelete: () => void;
+}) {
   const [source, setSource] = useState(!report.artifact);
   const player = useRef<HTMLVideoElement>(null);
   const playerSlot = useRef<HTMLDivElement>(null);
@@ -375,10 +438,13 @@ function ReelResult({ recording, report, counts }: {recording: Recording; report
       <div><h2>{artifact ? report.identity?.headline ?? 'Highlight reel' : 'No reel generated'}</h2>
         {artifact && report.identity && <p>{report.identity.mode} · {report.identity.date}</p>}
         <p>{artifact ? `${duration(artifact.duration)} · ${artifact.height}p · ${bytes(artifact.fileSize)}`
-          : <>No play met the selection rules. The scan was saved. You can adjust them in <a href="#settings">Settings</a>.</>}</p>
+          : <>No play met the selection rules. The scan was saved. You can adjust the rules in <a href="#settings?section=highlights">Settings</a>.</>}</p>
         <HighlightBadges counts={counts}/>
         {artifact?.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{artifact.savedPath}</code></details>}
       </div>
+      <button className="secondary-button reel-delete-button" type="button" disabled={busy} onClick={onDelete}>
+        <Trash2 size={16}/> {artifact ? 'Delete highlight' : 'Delete result'}
+      </button>
     </div>
     {artifact && <div className="reel-actions">
       <div className="reel-mode" role="group" aria-label="Playback source">
@@ -448,9 +514,12 @@ function PlayList({report, seekOriginal, playStarts, seekReel}: {
         }
       }
       return <li key={segment.start}>
-        <div><strong>Play {index + 1}{report.artifact ? ` · ${duration(playStarts[index])} in reel` : ''}</strong>
+        <div><strong>{segment.caption?.story?.title ?? `Play ${index + 1}`}</strong>
+          {report.artifact && <small>{duration(playStarts[index])} in reel</small>}
           <small>{Array.from(counts, ([kind, count]) => `${count} × ${cueNames[kind]}`).join(' · ')}</small>
           {segment.caption?.player && <small>{segment.caption.perspective === 'spectator' ? 'Spectating ' : ''}{segment.caption.player}</small>}
+          {segment.caption?.cashoutSequence && <small>Steal attempt {duration(segment.caption.cashoutSequence.contest.start)}–{duration(segment.caption.cashoutSequence.contest.end)} in source</small>}
+          {segment.caption?.cashoutSequence?.teamStealCall !== undefined && <small>Earlier team steal announced at {duration(segment.caption.cashoutSequence.teamStealCall)}</small>}
           {stats?.teamCashGain !== undefined && <small>Team gained +${stats.teamCashGain.toLocaleString('en-NZ')}</small>}
           {stats?.roundSecondsRemaining !== undefined && <small>Round clock {duration(stats.roundSecondsRemaining)}</small>}
           {segment.endReason && <small>{endLabels[segment.endReason]}</small>}</div>

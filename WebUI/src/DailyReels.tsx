@@ -1,102 +1,100 @@
-import { ReelProcessing } from './ReelProcessing';
 import { useEffect, useState } from 'react';
+import { ArrowLeft, Download, Film, Plus } from 'lucide-react';
+import { ReelProcessing } from './ReelProcessing';
 import { VideoPlayer } from './VideoPlayer';
-import { Download, Film, LoaderCircle, Send } from 'lucide-react';
-import { bytes, cueNames, duration, montageURL, request } from './api';
-import type { DailyMontageRequest, DiscordDelivery, DiscordStatus, Job, MontageReport, Recording } from './api';
-import './highlights.css';
+import { DiscordReelButton } from './Publishing';
+import { bytes, cueNames, duration, featuredReels, montageURL, request } from './api';
+import type { DailyMontageRequest, DiscordStatus, Job, MontageReport, Recording } from './api';
+import './daily-reels.css';
 
-const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const dateFormatter = new Intl.DateTimeFormat('en-CA', {
-  calendar: 'gregory', numberingSystem: 'latn', timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-});
+const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const transitionNames: Record<DailyMontageRequest['transition'], string> = {
   stinger: 'Branded stinger', crossfade: 'Crossfade', slide: 'Slide', cut: 'Hard cut',
 };
-function dayKey(date: Date) {
-  const parts = dateFormatter.formatToParts(date);
-  return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)?.value).join('-');
+const stateNames: Record<Job['state'], string> = {
+  queued: 'Queued', running: 'Building', completed: 'Ready', failed: 'Failed', cancelled: 'Cancelled',
+};
+const lengthOptions = [30, 45, 60, 90, 150];
+const transitionOptions = [0.25, 0.5, 0.75, 1];
+const reelsHome = '#daily-reels';
+const newReel = '#daily-reels?view=new';
+const reelLink = (id: string) => `${reelsHome}?reel=${encodeURIComponent(id)}`;
+
+type ReelDraft = Omit<DailyMontageRequest, 'title' | 'players'> & {titles: boolean; title: string; players: string};
+type ReelWindow = Pick<DailyMontageRequest, 'day' | 'throughDay' | 'fromTime' | 'throughTime'>;
+
+function clockFor(timeZone: string) {
+  return new Intl.DateTimeFormat('en-CA', {
+    calendar: 'gregory', numberingSystem: 'latn', timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
 }
 
-export function DailyReels({ recordings, jobs, refresh }: {
-  recordings: Recording[];
-  jobs: Job[];
-  refresh: () => Promise<void>;
+function localStamp(formatter: Intl.DateTimeFormat, value: Date) {
+  const parts = Object.fromEntries(formatter.formatToParts(value).map(({type, value}) => [type, value]));
+  return {day: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`};
+}
+
+function sessionLabel(source: ReelWindow) {
+  if (source.fromTime && source.throughTime) {
+    return `${source.day} ${source.fromTime} – ${source.throughDay || source.day} ${source.throughTime}`;
+  }
+  return source.throughDay && source.throughDay !== source.day ? `${source.day} – ${source.throughDay}` : source.day;
+}
+
+function defaultTitle(source: ReelWindow) {
+  return `${source.throughDay ? 'Highlights' : 'Daily Highlights'} · ${sessionLabel(source)}`;
+}
+
+function reelTitle(job: Job) {
+  return job.montageRequest?.title || (job.montageRequest ? defaultTitle(job.montageRequest) : 'Highlight reel');
+}
+
+function startingDraft(recordings: Recording[], saved?: DailyMontageRequest): ReelDraft {
+  if (saved) return {...saved, transitionSeconds: saved.transitionSeconds || 0.75, titles: Boolean(saved.title),
+    title: saved.title ?? '', players: saved.players?.join(', ') ?? ''};
+  const latest = recordings.map(item => item.recordedAt).sort().at(-1);
+  return {day: localStamp(clockFor(localTimeZone), latest ? new Date(latest) : new Date()).day,
+    dateBasis: 'recorded', timeZone: localTimeZone, transition: 'stinger', transitionSeconds: 0.75,
+    maxSeconds: 90, titles: true, title: '', cueOverlays: true, players: ''};
+}
+
+export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: {
+  recordings: Recording[]; jobs: Job[]; linkedReelID?: string; creating: boolean; refresh: () => Promise<void>;
 }) {
-  const [dateBasisOverride, setDateBasis] = useState<DailyMontageRequest['dateBasis']>();
-  const reels = jobs.filter(job => job.type === 'dailyMontage' && job.montageRequest?.timeZone === timeZone &&
-    !job.montageRequest?.fromTime);
-  const dailyHistory = reels.filter(job => job.state === 'completed');
-  const dateBasis = dateBasisOverride ?? dailyHistory[0]?.montageRequest?.dateBasis ?? 'recorded';
-  const recent = dailyHistory.find(job => job.montageRequest?.dateBasis === dateBasis)?.montageRequest;
-  const [chosenDay, setChosenDay] = useState('');
-  const [chosenEnd, setChosenEnd] = useState<string>();
-  const [transition, setTransition] = useState<DailyMontageRequest['transition']>('stinger');
-  const [transitionSeconds, setTransitionSeconds] = useState(0.75);
-  const [maxSeconds, setMaxSeconds] = useState(90);
-  const [titles, setTitles] = useState(true);
-  const [title, setTitle] = useState('');
-  const [cueOverlays, setCueOverlays] = useState(true);
-  const [players, setPlayers] = useState('');
-  const [discord, setDiscord] = useState<DiscordStatus | null>(null);
-  const savedPlayers = discord?.schedule.players ?? [];
-  const [postStatus, setPostStatus] = useState<{reelID: string; message: string} | null>(null);
+  const [draft, setDraft] = useState<ReelDraft>();
+  const [submitted, setSubmitted] = useState<Job>();
+  const [report, setReport] = useState<MontageReport>();
+  const [reportError, setReportError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const byRecording = featuredReels(jobs);
+  const available = recordings.filter(item => item.state === 'ready' && byRecording.has(item.id));
+  const savedReels = jobs.filter(job => job.type === 'dailyMontage');
+  const history = submitted && !savedReels.some(item => item.id === submitted.id) ? [submitted, ...savedReels] : savedReels;
+  const selected = linkedReelID ? history.find(item => item.id === linkedReelID) : history[0];
+  const savedSettings = selected?.montageRequest;
+  const reportID = !creating && selected?.state === 'completed' ? selected.id : undefined;
+  const visibleReport = report?.jobID === reportID ? report : undefined;
+  const currentDraft = draft ?? startingDraft(available);
 
-  const byRecording = new Map<string, Job>();
-  for (const job of jobs) {
-    if (job.type !== 'highlightReel' || job.state !== 'completed' || job.reelRemovedAt || !job.recordingID) continue;
-    const previous = byRecording.get(job.recordingID);
-    if (!previous || (previous.scanRange && !job.scanRange)) byRecording.set(job.recordingID, job);
-  }
-  const dayFor = (item: Recording) => dayKey(new Date(dateBasis === 'recorded' ? item.recordedAt : item.importedAt));
-  const available = recordings.filter(item => item.state === 'ready' && byRecording.get(item.id)?.reelOutcome === 'exported');
-  const availableDays = [...new Set(available.map(dayFor))].sort().reverse();
-  const day = chosenDay || recent?.day || availableDays[0] || dayKey(new Date());
-  const enteredEnd = chosenEnd ?? recent?.throughDay ?? '';
-  const end = enteredEnd || day;
-  const rangeValid = end >= day;
-  const inRange = (item: Recording) => {
-    const date = dayFor(item);
-    return day <= date && date <= end;
-  };
-  const total = recordings.filter(inRange).length;
-  const eligible = available.filter(inRange).length;
-  const matching = reels.filter(job => job.montageRequest?.day === day
-    && (job.montageRequest.throughDay || day) === end && job.montageRequest.dateBasis === dateBasis);
-  const active = matching.find(job => job.state === 'queued' || job.state === 'running');
-  const latest = matching[0];
-  const completed = matching.filter(job => job.state === 'completed');
-  const [historyID, setHistoryID] = useState('');
-  const selectedID = completed.find(job => job.id === historyID)?.id ?? completed[0]?.id;
-  const [report, setReport] = useState<MontageReport | null>(null);
-  const [reportError, setReportError] = useState('');
-  const visibleReport = report?.jobID === selectedID ? report : null;
-  const defaultTitle = day === end ? `Daily Highlights · ${day}` : `Highlights · ${day} – ${end}`;
+  useEffect(() => { window.scrollTo({top: 0, behavior: 'instant'}); }, [creating, linkedReelID]);
 
   useEffect(() => {
     setReportError('');
-    if (!selectedID) return;
+    if (!reportID) return;
     const abort = new AbortController();
-    request<MontageReport>(`montages/${selectedID}`, 'GET', undefined, abort.signal)
-      .then(setReport)
+    request<MontageReport>(`montages/${reportID}`, 'GET', undefined, abort.signal)
+      .then(result => { if (!abort.signal.aborted) setReport(result); })
       .catch(reason => { if (!abort.signal.aborted) setReportError(String(reason)); });
     return () => abort.abort();
-  }, [selectedID]);
+  }, [reportID]);
 
-  useEffect(() => {
-    const abort = new AbortController();
-    request<DiscordStatus>('publishing/discord', 'GET', undefined, abort.signal)
-      .then(setDiscord).catch(() => {});
-    return () => abort.abort();
-  }, []);
-
-  async function invoke(path: string, payload?: DailyMontageRequest) {
-    setError('');
+  async function invoke(path: string) {
     setBusy(true);
+    setError('');
     try {
-      await request(path, 'POST', payload);
+      await request(path, 'POST');
       await refresh();
     } catch (reason) {
       setError(String(reason));
@@ -105,142 +103,224 @@ export function DailyReels({ recordings, jobs, refresh }: {
     }
   }
 
-  async function post(reelID: string) {
+  async function build(payload: DailyMontageRequest) {
     setBusy(true);
+    setError('');
     try {
-      const item = await request<DiscordDelivery>(`publishing/discord/reels/${reelID}`, 'POST');
-      const message = item.state === 'posted' ? 'Already posted to Discord.' :
-        item.state === 'failed' || item.state === 'uncertain' ? 'Check this delivery in Publishing.' :
-        'Discord post queued. Follow its delivery in Publishing.';
-      setPostStatus({reelID, message});
+      const job = await request<Job>('montages', 'POST', payload);
+      setSubmitted(job);
+      location.hash = reelLink(job.id);
+      await refresh();
     } catch (reason) {
-      setPostStatus({reelID, message: String(reason)});
+      setError(String(reason));
     } finally {
       setBusy(false);
     }
   }
 
-  return <div className="daily-reels">
-    <div className="daily-date-controls">
-      <label>Start date
-        <input type="date" value={day} onChange={event => {
-          const value = event.target.value;
-          setChosenDay(value);
-          if (enteredEnd && value > enteredEnd) setChosenEnd('');
-          setHistoryID('');
-          setError('');
-        }}/>
-      </label>
-      <label>End date
-        <input type="date" value={enteredEnd} min={day}
-          onChange={event => { setChosenEnd(event.target.value); setHistoryID(''); setError(''); }}/>
-      </label>
-      <label>Date basis
-        <select value={dateBasis} onChange={event => {
-          setDateBasis(event.target.value === 'imported' ? 'imported' : 'recorded');
-          setChosenDay('');
-          setChosenEnd(undefined);
-          setHistoryID('');
-          setError('');
-        }}>
-          <option value="recorded">Recorded on</option><option value="imported">Imported on</option>
-        </select>
-      </label>
-      <p className="daily-date-help">The end date is inclusive. Leave it blank for one day.</p>
+  function begin(saved?: DailyMontageRequest) {
+    setDraft(startingDraft(available, saved));
+    setError('');
+    location.hash = selected ? newReel + '&reel=' + encodeURIComponent(selected.id) : newReel;
+  }
+
+  return <div className="reels-studio">
+    <div className="reels-toolbar">
+      {creating ? <a className="secondary-button" href={selected ? reelLink(selected.id) : reelsHome}
+        onClick={() => setError('')}><ArrowLeft size={16}/> Saved reels</a>
+        : <h2>Saved reels <span>{history.length}</span></h2>}
+      {!creating && <button className="primary-button" type="button" onClick={() => begin()}><Plus size={17}/> New reel</button>}
     </div>
-    {(selectedID || reportError) && <section className="reel-workspace" aria-label="Highlight reel preview">
-      <div className="reel-result-title">
-        <div><h2>{visibleReport?.plan.request.title || 'Highlight reel'}</h2>
-          {visibleReport && <p>{duration(visibleReport.artifact.duration)} · {visibleReport.artifact.height}p · {bytes(visibleReport.artifact.fileSize)} · {visibleReport.plan.clips.length} clips</p>}
-          {visibleReport?.artifact.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{visibleReport.artifact.savedPath}</code></details>}</div>
-        {visibleReport && <div className="daily-result-actions">
-          <a className="primary-button" href={montageURL(visibleReport.jobID, true)}><Download size={16}/> Download MP4</a>
-          {discord?.configured && <button className="secondary-button" type="button" disabled={busy}
-            onClick={() => void post(visibleReport.jobID)}><Send size={15}/> Post to Discord</button>}
-          {discord && !discord.configured && <a className="secondary-button" href="#publishing"><Send size={15}/> Set up Discord</a>}
-        </div>}
-      </div>
-      {postStatus && postStatus.reelID === selectedID && <span className="daily-publish-feedback" role="status">{postStatus.message}</span>}
-      {completed.length > 1 && <label className="reel-run-picker daily-history">Reel version
-        <select value={historyID} onChange={event => setHistoryID(event.target.value)}>
-          <option value="">Latest</option>
-          {completed.map(job => <option key={job.id} value={job.id}>{new Date(job.createdAt).toLocaleString()} · {job.montageRequest && transitionNames[job.montageRequest.transition]}
-            {job.montageRequest?.players?.length ? ` · ${job.montageRequest.players.join(', ')}` : ''}</option>)}
+    {error && <p className="error" role="alert">{error}</p>}
+    {creating ? <ReelBuilder draft={currentDraft} change={value => { setDraft(value); setError(''); }}
+      recordings={recordings} available={available} busy={busy} build={build}/>
+    : !history.length ? <section className="empty">
+      <Film size={30}/><h2>No reels yet</h2>
+      <p>{available.length ? 'Choose a date range to turn existing highlights into a reel.' : 'Build some individual highlights to use in your first reel.'}</p>
+      {!available.length && <a className="secondary-button" href="#highlights">Go to Highlights</a>}
+    </section> : <div className="reels-content">
+      <label className="reels-mobile-history">Saved reel
+        <select value={selected?.id ?? ''} onChange={event => { setError(''); location.hash = reelLink(event.target.value); }}>
+          {!selected && <option value="" disabled>Select a reel</option>}
+          {history.map(item => <option key={item.id} value={item.id}>{reelTitle(item)} · {stateNames[item.state]} · {new Date(item.createdAt).toLocaleString()}</option>)}
         </select>
-      </label>}
-      {reportError && <div className="error" role="alert">{reportError}</div>}
-      {visibleReport ? <>
-        <VideoPlayer key={visibleReport.jobID} label="Highlight reel video" src={montageURL(visibleReport.jobID)}/>
-        <details className="reel-evidence"><summary>Source clips</summary>
-          <ul>{visibleReport.plan.clips.map((clip, index) => <li key={index}>
-            <div><strong>{clip.recordingTitle}</strong><small>{duration(clip.start)}–{duration(clip.end)} in original</small></div>
-            {clip.caption && <span className="reel-cue-status">{cueNames[clip.caption.kind]}
-              {clip.caption.player && ` · ${clip.caption.perspective === 'spectator' ? 'Spectating ' : ''}${clip.caption.player}`}
-            </span>}
-          </li>)}</ul>
-        </details>
-      </> : !reportError && <p role="status">Opening highlight reel…</p>}
-    </section>}
-    <details className="reel-workspace daily-builder" open={!selectedID || Boolean(active)}>
-      <summary>Build a reel</summary>
-      <form className="daily-form" onSubmit={event => {
-        event.preventDefault();
-        if (!rangeValid) return;
-        setHistoryID('');
-        const roster = players.split(',').map(player => player.trim()).filter(Boolean);
-        void invoke('montages', {day, throughDay: end === day ? undefined : end, timeZone, dateBasis, transition,
-          transitionSeconds, maxSeconds, cueOverlays, ...(roster.length ? {players: roster} : {}),
-          ...(titles ? {title: title.trim() || defaultTitle} : {})});
-      }}>
-        <div className="daily-fields">
-          <label>Length budget
-            <select value={maxSeconds} onChange={event => setMaxSeconds(Number(event.target.value))}>
-              <option value={45}>45 seconds</option><option value={90}>90 seconds</option><option value={150}>2 minutes 30 seconds</option>
-            </select>
-          </label>
-          <label>Transition
-            <select value={transition} onChange={event => setTransition(event.target.value as DailyMontageRequest['transition'])}>
-              {Object.entries(transitionNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-          {transition !== 'cut' && <label>Transition length
-            <select value={transitionSeconds} onChange={event => setTransitionSeconds(Number(event.target.value))}>
-              <option value={0.25}>0.25 seconds</option><option value={0.5}>0.50 seconds</option><option value={0.75}>0.75 seconds</option>
-              <option value={1}>1 second</option>
-            </select>
-          </label>}
+      </label>
+      <nav className="reels-history-list" aria-label="Saved reels">
+        {history.map(item => <a key={item.id} href={reelLink(item.id)} onClick={() => setError('')}
+          aria-current={selected?.id === item.id ? 'page' : undefined}>
+          <strong>{reelTitle(item)}</strong>
+          <div><span>{new Date(item.createdAt).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</span>
+            <span className={`reels-state ${item.state}`}>{stateNames[item.state]}</span></div>
+        </a>)}
+      </nav>
+      {selected ? <section key={selected.id} className="reels-panel reels-preview" aria-label="Selected reel">
+        <div className="reels-preview-heading">
+          <div><h2>{reelTitle(selected)}</h2>
+            {savedSettings && <p>{reelTitle(selected) !== defaultTitle(savedSettings) && `${sessionLabel(savedSettings)} · `}
+              {savedSettings.dateBasis === 'recorded' ? 'Recorded dates' : 'Import dates'} · {savedSettings.timeZone}</p>}
+            {visibleReport && <p>{duration(visibleReport.artifact.duration)} · {visibleReport.artifact.height}p · {bytes(visibleReport.artifact.fileSize)} · {visibleReport.plan.clips.length} {visibleReport.plan.clips.length === 1 ? 'clip' : 'clips'}</p>}</div>
+          <span className={`reels-state ${selected.state}`}>{stateNames[selected.state]}</span>
         </div>
-        <details className="daily-options"><summary>Editing options</summary>
-        <div className="daily-title">
-          <label className="daily-check"><input type="checkbox" checked={titles} onChange={event => setTitles(event.target.checked)}/> Animated opener</label>
-          {titles && <label>Opening title<input maxLength={72} value={title} placeholder={defaultTitle} onChange={event => setTitle(event.target.value)}/></label>}
-          <label className="daily-check"><input type="checkbox" checked={cueOverlays} onChange={event => setCueOverlays(event.target.checked)}/> Animated event counters</label>
-          <label>Filter by player
-            <input value={players} onChange={event => setPlayers(event.target.value)}
-              placeholder="Optional · separate handles with commas"/>
-          </label>
-          {savedPlayers.length > 0 && <button className="text-button" type="button"
-            onClick={() => setPlayers(savedPlayers.join(', '))}>Use saved players</button>}
+        {reportError && <p className="error" role="alert">{reportError}</p>}
+        <div className="reels-preview-actions">
+          {visibleReport && <>
+            <a className="primary-button" href={montageURL(visibleReport.jobID, true)}><Download size={16}/> Download MP4</a>
+            <DiscordReelButton key={visibleReport.jobID} reelID={visibleReport.jobID}/>
+          </>}
+          {savedSettings && <button type="button" className="secondary-button"
+            onClick={() => begin(savedSettings)}>Use these settings</button>}
+          {(selected.state === 'queued' || selected.state === 'running') &&
+            <button className="secondary-button" type="button" disabled={busy}
+              onClick={() => void invoke(`jobs/${selected.id}/cancel`)}>Cancel build</button>}
+          {(selected.state === 'failed' || selected.state === 'cancelled') &&
+            <button className="primary-button" type="button" disabled={busy}
+              onClick={() => void invoke(`jobs/${selected.id}/retry`)}>{selected.renderReady ? 'Retry save' : 'Retry build'}</button>}
         </div>
-        </details>
-        <div className="daily-submit">
-          <span>{!rangeValid ? 'Choose an end date on or after the start date' :
-            eligible ? `${eligible} of ${total} recordings ready` : 'No exportable highlights in this date range'}</span>
-          {active ? <button type="button" className="secondary-button" disabled={busy}
-            onClick={() => void invoke(`jobs/${active.id}/cancel`)}>Cancel build</button>
-            : <button className="primary-button" type="submit" disabled={busy || !rangeValid || eligible === 0}><Film size={16}/> Build reel</button>}
-        </div>
-        {active?.state === 'running' && <ReelProcessing job={active}/>}
-        {active && <p className="daily-status" role="status">
-          <LoaderCircle size={16} className={active.state === 'running' ? 'spin' : ''}/>
-          {active.state === 'queued' ? 'Reel queued' : 'Building reel'}
-        </p>}
-      </form>
-      {error && <div className="error" role="alert">{error}</div>}
-      {(latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
-        <p>{latest.error || 'Reel cancelled.'}</p>
-        <button className="secondary-button" disabled={busy || Boolean(active)} onClick={() => void invoke(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
-      </div>}
-    </details>
+        {visibleReport ? <ReelPlayback report={visibleReport}/>
+          : selected.state === 'completed' && !reportError ? <p role="status">Opening reel…</p>
+          : selected.state === 'running' ? <ReelProcessing job={selected}/>
+          : selected.state === 'queued' ? <p role="status">Waiting for the media worker.</p>
+          : selected.error && <p className="media-error" role="alert">{selected.error}</p>}
+      </section> : <section className="empty"><h2>Reel unavailable</h2><p>Select a saved reel to continue.</p></section>}
+    </div>}
   </div>;
+}
+
+function ReelPlayback({report}: {report: MontageReport}) {
+  return <>
+    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)}/>
+    {report.artifact.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{report.artifact.savedPath}</code></details>}
+    <details className="reel-evidence">
+      <summary>Source clips · {report.plan.clips.length}</summary>
+      <ul>{report.plan.clips.map((clip, index) => <li key={index}>
+        <div><a href={`#highlights?recording=${encodeURIComponent(clip.recordingID)}`}>
+          {clip.caption?.story?.title ?? clip.recordingTitle}</a>
+          <small>{duration(clip.start)}–{duration(clip.end)} in original{clip.caption?.story && ` · ${clip.recordingTitle}`}</small>
+          {clip.caption?.cashoutSequence?.teamStealCall !== undefined && <small>Includes the earlier team steal</small>}</div>
+        {clip.caption && <span className="reel-cue-status">{cueNames[clip.caption.kind]}
+          {!clip.caption.story && clip.caption.player && ` · ${clip.caption.perspective === 'spectator' ? 'Spectating ' : ''}${clip.caption.player}`}</span>}
+      </li>)}</ul>
+    </details>
+  </>;
+}
+
+function ReelBuilder({draft, change, recordings, available, busy, build}: {
+  draft: ReelDraft; change: (draft: ReelDraft) => void; recordings: Recording[];
+  available: Recording[]; busy: boolean; build: (payload: DailyMontageRequest) => Promise<void>;
+}) {
+  const [savedPlayers, setSavedPlayers] = useState<string[]>([]);
+  useEffect(() => {
+    const abort = new AbortController();
+    request<DiscordStatus>('publishing/discord', 'GET', undefined, abort.signal)
+      .then(status => { if (!abort.signal.aborted) setSavedPlayers(status.schedule.players); })
+      .catch(() => {});
+    return () => abort.abort();
+  }, []);
+
+  const formatter = clockFor(draft.timeZone);
+  const usesHours = draft.fromTime !== undefined;
+  const dayOf = (recording: Recording) => localStamp(formatter,
+    new Date(draft.dateBasis === 'recorded' ? recording.recordedAt : recording.importedAt));
+  const endDay = draft.throughDay || draft.day;
+  const startTime = draft.fromTime ?? '';
+  const endTime = draft.throughTime ?? '';
+  const rangeValid = Boolean(draft.day) && endDay >= draft.day &&
+    (!usesHours || (Boolean(startTime && endTime) && (endDay > draft.day || endTime > startTime)));
+  function inRange(recording: Recording) {
+    if (!rangeValid) return false;
+    const {day, time} = dayOf(recording);
+    if (day < draft.day || day > endDay) return false;
+    if (!usesHours) return true;
+    return (day !== draft.day || time >= startTime) && (day !== endDay || time < endTime);
+  }
+  const included = available.filter(inRange);
+  const total = recordings.filter(item => item.game === 'the-finals' && inRange(item)).length;
+  const usefulDays = [...new Set(available.map(item => dayOf(item).day))].sort().reverse().slice(0, 4);
+  const scope = {...draft, throughDay: endDay === draft.day ? undefined : endDay};
+  const fallbackTitle = defaultTitle(scope);
+
+  function update(changes: Partial<ReelDraft>) { change({...draft, ...changes}); }
+
+  function submit() {
+    if (!rangeValid || included.length === 0) return;
+    const {title, titles, players, ...settings} = scope;
+    const roster = players.split(',').map(player => player.trim()).filter(Boolean);
+    void build({...settings, title: titles ? title.trim() || fallbackTitle : undefined, players: roster.length ? roster : undefined});
+  }
+
+  return <form className="reels-builder" onSubmit={event => { event.preventDefault(); submit(); }}>
+    <section className="reels-panel reels-source-form" aria-labelledby="reels-edit-sources">
+      <h2 id="reels-edit-sources">Choose recordings</h2>
+      <div className="reels-fields">
+        <label>Start date<input type="date" required value={draft.day} onInput={event => {
+          const day = event.currentTarget.value;
+          update({day, throughDay: draft.throughDay && draft.throughDay >= day ? draft.throughDay : undefined});
+        }}/></label>
+        <label>End date <small>Optional for one day</small><input type="date" min={draft.day} value={draft.throughDay ?? ''}
+          onInput={event => update({throughDay: event.currentTarget.value || undefined})}/></label>
+        <label>Use date<select value={draft.dateBasis} onChange={event => {
+          const dateBasis = event.target.value === 'imported' ? 'imported' : 'recorded';
+          const dates = available.map(item => dateBasis === 'imported' ? item.importedAt : item.recordedAt).sort();
+          const day = dates.length ? localStamp(formatter, new Date(dates[dates.length - 1])).day : draft.day;
+          update({dateBasis, day, throughDay: undefined});
+        }}><option value="recorded">Recorded</option><option value="imported">Imported</option></select></label>
+      </div>
+      {usefulDays.length > 0 && <div className="reels-quick-dates" aria-label="Recent dates with highlights">
+        {usefulDays.map(day => <button className="secondary-button" type="button" key={day}
+          aria-pressed={day === draft.day && day === endDay && !usesHours}
+          onClick={() => update({day, throughDay: undefined, fromTime: undefined, throughTime: undefined})}>{day}</button>)}
+      </div>}
+      <label className="reels-check"><input type="checkbox" checked={usesHours}
+        onChange={event => update(event.target.checked ? {fromTime: '09:00', throughTime: '23:00'}
+          : {fromTime: undefined, throughTime: undefined})}/> Limit to session hours</label>
+      {usesHours && <div className="reels-fields">
+        <label>Start time<input type="time" required value={startTime} onInput={event => update({fromTime: event.currentTarget.value})}/></label>
+        <label>End time<input type="time" required value={endTime} onInput={event => update({throughTime: event.currentTarget.value})}/></label>
+      </div>}
+      <p className="reels-help">{usesHours ? 'For an overnight session, set the end date to the following day. ' : ''}Dates use {draft.timeZone}.</p>
+      {rangeValid && included.length > 0 && <details className="reels-source-summary">
+        <summary>{included.length} {included.length === 1 ? 'recording has' : 'recordings have'} highlights</summary>
+        <ul>{included.map(item => <li key={item.id}>{item.title}</li>)}</ul>
+      </details>}
+    </section>
+
+    <section className="reels-panel reels-edit-form" aria-labelledby="reels-edit-style">
+      <h2 id="reels-edit-style">Edit options</h2>
+      <div className="reels-fields">
+        <label>Maximum length<select value={draft.maxSeconds} onChange={event => update({maxSeconds: Number(event.target.value)})}>
+          {[...new Set([...lengthOptions, draft.maxSeconds])].sort((a, b) => a - b)
+            .map(value => <option key={value} value={value}>{duration(value)}</option>)}</select></label>
+        <label>Transition<select value={draft.transition} onChange={event => update({transition: event.target.value as DailyMontageRequest['transition']})}>
+          {Object.entries(transitionNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      </div>
+      <details className="reels-more-options">
+        <summary>Titles, event counters and players</summary>
+        <label className="reels-check"><input type="checkbox" checked={draft.titles}
+          onChange={event => update({titles: event.target.checked})}/> Opening and closing cards</label>
+        {draft.titles && <label>Opening title<input maxLength={72} value={draft.title} placeholder={fallbackTitle}
+          onChange={event => update({title: event.target.value})}/></label>}
+        <label className="reels-check"><input type="checkbox" checked={draft.cueOverlays !== false}
+          onChange={event => update({cueOverlays: event.target.checked})}/> Animated event counters</label>
+        {draft.transition !== 'cut' && <label>Transition length
+          <select value={draft.transitionSeconds} onChange={event => update({transitionSeconds: Number(event.target.value)})}>
+            {[...new Set([...transitionOptions, draft.transitionSeconds])].sort((a, b) => a - b)
+              .map(value => <option key={value} value={value}>{value} {value === 1 ? 'second' : 'seconds'}</option>)}
+          </select></label>}
+        <label>Filter by player<input value={draft.players} placeholder="Separate handles with commas"
+          onChange={event => update({players: event.target.value})}/></label>
+        {savedPlayers.length > 0 && <button type="button" className="text-button"
+          onClick={() => update({players: savedPlayers.join(', ')})}>Use saved players</button>}
+      </details>
+    </section>
+
+    <div className="reels-build-footer">
+      <div role="status">{!rangeValid ? 'Choose a valid date range and session time.'
+        : included.length > 0 ? `${included.length} of ${total} recordings have highlights`
+        : 'No recordings with highlights in this range.'}
+        {rangeValid && included.length === 0 && <a href="#highlights" className="text-button">Go to Highlights</a>}</div>
+      <button type="submit" className="primary-button" disabled={busy || !rangeValid || included.length === 0}>
+        <Film size={16}/> {busy ? 'Queuing…' : 'Build reel'}
+      </button>
+    </div>
+  </form>;
 }

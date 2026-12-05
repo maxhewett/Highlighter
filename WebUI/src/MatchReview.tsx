@@ -164,7 +164,7 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
             <button type="button" className="secondary-button" disabled={busy} onClick={() => void change(() => link(match))}>Link match</button>
           </li>)}</ul> : <p>No recent matches were available for this player.</p>}
         </div>}
-      </> : <p><a href="#settings">Set up match lookup in Settings</a>{choices.preferred && <>
+      </> : <p><a href="#settings?section=integrations">Set up match lookup in Settings</a>{choices.preferred && <>
         {' · '}<a href={`https://finals.id/player/${encodeURIComponent(choices.preferred)}`} target="_blank" rel="noreferrer">Open saved player on finals.id</a>
       </>}</p>}
     </div>}

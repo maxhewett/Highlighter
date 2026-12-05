@@ -10,6 +10,113 @@ import MediaIngestion
 import JobEngine
 @testable import MediaEngine
 
+@Test func deletingHighlightsCanReprocessOrPersistentlySkipTheRecording() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    let captures = root.appendingPathComponent("captures")
+    let exports = root.appendingPathComponent("exports")
+    try FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = Data("synthetic highlight transport fixture".utf8)
+    let original = captures.appendingPathComponent("recording.mp4")
+    try fixture.write(to: original)
+    let modified = try #require(original.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+    let folder = WatchedFolder(id: "fixture", path: captures.path)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    config.watchedFolders = [folder]
+    let database = root.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: database)
+    var source = Recording(path: original.path, folder: folder, fingerprint: "fixture", fileSize: Int64(fixture.count),
+                           modified: modified.timeIntervalSince1970)
+    try await store.insert(source)
+    let importJob = try #require(await store.claimNext())
+    source.state = .ready
+    source.metadata = MediaMetadata(duration: 30, width: 320, height: 180, frameRate: 30, codec: "avc1")
+    try await store.finishImport(source, jobID: importJob.id, automaticHighlights: false)
+    let recordingID = source.id
+    let range = ScanRange(start: 3, end: 18)
+    let originalJob = try await store.enqueueReel(recordingID: recordingID, range: range)
+
+    func complete(_ job: PersistentJob) async throws -> URL {
+        let export = exports.appendingPathComponent(ReelReport.filename(jobID: job.id))
+        try fixture.write(to: export)
+        let artifact = ReelArtifact(duration: 6, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0,
+                                    fileSize: Int64(fixture.count))
+        try await store.completeReel(ReelReport(jobID: job.id, recordingID: recordingID, sourceFingerprint: "fixture",
+            detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0,
+            scanSeconds: 0, cues: [], segments: [], artifact: artifact))
+        return export
+    }
+
+    _ = try await store.claimNext()
+    let firstExport = try await complete(originalJob)
+    let selection = HighlightSelection(minimumEvents: 3, windowSeconds: 10)
+    _ = try await store.updateHighlightSelection(selection)
+    let app = try await Application.make(.testing)
+    let worker = JobWorker(store: store) { _ in }
+    let ingestor = FolderIngestor(store: store, configuration: config)
+    let headers: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+    let recordingRoute = "/api/v1/recordings/\(recordingID)"
+    let first = "/api/v1/reels/\(originalJob.id)"
+    do {
+        try configure(app, configuration: config, store: store, ingestor: ingestor, worker: worker)
+        try await app.testing().test(.DELETE, "\(first)?after=bad", headers: headers, afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        for _ in 0..<2 {
+            try await app.testing().test(.DELETE, "\(first)?after=reprocess", headers: headers, afterResponse: {
+                #expect($0.status == .noContent)
+            })
+        }
+        try await app.testing().test(.GET, "\(first)/video", headers: headers, afterResponse: { #expect($0.status == .notFound) })
+        #expect(try Data(contentsOf: firstExport) == fixture)
+        #expect(try await store.reel(originalJob.id) != nil)
+        let reprocess = try #require(await store.claimNext())
+        #expect(reprocess.analysisSourceID == originalJob.id && reprocess.scanRange == range)
+        #expect(reprocess.highlightSelection == selection)
+        let second = "/api/v1/reels/\(reprocess.id)"
+        try await app.testing().test(.PUT, "\(recordingRoute)/highlight-processing", headers: headers,
+                                     body: ByteBuffer(string: #"{"skipped":true}"#), afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        let secondExport = try await complete(reprocess)
+        let queued = try await store.enqueueReel(recordingID: recordingID, range: nil, rescan: true)
+        try await app.testing().test(.DELETE, "\(second)?after=skip", headers: headers, afterResponse: {
+            #expect($0.status == .noContent)
+        })
+        #expect(try await store.job(queued.id)?.state == .cancelled)
+        #expect(try await store.claimNext() == nil)
+        #expect(try Data(contentsOf: secondExport) == fixture)
+        let reopened = try LibraryStore(path: database)
+        #expect(try await reopened.recording(recordingID)?.highlightProcessingSkipped == true)
+        try await app.testing().test(.POST, "\(recordingRoute)/reels", headers: headers, afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        try await app.testing().test(.POST, "/api/v1/jobs/\(queued.id)/retry", headers: headers, afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        try await app.testing().test(.GET, "\(recordingRoute)/stream", headers: ["Host": "127.0.0.1:8797", "Range": "bytes=0-7"],
+                                     afterResponse: {
+            #expect($0.status == .partialContent)
+            #expect(Array($0.body.readableBytesView) == Array(fixture.prefix(8)))
+        })
+        try await app.testing().test(.PUT, "\(recordingRoute)/highlight-processing", headers: headers,
+                                     body: ByteBuffer(string: #"{"skipped":false}"#), afterResponse: {
+            #expect($0.status == .ok)
+            let resumed = try $0.content.decode(Recording.self)
+            #expect(resumed.highlightProcessingSkipped != true)
+        })
+        #expect(try await reopened.recording(recordingID)?.highlightProcessingSkipped != true)
+        try await app.testing().test(.POST, "\(recordingRoute)/reels", headers: headers, afterResponse: { #expect($0.status == .ok) })
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
 @Test func webWatchFolderPersistsAndPausedRecordingsStillStream() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -490,7 +597,7 @@ import JobEngine
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
     let settings = try JSONCoding.decoder().decode(PhoneAccessConfiguration.self,
-        from: Data(#"{"address":"192.168.1.51","port":8798}"#.utf8))
+        from: Data(#"{"address":"192.168.1.51","port":8798,"trustedAdministration":false}"#.utf8))
     #expect(settings.accessEnabled)
     #expect(!settings.authenticationRequired)
     #expect(settings.url == "http://192.168.1.51:8798")
@@ -585,6 +692,49 @@ import JobEngine
     }
 }
 
+@Test func trustedNetworkUsesTheSameSettingsOnEachServerAddress() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let addresses = ["192.168.2.8", "10.36.4.8"]
+    let phone = try PhoneAccess(settings: .init(address: "auto", port: 8798), webRoot: config.webRoot, addresses: addresses)
+    let app = try await Application.make(.testing)
+    let publisher = DiscordPublisher(store: store, storage: root, webRoot: URL(fileURLWithPath: config.webRoot))
+    let headers: HTTPHeaders = ["Host": "10.36.4.8:8798", "Origin": "http://10.36.4.8:8798", "Content-Type": "application/json"]
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, discord: publisher, phone: phone)
+        for address in addresses {
+            try await app.testing().test(.GET, "/api/v1/status", headers: ["Host": "\(address):8798"], afterResponse: {
+                let status = try $0.content.decode(ServerStatus.self)
+                #expect(status.canManageSettings == true)
+            })
+        }
+        let body = ByteBuffer(string: #"{"stabilitySeconds":20,"scanIntervalSeconds":60,"automaticHighlights":false}"#)
+        try await app.testing().test(.PUT, "/api/v1/settings/folder-processing", headers: headers, body: body,
+                                     afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.GET, "/api/v1/folders/monitor", headers: headers, afterResponse: {
+            let monitor = try $0.content.decode(FolderMonitor.self)
+            #expect(monitor.scanIntervalSeconds == 60 && !monitor.automaticHighlights)
+        })
+        try await app.testing().test(.GET, "/api/v1/publishing/discord", headers: headers, afterResponse: { #expect($0.status == .ok) })
+        let crossOrigin: HTTPHeaders = ["Host": "10.36.4.8:8798", "Origin": "http://192.168.2.8:8798"]
+        try await app.testing().test(.PUT, "/api/v1/settings/folder-processing", headers: crossOrigin, body: body,
+                                     afterResponse: { #expect($0.status == .forbidden) })
+        #expect(PhoneAccessConfiguration.isTrustedPeer("172.20.30.40"))
+        #expect(PhoneAccessConfiguration.isTrustedPeer("100.90.30.40"))
+        #expect(!PhoneAccessConfiguration.isTrustedPeer("203.0.113.5"))
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
 private actor CapturedDiscordPosts {
     var count = 0
     var checks = 0
@@ -616,15 +766,90 @@ private actor CapturedDiscordPosts {
 
 private actor ScheduledUploadFixture {
     private(set) var count = 0
+    private(set) var receivedBytes: [Int] = []
+    let acceptedBytes: Int?
+
+    init(acceptedBytes: Int? = nil) { self.acceptedBytes = acceptedBytes }
 
     func send(_ request: URLRequest, _ body: Data) throws -> (Data, HTTPURLResponse) {
         count += 1
         let url = try #require(request.url)
         #expect(request.httpMethod == "POST" && url.host == "discord.com")
         #expect(body.range(of: Data("ftyp".utf8)) != nil)
+        receivedBytes.append(body.count)
+        if let acceptedBytes, body.count > acceptedBytes {
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"code":40005,"message":"Request entity too large"}"#.utf8), response)
+        }
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
         return (Data(#"{"id":"123456789012345679"}"#.utf8), response)
     }
+}
+
+@Test(arguments: [false, true])
+func discordSizeRejectionRetriesWithSmallerAttachmentFromSameReel(legacyFailure: Bool) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let exports = root.appendingPathComponent("exports")
+    try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let options = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45)
+    let plan = DailyMontagePlan(request: options, clips: [.init(recordingID: UUID(), sourceFingerprint: "fixture",
+                                                              sourceReelID: UUID(), recordingTitle: "Fixture", start: 0, end: 2)])
+    let job = try await store.enqueueMontage(plan)
+    _ = try await store.claimNext()
+    let movie = exports.appendingPathComponent(ReelReport.filename(jobID: job.id))
+    try await writeScheduledVideoFixture(movie)
+    // An ISO BMFF free box pads this synthetic MP4 past the simulated webhook limit.
+    let padding = legacyFailure ? 88_300_000 : 5_000_000
+    var boxSize = UInt32(padding + 8).bigEndian
+    let file = try FileHandle(forWritingTo: movie)
+    try file.seekToEnd()
+    try file.write(contentsOf: withUnsafeBytes(of: &boxSize) { Data($0) })
+    try file.write(contentsOf: Data("free".utf8))
+    try file.truncate(atOffset: file.offset() + UInt64(padding))
+    try file.close()
+    let size = try #require(movie.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+    try await store.completeMontage(MontageReport(jobID: job.id, plan: plan,
+        artifact: ReelArtifact(duration: 2, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0, fileSize: Int64(size))))
+
+    let fallback = legacyFailure ? 50 : 5
+    let fixture = ScheduledUploadFixture(acceptedBytes: fallback * 1_000_000 - 100_000)
+    let transport = DiscordTransport { request, payload in try await fixture.send(request, payload) }
+    let publisher = DiscordPublisher(store: store, storage: root, webRoot: root.appendingPathComponent("web"), transport: transport)
+    var schedule = DiscordSchedule()
+    schedule.uploadLimitMB = legacyFailure ? 100 : 250
+    let settings = try JSONSerialization.jsonObject(with: JSONCoding.encoder().encode(schedule))
+    let payload = try JSONSerialization.data(withJSONObject: [
+        "schedule": settings,
+        "webhook": "https://discord.com/api/webhooks/123456789012345678/SYNTHETIC_TOKEN_FOR_TESTS",
+    ])
+    _ = try await publisher.update(JSONCoding.decoder().decode(DiscordSettingsUpdate.self, from: payload))
+    let delivery = try await publisher.queue(reelID: job.id)
+    if legacyFailure {
+        var failed = delivery
+        failed.state = .failed
+        failed.attempts = 1
+        failed.attachmentBytes = size
+        failed.attachmentCompressed = false
+        failed.detail = "Discord rejected the attachment size. Lower the upload limit in Publishing and retry, or use a shorter reel."
+        try await store.updateDiscordDelivery(failed)
+        let status = try await publisher.status()
+        #expect(status.builds?.first(where: { $0.reelID == job.id })?.state == .completed)
+        _ = try await publisher.retry(delivery.id)
+    } else {
+        try await publisher.tick()
+    }
+    let queued = try #require(await publisher.status(reelID: job.id).deliveries.first)
+    #expect(queued.id == delivery.id && queued.state == .queued && queued.fallbackLimitMB == fallback)
+    if !legacyFailure { #expect(queued.detail?.contains("rejected the attachment size") == true) }
+    try await publisher.tick()
+    let posted = try #require(await publisher.status(reelID: job.id).deliveries.first)
+    #expect(posted.id == delivery.id && posted.state == .posted && posted.attachmentCompressed == true)
+    #expect(await fixture.receivedBytes.count == (legacyFailure ? 1 : 2))
+    #expect(try await publisher.status().effectiveUploadLimitMB == fallback)
+    #expect(try await store.jobs().count == 1)
 }
 
 private func writeScheduledVideoFixture(_ url: URL) async throws {

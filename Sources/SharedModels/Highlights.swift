@@ -1,6 +1,14 @@
 import CryptoKit
 import Foundation
 
+public enum HighlightRemovalAction: String, Codable, Sendable {
+    case delete, skip, reprocess
+}
+
+public struct HighlightProcessingUpdate: Codable, Sendable {
+    public let skipped: Bool
+}
+
 public struct ScanRange: Codable, Sendable, Equatable {
     public var start: Double
     public var end: Double
@@ -101,6 +109,23 @@ public struct ReelProcessingProgress: Codable, Sendable, Equatable {
     }
 }
 
+/// Timings from the experimental cyan-team scoreboard profile, tied to a confirmed team payout.
+public struct CashoutSequence: Codable, Sendable, Equatable {
+    public let projectionStart: Double
+    public let contest: ScanRange
+    public var teamStealCall: Double?
+
+    public init(projectionStart: Double, contest: ScanRange, teamStealCall: Double? = nil) {
+        self.projectionStart = projectionStart
+        self.contest = contest
+        self.teamStealCall = teamStealCall
+    }
+
+    public var suggestedStart: Double {
+        max(projectionStart - 5.5, contest.start - 28)
+    }
+}
+
 public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
     public var id = UUID()
     public let kind: HUDCueKind
@@ -115,6 +140,7 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
     public var cashGain: Int?
     public var cashGainObservedAt: Double?
     public var roundSecondsRemaining: Int?
+    public var cashoutSequence: CashoutSequence?
 
     public init(
         kind: HUDCueKind, timestamp: Double, evidence: String, ocrConfidence: Double,
@@ -139,6 +165,11 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
         guard samples >= 2, kind != .death, kind != .revivePrompt else { return false }
         if perspective == .spectator { return player != nil }
         return !deathOverlay
+    }
+
+    public var isWeakCashoutAction: Bool {
+        (kind == .elimination || kind == .stealStopped) && samples == 1 && ocrConfidence >= 0.55 && player != nil
+            && (perspective == .spectator || (perspective == .firstPerson && !deathOverlay))
     }
 
     public static func inferredFinalsMode(from cues: [HUDCue]) -> String? {
@@ -199,16 +230,30 @@ public struct ReelPlayStats: Codable, Sendable, Equatable {
     }
 }
 
+public struct ReelStory: Codable, Sendable, Equatable {
+    public let title: String
+    public let requiredActivity: [ReelActivityCue]
+    public let requiredWindow: ScanRange?
+
+    public init(title: String, requiredActivity: [ReelActivityCue], requiredWindow: ScanRange? = nil) {
+        self.title = title
+        self.requiredActivity = requiredActivity
+        self.requiredWindow = requiredWindow
+    }
+}
+
 public struct ReelCaption: Codable, Sendable, Equatable {
     public let kind: HUDCueKind
     public let timestamp: Double
     public let perspective: HUDPerspective
     public let player: String?
     public let cashGain: Int?
-    public let play: ReelPlayStats?
+    public private(set) var play: ReelPlayStats?
     public var rankedPlayer: RankedPlayerSnapshot?
+    public var story: ReelStory?
+    public let cashoutSequence: CashoutSequence?
 
-    public init(cue: HUDCue, play: ReelPlayStats? = nil, pointOfView: HUDCue? = nil) {
+    public init(cue: HUDCue, play: ReelPlayStats? = nil, pointOfView: HUDCue? = nil, story: ReelStory? = nil) {
         self.kind = cue.kind
         self.timestamp = cue.firstSeen
         let subject = play == nil ? cue : pointOfView
@@ -216,12 +261,34 @@ public struct ReelCaption: Codable, Sendable, Equatable {
         self.player = subject?.player
         self.cashGain = cue.cashGain
         self.play = play
+        self.story = story
+        cashoutSequence = cue.cashoutSequence
     }
 
     public func withRankedPlayer(from snapshots: [RankedPlayerSnapshot]) -> Self {
         var caption = self
         let key = player?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         caption.rankedPlayer = perspective == .unknown ? nil : snapshots.first { $0.nameKey == key }
+        return caption
+    }
+
+    /// Recount the events represented by this caption using their source times in the rendered play.
+    public func withVisibleActivity(_ activity: [ReelActivityCue], includesAllObjectives: Bool,
+                                    visibleSource: ScanRange? = nil) -> Self? {
+        guard activity.contains(where: { $0.kind == kind && $0.time == timestamp }),
+              let firstAction = activity.map(\.time).min() else { return nil }
+        var caption = self
+        let eliminations = activity.filter { $0.kind == .elimination }.count
+        let wipes = activity.filter { $0.kind == .teamWipe }.count
+        let gain = play == nil ? cashGain : play?.teamCashGain
+        caption.play = ReelPlayStats(firstAction: firstAction, eliminations: eliminations, teamWipes: wipes,
+                                    teamCashGain: includesAllObjectives ? gain : nil,
+                                    roundSecondsRemaining: play?.roundSecondsRemaining)
+        if let story, !story.requiredActivity.allSatisfy(activity.contains) { caption.story = nil }
+        if let required = caption.story?.requiredWindow, let visibleSource,
+           required.start < visibleSource.start || required.end > visibleSource.end {
+            caption.story = nil
+        }
         return caption
     }
 }
@@ -363,7 +430,12 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
             }
         }
         let counts = Dictionary(grouping: included, by: \.kind).mapValues(\.count)
-        if let kind = [HUDCueKind.cashoutSteal, .cashoutComplete, .stealStopped, .teamWipe, .elimination, .assist, .revive]
+        let featuredObjective = segments.compactMap(\.caption).filter { $0.kind.isObjective }
+            .first { $0.kind == .stealStopped && $0.story != nil }?.story
+            ?? segments.compactMap(\.caption).first { $0.kind.isObjective && $0.story != nil }?.story
+        if let story = featuredObjective ?? (segments.count == 1 ? segments.first?.caption?.story : nil) {
+            headline = story.title
+        } else if let kind = [HUDCueKind.cashoutSteal, .cashoutComplete, .stealStopped, .teamWipe, .elimination, .assist, .revive]
             .first(where: { counts[$0, default: 0] > 0 }) {
             let count = counts[kind, default: 0]
             switch (kind, count) {
@@ -403,12 +475,29 @@ public struct ReelReport: Codable, Sendable {
     public let posterTime: Double?
     public var identity: ReelIdentity?
     public let graphicsVersion: Int?
+    public let cashoutContextReviewed: Bool?
+    public let cashoutSequenceReviewed: Bool?
+
+    public var needsCashoutSequenceReview: Bool {
+        cashoutSequenceReviewed != true && cues.contains {
+            $0.kind == .cashoutComplete && $0.suitableForReel && ($0.cashGain ?? 0) > 0
+        }
+    }
+
+    public var needsCashoutContextReview: Bool {
+        guard cashoutContextReviewed != true else { return false }
+        let payouts = cues.filter { $0.kind == .cashoutComplete && $0.suitableForReel }
+        return cues.contains { cue in
+            cue.isWeakCashoutAction && payouts.contains { (0...8).contains($0.firstSeen - cue.firstSeen) }
+        }
+    }
 
     public init(
         jobID: UUID, recordingID: UUID, sourceFingerprint: String, detector: String, detectorVersion: Int,
         range: ScanRange, decodedFrames: Int, sampledFrames: Int, scanSeconds: Double,
         cues: [HUDCue], segments: [ReelSegment], artifact: ReelArtifact?, posterTime: Double? = nil,
-        identity: ReelIdentity? = nil, graphicsVersion: Int? = nil
+        identity: ReelIdentity? = nil, graphicsVersion: Int? = nil, cashoutContextReviewed: Bool? = nil,
+        cashoutSequenceReviewed: Bool? = nil
     ) {
         self.jobID = jobID
         self.recordingID = recordingID
@@ -425,6 +514,8 @@ public struct ReelReport: Codable, Sendable {
         self.posterTime = posterTime
         self.identity = identity
         self.graphicsVersion = graphicsVersion
+        self.cashoutContextReviewed = cashoutContextReviewed
+        self.cashoutSequenceReviewed = cashoutSequenceReviewed
     }
 
     public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }

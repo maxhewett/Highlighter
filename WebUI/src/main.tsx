@@ -1,15 +1,14 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, CalendarDays, Ellipsis, Film, FolderOpen, House, LoaderCircle, RefreshCw, ScanLine, Scissors, Send, Settings } from 'lucide-react';
+import { Activity, CalendarDays, Clock3, Ellipsis, Film, FolderOpen, House, LoaderCircle, RefreshCw, ScanLine, Scissors, Send, Settings } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { featuredReels, request } from './api';
-import type { Library, Recording, ServerStatus } from './api';
+import type { Job, Library, Recording, ServerStatus } from './api';
 import { Highlights } from './Highlights';
 import { DailyReels } from './DailyReels';
 import { Publishing } from './Publishing';
 import { WatchFolders } from './WatchFolders';
-import { ClipDestinationSettings } from './ClipDestinationSettings';
-import { HighlightSelectionSettings } from './HighlightSelectionSettings';
-import { FinalsIntegrationSettings } from './FinalsIntegrationSettings';
+import { SettingsView } from './SettingsView';
 import { Dashboard } from './Dashboard';
 import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
@@ -35,25 +34,14 @@ const sections = [...primary, ...secondary];
 const emptyLibrary: Library = {recordings: [], jobs: [], folders: [], scanErrors: []};
 const highlightLink = (id: string) => `#highlights?${new URLSearchParams({recording: id})}`;
 
-function NetworkSettings({status, failed}: {status?: ServerStatus; failed: boolean}) {
-  const address = status?.phoneURL ?? (status?.localOnly === false ? location.origin : undefined);
-  return <section className="settings-panel">
-    <h2>Network access</h2>
-    {address ? <><p>Open this address from another device on the same network.</p>
-      <a className="secondary-button" href={address}>{address}</a></>
-      : failed ? <p>Could not read the network status.</p>
-      : status ? <p>The server is available on this Mac. In the Mac menu bar, open Highlighter → Network Access and turn on Enable Network Access.</p>
-      : <p>Checking network status…</p>}
-  </section>;
-}
-
 function App() {
   const [hash, setHash] = useState(location.hash);
   const [path, query] = hash.slice(1).split('?');
   const page = sections.find(item => item.id === path) ?? primary[0];
-  const recordingID = new URLSearchParams(query).get('recording');
+  const params = new URLSearchParams(query);
+  const recordingID = params.get('recording');
+  const focusSkipped = page.id === 'settings' && params.get('focus') === 'skipped';
   const [status, setStatus] = useState<ServerStatus>();
-  const [statusFailed, setStatusFailed] = useState(false);
   const canManage = status?.canManageSettings ?? (status?.localOnly === true || location.protocol === 'https:');
   const [library, setLibrary] = useState(emptyLibrary);
   const [loaded, setLoaded] = useState(false);
@@ -69,9 +57,7 @@ function App() {
 
   useEffect(() => {
     const abort = new AbortController();
-    request<ServerStatus>('status', 'GET', undefined, abort.signal).then(setStatus).catch(() => {
-      if (!abort.signal.aborted) setStatusFailed(true);
-    });
+    request<ServerStatus>('status', 'GET', undefined, abort.signal).then(setStatus).catch(() => {});
     return () => abort.abort();
   }, []);
 
@@ -87,7 +73,12 @@ function App() {
       window.scrollTo({top: 0, behavior: 'instant'});
       heading.current?.focus({preventScroll: true});
     }
-  }, [page.id]);
+    if (focusSkipped) {
+      const skipped = document.getElementById('skipped-recordings');
+      skipped?.scrollIntoView({block: 'start', behavior: 'instant'});
+      skipped?.focus({preventScroll: true});
+    }
+  }, [page.id, focusSkipped]);
 
   const refresh = useCallback(async () => {
     const id = ++refreshID.current;
@@ -159,7 +150,8 @@ function App() {
   }
 
   const reels = featuredReels(library.jobs);
-  const active = library.jobs.filter(job => job.state === 'running' || job.state === 'queued').length;
+  const running = library.jobs.find(job => job.state === 'running');
+  const queued = library.jobs.filter(job => job.state === 'queued').length;
   const selected = library.recordings.find(item => item.id === selectedID);
   const watch = (recording: Recording) => setSelectedID(recording.id);
   const connection = error ? 'Disconnected' : online ? 'Live updates' : loaded ? 'Polling for updates' : 'Connecting';
@@ -169,7 +161,8 @@ function App() {
       event.preventDefault();
       heading.current?.focus();
     }}>Skip to content</a>
-    <AppNav current={page.id} active={active} connection={connection} live={online && !error} refresh={refresh}/>
+    <AppNav current={page.id} running={running} queued={queued} libraryLoaded={loaded}
+      connection={connection} live={online && !error} refresh={refresh}/>
     <main className="content" id="page-content">
       {error && page.id !== 'settings' && <div className="error" role="alert"><span>{error}</span><button onClick={() => void refresh()}>Retry</button></div>}
       {actionError && <div className="error" role="alert"><span>{actionError}</span><button onClick={() => setActionError('')}>Dismiss</button></div>}
@@ -182,36 +175,21 @@ function App() {
             openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending}/>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
-          {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} refresh={refresh}/>}
+          {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs}
+            linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
           {page.id === 'activity' && <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh}/>}
           {page.id === 'folders' && <WatchFolders recordings={library.recordings} refreshLibrary={refresh} canManage={canManage}/>}
           {page.id === 'publishing' && (canManage
             ? <Publishing removedReels={new Set(library.jobs.filter(job => job.reelRemovedAt).map(job => job.id))}/>
             : <section className="settings-panel">
             <h2>Publishing access</h2>
-            <p>Use the WebUI on the server Mac or sign in over HTTPS to manage Discord webhooks and posting schedules.</p>
-            <a href="#settings">View settings</a>
+            <p>This address is configured for limited settings. Use a full-access Highlighter address to manage Discord.</p>
+            <a href="#settings?section=network">View settings</a>
           </section>)}
           {page.id === 'calibration' && <Calibration key={hash} location={hash} recordings={library.recordings}/>}
-          {page.id === 'settings' && <div className="settings-grid">
-            {status && !canManage && <section className="settings-panel settings-access">
-              <h2>Access-code-free LAN session</h2>
-              <p>Manage highlight selection, existing watches, and standard clip destinations here. Use the WebUI on the server Mac or sign in over HTTPS to add paths, configure API keys, and manage publishing.</p>
-            </section>}
-            <ClipDestinationSettings canManage={canManage}/>
-            <HighlightSelectionSettings/>
-            <FinalsIntegrationSettings canManage={canManage}/>
-            <NetworkSettings status={status} failed={statusFailed}/>
-            <section className="settings-panel"><h2>Server configuration</h2>
-              <p>Use <strong>Open Configuration</strong> in the Highlighter menu bar to change host or storage settings. Restart the server to apply them.</p>
-              <a className="secondary-button" href="#folders">Manage watch folders</a>
-            </section>
-            <section className="settings-panel"><h2>Local processing</h2>
-              <dl><dt>Originals</dt><dd>Referenced in place</dd><dt>Automatic deletion</dt><dd>Disabled</dd>
-                <dt>Media processing</dt><dd>One worker</dd><dt>Event detection</dt><dd>THE FINALS HUD</dd></dl>
-              <p>Highlighter is independent and unaffiliated with Embark Studios.</p>
-            </section>
-          </div>}
+          {page.id === 'settings' && <SettingsView section={params.get('section')} version={status?.version}
+            canManage={canManage} limited={Boolean(status && !canManage)} recordings={library.recordings}
+            libraryLoaded={loaded} libraryError={error} onRecordingUpdated={applyRecording} refresh={refresh}/>}
         </>}
       </div>
     </main>
@@ -221,10 +199,14 @@ function App() {
   </div>;
 }
 
-function AppNav({current, active, connection, live, refresh}: {
-  current: string; active: number; connection: string; live: boolean; refresh: () => Promise<void>;
+function AppNav({current, running, queued, libraryLoaded, connection, live, refresh}: {
+  current: string; running?: Job; queued: number; libraryLoaded: boolean; connection: string;
+  live: boolean; refresh: () => Promise<void>;
 }) {
   const more = useRef<HTMLDetailsElement>(null);
+  const progress = running ? Math.round(100 * Math.min(1, Math.max(0, running.progress))) : undefined;
+  const activityText = progress !== undefined ? `Activity · ${progress}% complete${queued ? ` · ${queued} queued` : ''}`
+    : queued ? `Activity · ${queued} queued` : libraryLoaded ? 'Activity · Idle' : 'Activity';
   useEffect(() => {
     const close = (event: PointerEvent) => {
       if (more.current && !more.current.contains(event.target as Node)) more.current.open = false;
@@ -244,18 +226,26 @@ function AppNav({current, active, connection, live, refresh}: {
       </nav>
       <div className="header-actions">
         <span className="connection" title={connection}><i data-live={live}/><span className="sr-only">{connection}</span></span>
-        {active > 0 && <a className="active-link" href="#activity"><Activity size={15}/><span>{active} processing</span></a>}
         <button className="icon-button refresh-button" type="button" aria-label="Refresh library" title="Refresh library"
           onClick={() => void refresh()}><RefreshCw size={17}/></button>
+        <a className="icon-button activity-link" href="#activity" aria-label={activityText} title={activityText}
+          aria-current={current === 'activity' ? 'page' : undefined}>
+          {progress !== undefined ? <>
+            <span className="activity-pie" style={{'--progress': `${progress}%`} as CSSProperties} aria-hidden="true"/>
+            <span aria-hidden="true">{progress}%</span>
+          </> : queued ? <Clock3 size={18} aria-hidden="true"/> : <Activity size={18} aria-hidden="true"/>}
+        </a>
         <details className="more-nav" ref={more} onKeyDown={event => {
           if (event.key === 'Escape' && more.current?.open) {
             more.current.open = false;
             more.current.querySelector('summary')?.focus();
           }
         }}>
-          <summary aria-label="More tools" title="More tools"><Ellipsis size={21}/><span>More</span></summary>
+          <summary aria-label="More tools" title="More tools" data-current={current !== 'activity' && secondary.some(item => item.id === current)}>
+            <Ellipsis size={21}/><span>More</span>
+          </summary>
           <nav aria-label="More tools" className="more-menu">
-            {secondary.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`}
+            {secondary.filter(item => item.id !== 'activity').map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`}
               aria-current={current === id ? 'page' : undefined} onClick={() => { if (more.current) more.current.open = false; }}>
               <Icon size={17} aria-hidden="true"/>{label}
             </a>)}

@@ -20,9 +20,9 @@ public enum DailyMontagePlanner {
             let cues = Dictionary(source.report.cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return source.report.segments.compactMap { segment in
                 guard segment.duration >= 1, segment.end.isFinite, segment.start >= 0 else { return nil }
-                let eligible = segment.cues.compactMap { cues[$0] }.filter {
+                let eligible = HighlightScoring.mergingRepeatedEliminationBanners(segment.cues.compactMap { cues[$0] }.filter {
                     $0.suitableForReel && $0.firstSeen >= segment.start && $0.firstSeen < segment.end
-                }.sorted { $0.firstSeen < $1.firstSeen }
+                })
                 let allEvidence = eligible.filter {
                     segment.activity != nil || $0.kind != .teamWipe ||
                         !HighlightScoring.wipeEliminations(near: $0, in: eligible).isEmpty
@@ -49,8 +49,9 @@ public enum DailyMontagePlanner {
                         end = (focus.firstSeen + next.firstSeen) / 2
                     }
                     let span = matched.filter { $0.firstSeen >= start && $0.firstSeen < end }
-                    start = max(start, (span.first?.firstSeen ?? focus.firstSeen) - 7)
-                    end = min(end, (span.last?.firstSeen ?? focus.firstSeen) + 5)
+                    let objective = span.contains { $0.kind.isObjective }
+                    start = max(start, (span.first?.firstSeen ?? focus.firstSeen) - (objective ? 10 : 7))
+                    end = min(end, (span.last?.firstSeen ?? focus.firstSeen) + (objective ? 6 : 5))
                 }
                 guard end - start >= 1 else { return nil }
                 let evidence = allEvidence.filter { $0.firstSeen >= start && $0.firstSeen < end }
@@ -80,7 +81,8 @@ public enum DailyMontagePlanner {
             else { ordered.1.append(candidate) }
         }
         var selected: [Candidate] = []
-        var remaining = Double(request.maxSeconds)
+        let titles = request.title == nil ? 0 : DailyMontageRequest.openingSeconds + DailyMontageRequest.closingSeconds
+        var remaining = Double(request.maxSeconds) - titles
         for candidate in firstPicks + additionalPicks where selected.count < 24 && remaining >= 1 {
             let clip = candidate.clip
             var start = clip.start, end = clip.end
@@ -88,9 +90,12 @@ public enum DailyMontagePlanner {
                 // Trim spare context only. Keep the first and last cue of the play together.
                 guard remaining >= 4 else { continue }
                 if let first = candidate.cues.first, let last = candidate.cues.last {
-                    let protectedStart = max(start, first.firstSeen - (first.kind.isObjective ? 6 : 3.5))
+                    let objective = candidate.cues.contains { $0.kind.isObjective }
+                    let cueLead = first.firstSeen - (first.kind.isObjective ? 9 : 3.5)
+                    let sequenceLead = candidate.cues.compactMap(\.cashoutSequence?.suggestedStart).min() ?? cueLead
+                    let protectedStart = max(start, min(cueLead, sequenceLead))
                     let visibleEnd = max(last.firstSeen, min(last.lastSeen, last.firstSeen + 2.5))
-                    let protectedEnd = candidate.keepEnd ? end : min(end, visibleEnd + 2.0)
+                    let protectedEnd = candidate.keepEnd ? end : min(end, visibleEnd + (objective ? 5.0 : 2.0))
                     guard protectedEnd - protectedStart <= remaining else { continue }
                     start = max(start, protectedEnd - remaining)
                 }

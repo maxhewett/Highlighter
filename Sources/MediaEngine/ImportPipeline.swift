@@ -31,7 +31,8 @@ public struct ImportPipeline: Sendable {
             try Task.checkCancellation()
             _ = try await validateSource(recording)
             recording.thumbnail = true; recording.state = .ready
-            try await store.finishImport(recording, jobID: job.id, automaticHighlights: automaticHighlights)
+            let processing = try await store.folderProcessingSettings(defaults: .init(automaticHighlights: automaticHighlights))
+            try await store.finishImport(recording, jobID: job.id, automaticHighlights: processing.automaticHighlights)
         } catch {
             recording.state = .failed; recording.error = error is CancellationError ? "Import cancelled; retry to resume" : error.localizedDescription
             try await store.save(recording); throw error
