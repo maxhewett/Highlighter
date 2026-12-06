@@ -1,10 +1,10 @@
 // Mirrors SharedModels. Dates are ISO-8601 strings on the wire.
 export type RecordingState = 'queued'|'processing'|'ready'|'failed';
 export interface Metadata { duration:number; width:number; height:number; frameRate:number; codec:string; bitrate:number; audioTracks:number; playbackCompatible:boolean }
-export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean }
+export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; detectedEliminations?:number; usesCustomTitle?:boolean; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean }
 export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
 export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
-export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number }
+export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
 export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
@@ -33,6 +33,8 @@ export interface HUDCue {
 export type HighlightEvent = Exclude<HUDCue['kind'], 'death' | 'revivePrompt'>;
 export interface HighlightSelection { minimumEvents:number; windowSeconds:number; events:HighlightEvent[] }
 export interface ReelProgressMarker { id:string; kind:HUDCue['kind']; time:number }
+export interface RecordingTimeline { range:ScanRange; markers:ReelProgressMarker[] }
+export interface ReelActivityCue { time:number; kind:HUDCue['kind'] }
 export interface ReelProcessingProgress {
  phase:'scanning'|'planning'|'rendering'|'saving'; fraction?:number; range?:ScanRange;
  markers?:ReelProgressMarker[]; previewTime?:number;
@@ -52,10 +54,14 @@ export const cueNames: Record<HUDCue['kind'], string> = {
  revive:'Revive', revivePrompt:'Revive prompt',
 };
 export type ReelEndReason = 'activityGap'|'deathCard'|'perspectiveChange'|'editorLimit'|'scanEnd'|'quietAudio';
+export interface ReelStreak { eliminations:number[]; fastForwards:ScanRange[]; killNumbers?:number[]; lifeStart?:number }
+export function editedDuration(start:number, end:number, streak?:ReelStreak) {
+ return end - start - (streak?.fastForwards.reduce((saved, gap) => saved + Math.max(0, Math.min(end, gap.end) - Math.max(start, gap.start)) / 2, 0) ?? 0);
+}
 export interface ReelReport {
  jobID:string; recordingID:string; sourceFingerprint:string; detector:string; detectorVersion:number; range:ScanRange;
  decodedFrames:number; sampledFrames:number; scanSeconds:number; cues:HUDCue[];
- segments:{start:number; end:number; cues:string[]; caption?:ReelCaption; endReason?:ReelEndReason}[];
+ segments:{start:number; end:number; cues:string[]; caption?:ReelCaption; endReason?:ReelEndReason; streak?:ReelStreak; activity?:ReelActivityCue[]}[];
  artifact?:{duration:number; width:number; height:number; videoCodec:string; audioTracks:number; fileSize:number; savedPath?:string};
  posterTime?:number; identity?:ReelIdentity; graphicsVersion?:number;
 }
@@ -96,8 +102,20 @@ export interface HUDImage { jpeg:string; width:number; height:number }
 export type HUDLine = Omit<HUDRegion, 'id'> & {text:string; confidence:number};
 export interface HUDInspection { time:number; frame:HUDImage; crop?:HUDImage; lines:HUDLine[] }
 export const gameMode = (recording: Recording) => recording.linkedGameMode ?? recording.detectedGameMode;
+export function customRecordingTitle(recording: Recording) {
+ return recording.usesCustomTitle || recording.title !== recording.filename.replace(/\.[^.]+$/, '') ? recording.title : undefined;
+}
+export function recordingTitle(recording: Recording) {
+ const date = new Date(recording.recordedAt).toLocaleDateString('en-NZ', {day:'numeric', month:'short', year:'numeric'});
+ const mode = gameMode(recording) ?? (recording.game === 'the-finals' ? 'THE FINALS' : 'Recording');
+ const kills = recording.detectedEliminations;
+ return customRecordingTitle(recording) ?? [mode, date, kills === undefined ? undefined : `${kills} detected ${kills === 1 ? 'kill' : 'kills'}`]
+   .filter(Boolean).join(' · ');
+}
 export const gameModeEvidence = (recording: Recording) => recording.linkedGameMode
-  ? 'Mode from the linked match' : recording.detectedGameMode ? 'Cashout mode family inferred from the HUD' : undefined;
+  ? 'Mode from the linked match' : recording.detectedGameMode === 'Point Break'
+    ? 'Point Break inferred from the team role on the HUD'
+    : recording.detectedGameMode ? 'Cashout mode family inferred from the HUD' : undefined;
 export const duration=(s:number)=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 export const bytes=(b:number)=>b>=1e9?`${(b/1e9).toFixed(1)} GB`:`${(b/1e6).toFixed(1)} MB`;
 
@@ -121,7 +139,7 @@ export interface MontageReport {
  jobID: string;
  plan: {
    request: DailyMontageRequest;
-   clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption}[];
+   clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak; activity?:ReelActivityCue[]}[];
  };
  artifact: NonNullable<ReelReport['artifact']>;
 }

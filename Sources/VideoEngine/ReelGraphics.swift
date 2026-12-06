@@ -332,6 +332,79 @@ enum ReelGraphics {
                             begin: begin, duration: pulse), forKey: "flash")
     }
 
+    static func addKillStreak(_ steps: [(time: Double, count: Int)], to parent: CALayer, canvas: CGSize, until end: Double) {
+        let unit = canvas.width / 1920
+        let gold = NSColor(DesignTokens.eventsKillStreak).cgColor
+        for index in steps.indices where steps[index].count >= 3 {
+            let (begin, count) = steps[index]
+            let span = (index + 1 < steps.count ? steps[index + 1].time : end) - begin
+            guard span > 0 else { continue }
+            let panel = CALayer()
+            panel.frame = CGRect(x: canvas.width - 256 * unit, y: canvas.height - 311 * unit,
+                                 width: 212 * unit, height: 47 * unit)
+            panel.backgroundColor = charcoal.copy(alpha: 0.93)
+            panel.cornerRadius = 5 * unit
+            panel.borderColor = gold.copy(alpha: 0.85)
+            panel.borderWidth = 1.5 * unit
+            panel.opacity = 0
+            parent.addSublayer(panel)
+            let bolt = CAShapeLayer()
+            bolt.path = polygon([CGPoint(x: 28, y: 36), CGPoint(x: 16, y: 21), CGPoint(x: 24, y: 21),
+                                 CGPoint(x: 21, y: 10), CGPoint(x: 35, y: 26), CGPoint(x: 27, y: 26)])
+            bolt.setAffineTransform(CGAffineTransform(scaleX: unit, y: unit))
+            bolt.fillColor = gold
+            panel.addSublayer(bolt)
+            addText("\(count) KILL STREAK", to: panel, x: 43, y: 0, width: 156, height: 47, size: 26, unit: unit)
+            panel.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: span), forKey: "streak")
+            panel.add(animation("transform.scale", values: [0.84, 1.06, 1], keys: [0, 0.36, 1],
+                                begin: begin, duration: min(span, 0.28)), forKey: "rise")
+        }
+    }
+
+    static func addFastForward(to parent: CALayer, canvas: CGSize, begin: Double, duration: Double) {
+        let unit = canvas.width / 1920
+        let cyan = NSColor(DesignTokens.eventsFastForward).cgColor
+        let effect = CALayer()
+        effect.frame = parent.bounds
+        effect.opacity = 0
+        parent.addSublayer(effect)
+        effect.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, 0.10, 0.90, 1],
+                             begin: begin, duration: duration), forKey: "cue")
+
+        for y in [24.0, 33, 42] {
+            let scanline = CALayer()
+            scanline.frame = CGRect(x: 0, y: y * unit, width: canvas.width, height: unit)
+            scanline.backgroundColor = cyan.copy(alpha: 0.32)
+            effect.addSublayer(scanline)
+        }
+        let panel = CALayer()
+        panel.frame = CGRect(x: (canvas.width - 218 * unit) / 2, y: 98 * unit, width: 218 * unit, height: 51 * unit)
+        panel.backgroundColor = charcoal.copy(alpha: 0.91)
+        panel.borderColor = cyan.copy(alpha: 0.80)
+        panel.borderWidth = 1.5 * unit
+        panel.cornerRadius = 4 * unit
+        effect.addSublayer(panel)
+        for x in [14.0, 31] {
+            let arrow = CAShapeLayer()
+            arrow.path = polygon([CGPoint(x: x, y: 14), CGPoint(x: x + 16, y: 25.5), CGPoint(x: x, y: 37)])
+            arrow.setAffineTransform(CGAffineTransform(scaleX: unit, y: unit))
+            arrow.fillColor = cyan
+            panel.addSublayer(arrow)
+        }
+        addText("FF   2×", to: panel, x: 53, y: 0, width: 60, height: 51, size: 24, unit: unit)
+        let track = CALayer()
+        track.frame = CGRect(x: 125 * unit, y: 23 * unit, width: 75 * unit, height: 4 * unit)
+        track.backgroundColor = cyan.copy(alpha: 0.25)
+        track.masksToBounds = true
+        panel.addSublayer(track)
+        let progress = CALayer()
+        progress.frame = track.bounds
+        progress.backgroundColor = cyan
+        track.addSublayer(progress)
+        progress.add(animation("position.x", values: [-track.bounds.midX, track.bounds.midX], keys: [0, 1],
+                               begin: begin, duration: duration), forKey: "progress")
+    }
+
     private struct Metric {
         let icon: MetricIcon
         let value: String

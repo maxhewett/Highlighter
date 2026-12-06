@@ -137,6 +137,8 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
     public var perspective: HUDPerspective
     public var deathOverlay: Bool
     public var player: String?
+    public var life: Int?
+    public var eliminationTarget: String?
     public var cashGain: Int?
     public var cashGainObservedAt: Double?
     public var roundSecondsRemaining: Int?
@@ -167,6 +169,12 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
         return !deathOverlay
     }
 
+    public var visibleOnRecordingTimeline: Bool { kind == .death ? samples >= 2 : suitableForReel }
+
+    public static func detectedPlayerEliminations(in cues: [HUDCue]) -> Int {
+        cues.filter { $0.kind == .elimination && $0.suitableForReel && $0.perspective == .firstPerson && !$0.deathOverlay }.count
+    }
+
     public var isWeakCashoutAction: Bool {
         (kind == .elimination || kind == .stealStopped) && samples == 1 && ocrConfidence >= 0.55 && player != nil
             && (perspective == .spectator || (perspective == .firstPerson && !deathOverlay))
@@ -174,6 +182,18 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
 
     public static func inferredFinalsMode(from cues: [HUDCue]) -> String? {
         cues.contains { $0.kind.isObjective && $0.suitableForReel } ? "Cashout" : nil
+    }
+}
+
+public struct RecordingTimeline: Codable, Sendable {
+    public let range: ScanRange
+    public let markers: [ReelProgressMarker]
+
+    public init(range: ScanRange, cues: [HUDCue]) {
+        self.range = range
+        self.markers = cues.filter {
+            $0.visibleOnRecordingTimeline && $0.firstSeen >= range.start && $0.firstSeen < range.end
+        }.map(ReelProgressMarker.init).sorted { $0.time < $1.time }
     }
 }
 
@@ -297,23 +317,66 @@ public enum ReelEndReason: String, Codable, Sendable, Equatable {
     case activityGap, deathCard, perspectiveChange, editorLimit, scanEnd, quietAudio
 }
 
+/// Source-time elimination onsets and the gaps to play at 2×.
+public struct ReelStreak: Codable, Sendable, Equatable {
+    public let eliminations: [Double]
+    public let fastForwards: [ScanRange]
+    public let killNumbers: [Int]?
+    public let lifeStart: Double?
+    public var count: Int { killNumbers?.last ?? eliminations.count }
+
+    public init(eliminations: [Double], fastForwards: [ScanRange], killNumbers: [Int]? = nil, lifeStart: Double? = nil) {
+        self.eliminations = eliminations
+        self.fastForwards = fastForwards
+        self.killNumbers = killNumbers
+        self.lifeStart = lifeStart
+    }
+
+    public func within(_ range: ScanRange) -> ReelStreak? {
+        let indices = eliminations.indices.filter { eliminations[$0] >= range.start && eliminations[$0] < range.end }
+        let kills = indices.map { eliminations[$0] }
+        guard let first = kills.first, let last = kills.last, lifeStart != nil || kills.count >= 3 else { return nil }
+        let numbers = killNumbers.flatMap { values in values.count == eliminations.count ? indices.map { values[$0] } : nil }
+        return ReelStreak(eliminations: kills, fastForwards: fastForwards.filter {
+            $0.start >= first && $0.end <= last && $0.duration > 0
+        }, killNumbers: numbers, lifeStart: lifeStart)
+    }
+
+    public func elapsed(at source: Double, from start: Double) -> Double {
+        source - start - fastForwards.reduce(0) { removed, gap in
+            removed + max(0, min(source, gap.end) - max(start, gap.start)) / 2
+        }
+    }
+
+    public func sourceTime(at elapsed: Double, from start: Double) -> Double {
+        var source = start + elapsed
+        for gap in fastForwards {
+            let lower = max(start, gap.start)
+            source += min(max(0, gap.end - lower) / 2, max(0, source - lower))
+        }
+        return source
+    }
+}
+
 public struct ReelSegment: Codable, Sendable, Equatable {
     public let start: Double
     public let end: Double
     public let cues: [UUID]
     public var caption: ReelCaption?
     public var activity: [ReelActivityCue]?
+    public var streak: ReelStreak?
     public let endReason: ReelEndReason?
     public var duration: Double { end - start }
 
     public init(start: Double, end: Double, cues: [UUID], caption: ReelCaption? = nil, endReason: ReelEndReason? = nil,
-                activity: [ReelActivityCue]? = nil) {
+                activity: [ReelActivityCue]? = nil, streak: ReelStreak? = nil) {
         self.start = start
         self.end = end
         self.cues = cues
         self.caption = caption
         self.endReason = endReason
         self.activity = activity
+        self.streak = streak
     }
 }
 
@@ -397,10 +460,14 @@ public struct HighlightCounts: Codable, Sendable, Equatable {
     public var teamWipes = 0
     public var objectives = 0
     public var assists = 0
+    public var killStreaks: Int?
 
     public init(cues: [HUDCue], segments: [ReelSegment]) {
         let byID = Dictionary(cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var counted = Set<UUID>()
+        let chains = segments.compactMap(\.streak).filter { $0.count >= 3 }
+        let streaks = Set(chains.compactMap(\.lifeStart)).count + chains.filter { $0.lifeStart == nil }.count
+        killStreaks = streaks > 0 ? streaks : nil
         for segment in segments {
             for id in segment.cues {
                 guard let cue = byID[id], cue.firstSeen >= segment.start, cue.firstSeen < segment.end,
@@ -433,7 +500,11 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
         let featuredObjective = segments.compactMap(\.caption).filter { $0.kind.isObjective }
             .first { $0.kind == .stealStopped && $0.story != nil }?.story
             ?? segments.compactMap(\.caption).first { $0.kind.isObjective && $0.story != nil }?.story
-        if let story = featuredObjective ?? (segments.count == 1 ? segments.first?.caption?.story : nil) {
+        if let story = featuredObjective {
+            headline = story.title
+        } else if segments.count == 1, let streak = segments.first?.streak, streak.count >= 3 {
+            headline = "\(streak.count)-Kill Streak"
+        } else if segments.count == 1, let story = segments.first?.caption?.story {
             headline = story.title
         } else if let kind = [HUDCueKind.cashoutSteal, .cashoutComplete, .stealStopped, .teamWipe, .elimination, .assist, .revive]
             .first(where: { counts[$0, default: 0] > 0 }) {
@@ -449,8 +520,8 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
         } else {
             headline = segments.count == 1 ? "Highlight Play" : "Highlights"
         }
-        mode = recording.linkedGameMode ?? HUDCue.inferredFinalsMode(from: cues)
-            ?? recording.detectedGameMode ?? "THE FINALS"
+        mode = recording.linkedGameMode ?? recording.detectedGameMode ?? HUDCue.inferredFinalsMode(from: cues)
+            ?? "THE FINALS"
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_NZ")
         formatter.timeZone = timeZone
@@ -460,6 +531,7 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
 }
 
 public struct ReelReport: Codable, Sendable {
+    public static let currentEditorVersion = 3
     public let jobID: UUID
     public let recordingID: UUID
     public let sourceFingerprint: String
@@ -477,6 +549,8 @@ public struct ReelReport: Codable, Sendable {
     public let graphicsVersion: Int?
     public let cashoutContextReviewed: Bool?
     public let cashoutSequenceReviewed: Bool?
+    public let pointBreakHUD: Bool?
+    public let editorVersion: Int?
 
     public var needsCashoutSequenceReview: Bool {
         cashoutSequenceReviewed != true && cues.contains {
@@ -497,7 +571,8 @@ public struct ReelReport: Codable, Sendable {
         range: ScanRange, decodedFrames: Int, sampledFrames: Int, scanSeconds: Double,
         cues: [HUDCue], segments: [ReelSegment], artifact: ReelArtifact?, posterTime: Double? = nil,
         identity: ReelIdentity? = nil, graphicsVersion: Int? = nil, cashoutContextReviewed: Bool? = nil,
-        cashoutSequenceReviewed: Bool? = nil
+        cashoutSequenceReviewed: Bool? = nil, pointBreakHUD: Bool? = nil,
+        editorVersion: Int? = ReelReport.currentEditorVersion
     ) {
         self.jobID = jobID
         self.recordingID = recordingID
@@ -516,6 +591,8 @@ public struct ReelReport: Codable, Sendable {
         self.graphicsVersion = graphicsVersion
         self.cashoutContextReviewed = cashoutContextReviewed
         self.cashoutSequenceReviewed = cashoutSequenceReviewed
+        self.pointBreakHUD = pointBreakHUD
+        self.editorVersion = editorVersion
     }
 
     public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }

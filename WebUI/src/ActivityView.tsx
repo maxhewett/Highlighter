@@ -1,6 +1,6 @@
 import { Activity, Check, Clock3, LoaderCircle } from 'lucide-react';
 import { ReelProcessing } from './ReelProcessing';
-import { request } from './api';
+import { recordingTitle, request } from './api';
 import type { Job, Recording } from './api';
 import { useState } from 'react';
 
@@ -36,7 +36,7 @@ export function ActivityView({jobs, recordings, refresh}: {
     const recording = recordings.find(item => item.id === job.recordingID);
     const title = job.reelTitle ?? (job.type === 'dailyMontage'
       ? job.montageRequest?.title || `Daily reel · ${job.montageRequest?.day ?? ''}`
-      : recording?.title ?? 'Recording');
+      : recording ? recordingTitle(recording) : 'Recording');
     const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' :
       job.analysisSourceID ? 'Re-edit' : 'Highlight reel';
     const active = job.state === 'queued' || job.state === 'running';

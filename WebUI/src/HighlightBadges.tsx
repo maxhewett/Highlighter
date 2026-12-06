@@ -1,9 +1,10 @@
-import { Crosshair, Flag, Handshake, UsersRound } from 'lucide-react';
-import type { HighlightCounts } from './api';
+import { Crosshair, FastForward, Flag, Handshake, UsersRound, Zap } from 'lucide-react';
+import type { HighlightCounts, ReelStreak } from './api';
 import './highlight-badges.css';
 
 const events = [
   { key: 'eliminations', label: 'elimination', icon: Crosshair },
+  { key: 'killStreaks', label: 'kill streak', icon: Zap },
   { key: 'teamWipes', label: 'team wipe', icon: UsersRound },
   { key: 'objectives', label: 'objective play', icon: Flag },
   { key: 'assists', label: 'assist', icon: Handshake },
@@ -12,9 +13,21 @@ const events = [
 function badges(counts?: HighlightCounts) {
   if (!counts) return [];
   return events.flatMap(event => {
-    const count = counts[event.key];
+    const count = counts[event.key] ?? 0;
     return count > 0 ? [{ ...event, count, description: `${count} detected ${event.label}${count === 1 ? '' : 's'}` }] : [];
   });
+}
+
+export function StreakBadges({streak}: {streak: ReelStreak}) {
+  const gaps = streak.fastForwards.length;
+  const kills = streak.killNumbers?.at(-1) ?? streak.eliminations.length;
+  if (kills < 3 && !gaps) return null;
+  return <span className="highlight-badges">
+    {kills >= 3 && <span className="highlight-badge killStreaks"><Zap size={13} aria-hidden="true"/>{kills}-kill streak</span>}
+    {gaps > 0 && <span className="highlight-badge fast-forward" title={`${gaps} ${gaps === 1 ? 'gap' : 'gaps'} played at double speed`}>
+      <FastForward size={13} aria-hidden="true"/>2× gaps
+    </span>}
+  </span>;
 }
 
 export function highlightDescription(counts?: HighlightCounts) {

@@ -131,6 +131,32 @@
   opacity: .8;
 }
 
+.video-player-event-rail { position: relative; height: 29px; margin-inline: 8px; z-index: 2; }
+.video-player-event-mark {
+  position: absolute; top: 0; display: grid; place-items: center; transform: translateX(-50%);
+  min-width: 26px; height: 24px; padding: 0 3px; border: 1px solid var(--colors-border);
+  border-radius: 5px; background: var(--colors-surface); color: var(--colors-text); cursor: pointer;
+  font-size: 11px; font-weight: 700;
+}
+.video-player-event-mark::after { content: ''; position: absolute; top: 100%; height: 5px; border-inline-start: 1px solid currentColor; opacity: .7; }
+.video-player-event-mark:is(.death, .teamWipe) { color: var(--events-death); }
+.video-player-event-mark:is(.assist, .revive) { color: var(--events-victory); }
+.video-player-event-mark:is(.cashoutComplete, .cashoutSteal, .stealStopped) { color: var(--events-cashout-steal); }
+.video-player-event-mark.cluster { color: var(--events-fast-forward); }
+.video-player-event-mark:hover, .video-player-event-mark:focus-visible { border-color: currentColor; }
+.video-player-event-list {
+  position: absolute; bottom: calc(100% + 6px); width: min(220px, 100%); max-height: min(232px, 40vh); overflow: auto;
+  padding: 4px; border: 1px solid var(--colors-border); border-radius: 7px;
+  background: var(--colors-secondary-background); box-shadow: 0 6px 24px #0009;
+}
+.video-player-event-list button {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 35px; padding-inline: 7px;
+  background: transparent; border: 0; border-radius: 4px; color: var(--colors-text); text-align: left; cursor: pointer;
+}
+.video-player-event-list button:is(:hover, :focus-visible) { background: var(--colors-surface); }
+.video-player-event-list time { margin-inline-start: auto; color: var(--colors-secondary-text); font-variant-numeric: tabular-nums; }
+.video-player-tools .video-player-events-toggle[aria-pressed='true'] { color: var(--events-fast-forward); }
+
 .video-player input[type='range'] {
   appearance: none;
   display: block;

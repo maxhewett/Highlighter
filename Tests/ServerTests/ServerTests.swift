@@ -44,9 +44,13 @@ import JobEngine
         try fixture.write(to: export)
         let artifact = ReelArtifact(duration: 6, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0,
                                     fileSize: Int64(fixture.count))
+        var elimination = HUDCue(kind: .elimination, timestamp: 5, evidence: "Synthetic banner fixture", ocrConfidence: 0.9,
+                                 perspective: .firstPerson, player: "Fixture")
+        elimination.samples = 2
+        let prompt = HUDCue(kind: .revivePrompt, timestamp: 8, evidence: "Synthetic prompt fixture", ocrConfidence: 0.9)
         try await store.completeReel(ReelReport(jobID: job.id, recordingID: recordingID, sourceFingerprint: "fixture",
             detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0,
-            scanSeconds: 0, cues: [], segments: [], artifact: artifact))
+            scanSeconds: 0, cues: [elimination, prompt], segments: [], artifact: artifact))
         return export
     }
 
@@ -71,6 +75,14 @@ import JobEngine
             })
         }
         try await app.testing().test(.GET, "\(first)/video", headers: headers, afterResponse: { #expect($0.status == .notFound) })
+        try await app.testing().test(.GET, "\(recordingRoute)/events", headers: headers, afterResponse: {
+            #expect($0.status == .ok)
+            let timeline = try $0.content.decode(RecordingTimeline.self)
+            #expect(timeline.range == range)
+            #expect(timeline.markers.map(\.kind) == [.elimination])
+            #expect(timeline.markers.map(\.time) == [5])
+        })
+        #expect(try await store.recording(recordingID)?.detectedEliminations == nil)
         #expect(try Data(contentsOf: firstExport) == fixture)
         #expect(try await store.reel(originalJob.id) != nil)
         let reprocess = try #require(await store.claimNext())

@@ -275,6 +275,18 @@ The Server suite verified deleting and reprocessing a version, rejecting a skip 
 
 On the copied library, the new browser builder used one recording in the Auckland window from 27 November at 21:00 through 28 November at 02:00. The Activity pie showed 85% while the reel rendered and returned to idle after completion. The resulting 1080p reel stayed selected, and copying its settings restored both dates and times. The version appeared in Settings and under the corner H in rendered frames from both an individual highlight and the overnight reel. The Reels and Settings layouts fit a 390-pixel viewport. All 54 Server scheme tests and the WebUI, MediaAnalyzer, and menu bar builds passed.
 
+## Point Break and streak editing (2026-12-07)
+
+The NAS Point Break recording's saved scan contained 17 elimination cues. Its selection required two enabled events within eight seconds and excluded assists. The previous export retained the two eliminations near source 3:36 and 3:42. Reusing the scan in an isolated library retained that play and the three visible eliminations near 6:11, 6:20 and 6:28. The Point Break role probe accepted the recorded `ATTACKERS` HUD and returned no match on two supplied Cashout samples. The `DEFENDERS` label is covered by a synthetic text test. A defender recording is still needed to validate that HUD placement.
+
+The new individual MP4 measured 49.93 seconds at 1920×1080 with gameplay audio. Rendered frames confirmed the Point Break opener, two labeled 2× stretches, normal-speed elimination counters, and the streak badge from the third kill. The daily crossfade export retained both plays and the saved pacing at 49.54 seconds with gameplay audio. A synthetic export exercises fractional frame boundaries with an adjacent clip. A short rescan of the ambiguous HUD around source 12:02 kept a single elimination cue. Overall elimination recall and Point Break objectives still need annotated recordings.
+
+## Same-life streaks and playback markers (2026-12-07)
+
+Synthetic planner cases carried ordinals across gaps of 38 to 48 seconds and reset the counter after an observed death, a HUD life change, or a switch to spectator. The v5 detector confirmed two distinct victims in the Point Break sequence around source 10:24–10:28 and kept the repeated banner near 12:02 as one elimination. The spectator control retained its three elimination cues, and the short first-person control retained its two. These spot checks do not establish match-wide recall.
+
+An isolated server used a real local MP4 with explicitly synthetic event timings. The Library showed the mode, date and two detected kills, with the filename as secondary text. In the browser, the Library showed markers by default. Choosing the assist at 10.6 seconds from a two-event group moved playback to 8.6 seconds. Highlights opened with markers hidden. After enabling them, the elimination at 16 seconds jumped to 14 seconds. The API preferred the saved full scan over a newer partial scan. The HTTP playback smoke test, Server tests, WebUI build, menu bar app build and standalone MediaAnalyzer build passed.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

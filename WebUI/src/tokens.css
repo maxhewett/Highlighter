@@ -34,6 +34,8 @@
   --events-death: #FF304F;
   --events-cashout-steal: #FFD84D;
   --events-victory: #35C98A;
+  --events-kill-streak: #FFB54D;
+  --events-fast-forward: #8AF0FF;
   --status-queued: #A5A5AF;
   --status-running: #FFD84D;
   --status-completed: #35C98A;

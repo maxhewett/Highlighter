@@ -35,6 +35,8 @@ public enum DesignTokens {
     public static let eventsDeath = Color(red: 1.000000, green: 0.188235, blue: 0.309804)
     public static let eventsCashoutSteal = Color(red: 1.000000, green: 0.847059, blue: 0.301961)
     public static let eventsVictory = Color(red: 0.207843, green: 0.788235, blue: 0.541176)
+    public static let eventsKillStreak = Color(red: 1.000000, green: 0.709804, blue: 0.301961)
+    public static let eventsFastForward = Color(red: 0.541176, green: 0.941176, blue: 1.000000)
     public static let statusQueued = Color(red: 0.647059, green: 0.647059, blue: 0.686275)
     public static let statusRunning = Color(red: 1.000000, green: 0.847059, blue: 0.301961)
     public static let statusCompleted = Color(red: 0.207843, green: 0.788235, blue: 0.541176)

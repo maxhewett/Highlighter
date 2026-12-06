@@ -143,6 +143,71 @@ private func cue(_ kind: HUDCueKind, _ time: Double, player: String? = nil,
     #expect(separated.first?.segment.endReason == .deathCard)
 }
 
+@Test func confirmedStreakCanSpanLongerGapsAndProtectsInterveningEvidence() throws {
+    // Synthetic events reproduce the spacing of the three visible Point Break eliminations.
+    let kills = [10.0, 18.8, 27.0].map { cue(.elimination, $0, player: "VIEW") }
+    let assist = cue(.assist, 25.8, player: "VIEW")
+    let scan = ScanRange(start: 0, end: 65)
+    let selection = HighlightSelection(events: [.elimination])
+    let plans = FinalsPlayPlanner.plan(cues: kills + [assist], in: scan, selection: selection)
+    let plan = try #require(plans.first)
+    let streak = try #require(plan.segment.streak)
+    #expect(plans.count == 1)
+    #expect(streak.eliminations == kills.map(\.firstSeen))
+    #expect(streak.fastForwards.count == 2)
+    #expect(streak.fastForwards[1].end <= assist.firstSeen - 3)
+    #expect(HighlightCounts(cues: kills, segments: [plan.segment]).killStreaks == 1)
+    #expect(plan.cutting(at: plan.audioCutWindow?.start).streak == streak)
+    #expect(FinalsPlayPlanner.plan(cues: kills, in: scan, selection: .init(minimumEvents: 4)).isEmpty)
+    #expect(FinalsPlayPlanner.plan(cues: kills, in: scan, selection: .init(events: [.assist])).isEmpty)
+    #expect(FinalsPlayPlanner.plan(cues: kills + [cue(.death, 14)], in: scan, selection: selection).isEmpty)
+    let switched = cue(.assist, 14, player: "OTHER", perspective: .spectator)
+    #expect(FinalsPlayPlanner.plan(cues: kills + [switched], in: scan, selection: selection).isEmpty)
+    let longer = [10.0, 30, 45].map { cue(.elimination, $0, player: "VIEW", perspective: .spectator) }
+    #expect(FinalsPlayPlanner.plan(cues: longer, in: scan, selection: selection).isEmpty)
+}
+
+@Test func oneLifeCarriesAcrossLongGapsAndResetsOnDeathOrRespawn() throws {
+    let range = ScanRange(start: 0, end: 245)
+    var kills = [12.0, 54, 102, 151, 189, 234].map { cue(.elimination, $0, player: "VIEW") }
+    for index in kills.indices { kills[index].life = index < 3 ? 0 : 1 }
+    let firstAndSecond = FinalsPlayPlanner.plan(cues: kills, in: range).map(\.segment)
+    #expect(firstAndSecond.compactMap { $0.streak?.count } == [1, 2, 3, 1, 2, 3])
+    #expect(firstAndSecond.allSatisfy { $0.streak?.fastForwards.isEmpty == true })
+    #expect(HighlightCounts(cues: kills, segments: firstAndSecond).killStreaks == 2)
+    let third = try #require(firstAndSecond[2].streak)
+    #expect(third.within(.init(start: 101, end: 106))?.killNumbers == [3])
+
+    // Saved scans v4 have death cards but have no life ID on first-person cues.
+    for index in kills.indices { kills[index].life = nil }
+    let legacy = FinalsPlayPlanner.plan(cues: kills + [cue(.death, 116)], in: range).map(\.segment)
+    #expect(legacy.compactMap { $0.streak?.count } == [1, 2, 3, 1, 2, 3])
+    let switchView = cue(.assist, 72, player: "OTHER", perspective: .spectator)
+    let spectator = FinalsPlayPlanner.plan(cues: Array(kills.prefix(3)) + [switchView], in: range)
+    #expect(spectator.isEmpty)
+}
+
+@Test func streakTimeMappingReachesTheRightActionAfterCompressedGaps() throws {
+    let streak = ReelStreak(eliminations: [10, 22, 33], fastForwards: [.init(start: 13, end: 19), .init(start: 25, end: 29)])
+    #expect(streak.elapsed(at: 33, from: 3) == 25)
+    #expect(streak.sourceTime(at: 25, from: 3) == 33)
+    #expect(streak.elapsed(at: 16, from: 3) == 11.5)
+    #expect(streak.sourceTime(at: 11.5, from: 3) == 16)
+    #expect(streak.within(.init(start: 11, end: 40)) == nil)
+    let activity = streak.eliminations.map { ReelActivityCue(time: $0, kind: .elimination) }
+    let visible = MontageExporter.visiblePlay(caption: nil, activity: activity, sourceStart: 3, editStart: 2,
+                                               onscreen: 26.5..<28, streak: streak)
+    #expect(visible.activity == [activity[2]])
+}
+
+@Test func pointBreakRoleAcceptsEitherTeamAndRequiresTheWholeHUDLabel() {
+    #expect(TheFinalsHUDTracker.isPointBreakRole("ATTACKERS", confidence: 0.91))
+    #expect(TheFinalsHUDTracker.isPointBreakRole("  Defenders  ", confidence: 0.91))
+    #expect(!TheFinalsHUDTracker.isPointBreakRole("DEFEND", confidence: 0.98))
+    #expect(!TheFinalsHUDTracker.isPointBreakRole("Stop the attackers", confidence: 0.98))
+    #expect(!TheFinalsHUDTracker.isPointBreakRole("ATTACKERS", confidence: 0.25))
+}
+
 @Test func passiveTeamWipesDoNotCreatePlaysOrOverrideACombatIntro() throws {
     let wipe = cue(.teamWipe, 28, player: "VIEW")
     let assist = cue(.assist, 27, player: "VIEW")
@@ -247,7 +312,7 @@ private func cue(_ kind: HUDCueKind, _ time: Double, player: String? = nil,
     }
     #expect(daily(budget: 45).clips.first?.duration == 37)
     #expect(daily(budget: 45).clips.first?.activity == cues.map(ReelActivityCue.init))
-    #expect(daily(budget: 45, overlays: false).clips.first?.activity == nil)
+    #expect(daily(budget: 45, overlays: false).clips.first?.activity?.map(\.time) == [7, 24, 31])
     #expect(daily(budget: 34).clips.first?.end == 37)
     #expect(daily(budget: 15).clips.isEmpty)
 }

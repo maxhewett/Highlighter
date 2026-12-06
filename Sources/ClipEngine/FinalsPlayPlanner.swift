@@ -16,12 +16,10 @@ public struct PlannedPlay: Sendable {
         } else {
             start = segment.start
         }
-        if let quietTime, let window = audioCutWindow, (window.start...window.end).contains(quietTime) {
-            return ReelSegment(start: start, end: quietTime, cues: segment.cues,
-                               caption: segment.caption, endReason: .quietAudio, activity: segment.activity)
-        }
-        return ReelSegment(start: start, end: segment.end, cues: segment.cues,
-                           caption: segment.caption, endReason: segment.endReason, activity: segment.activity)
+        let quietCut = quietTime.flatMap { time in audioCutWindow.map { ($0.start...$0.end).contains(time) } == true ? time : nil }
+        return ReelSegment(start: start, end: quietCut ?? segment.end, cues: segment.cues, caption: segment.caption,
+                           endReason: quietCut == nil ? segment.endReason : .quietAudio, activity: segment.activity,
+                           streak: segment.streak)
     }
 }
 
@@ -29,6 +27,8 @@ public struct PlannedPlay: Sendable {
 public enum FinalsPlayPlanner {
     private static let combatGap = 8.0
     private static let eliminationGap = 15.0
+    private static let streakEditGap = 22.0
+    private static let minimumStreak = 3
     private static let objectiveGap = 14.0
     private static let maximumActionSpan = 37.0
     private static let maximumPlayDuration = 52.0
@@ -36,6 +36,11 @@ public enum FinalsPlayPlanner {
     private struct Boundary {
         let time: Double
         let reason: ReelEndReason
+    }
+
+    private struct LifeKill {
+        let start: Double
+        let number: Int
     }
 
     private struct Group {
@@ -68,6 +73,8 @@ public enum FinalsPlayPlanner {
                     }
             }
         }
+        let lifeKills = selection.events.contains(.elimination)
+            ? qualifyingLifeKills(in: candidates, deaths: deaths, minimum: max(minimumStreak, selection.minimumEvents)) : [:]
         var groups: [Group] = []
         var current: Group?
         for (index, cue) in anchors.enumerated() {
@@ -85,9 +92,10 @@ public enum FinalsPlayPlanner {
             var gapLimit = max(selection.windowSeconds,
                                previous.kind.isObjective || cue.kind.isObjective ? objectiveGap : nearObjective ? 11 : combatGap)
             if cue.kind == .elimination, let lastElimination = group.cues.last(where: { $0.kind == .elimination }),
-               cue.firstSeen - lastElimination.firstSeen <= eliminationGap,
                HighlightScoring.sharesCombatView(lastElimination, cue) {
-                gapLimit = max(gapLimit, eliminationGap)
+                let sameStreak = lifeKills[cue.id].map { $0.start == lifeKills[lastElimination.id]?.start } == true
+                let limit = sameStreak ? streakEditGap : eliminationGap
+                if cue.firstSeen - lastElimination.firstSeen <= limit { gapLimit = max(gapLimit, limit) }
             }
             let death = group.isSpectator ? nil : deaths.first {
                 $0 > previous.firstSeen + 0.15 && $0 <= cue.firstSeen
@@ -118,8 +126,12 @@ public enum FinalsPlayPlanner {
         if let current { groups.append(current) }
 
         let planned = groups.compactMap { group -> (PlannedPlay, Double)? in
-            guard qualifies(group.cues, selection: selection),
-                  let play = plan(group, deaths: deaths, range: range, participation: candidates) else { return nil }
+            let kills = group.cues.compactMap { cue in lifeKills[cue.id].map { (cue, $0) } }
+            let streak = kills.first.map { first in
+                pace(kills.filter { $0.1.start == first.1.start }, around: cues, threshold: selection.windowSeconds)
+            }
+            guard streak != nil || qualifies(group.cues, selection: selection),
+                  let play = plan(group, deaths: deaths, range: range, participation: candidates, streak: streak) else { return nil }
             let eliminations = group.cues.filter { $0.kind == .elimination }.count
             let rank = group.cues.reduce(0.0) { $0 + HighlightScoring.cueScore($1) } + Double(max(0, eliminations - 1)) * 1.5
             return rank >= 0.45 ? (play, rank) : nil
@@ -144,7 +156,60 @@ public enum FinalsPlayPlanner {
         }
     }
 
-    private static func plan(_ group: Group, deaths: [Double], range: ScanRange, participation: [HUDCue]) -> PlannedPlay? {
+    private static func qualifyingLifeKills(in cues: [HUDCue], deaths: [Double], minimum: Int) -> [UUID: LifeKill] {
+        var result: [UUID: LifeKill] = [:]
+        var run: [HUDCue] = []
+        func finishLife() {
+            if let first = run.first, run.count >= minimum {
+                for (index, kill) in run.enumerated() {
+                    result[kill.id] = LifeKill(start: first.firstSeen, number: index + 1)
+                }
+            }
+            run.removeAll(keepingCapacity: true)
+        }
+        for cue in cues {
+            if let last = run.last {
+                let changedLife = last.life != nil && cue.life != nil && last.life != cue.life
+                let death = deaths.contains { $0 > last.firstSeen && $0 <= cue.firstSeen }
+                let changedView = cue.perspective == .spectator ||
+                    (cue.perspective == .firstPerson && changesView(from: last, to: cue))
+                if changedLife || death || changedView { finishLife() }
+            }
+            if cue.kind == .elimination, cue.perspective == .firstPerson, cue.player?.isEmpty == false {
+                run.append(cue)
+            }
+        }
+        finishLife()
+        return result
+    }
+
+    private static func pace(_ kills: [(HUDCue, LifeKill)], around cues: [HUDCue], threshold: Double) -> ReelStreak {
+        let run = kills.map(\.0)
+        var gaps: [ScanRange] = []
+        let cashoutContext = cues.compactMap { cue in
+            cue.cashoutSequence.map { ScanRange(start: $0.suggestedStart, end: cue.firstSeen) }
+        }
+        for (previous, next) in zip(run, run.dropFirst()) where next.firstSeen - previous.firstSeen > threshold {
+            let context = [previous] + cues.filter {
+                $0.firstSeen > previous.firstSeen && $0.firstSeen < next.firstSeen
+            }.sorted { $0.firstSeen < $1.firstSeen }
+            guard !context.contains(where: { $0.kind == .death }) else { continue }
+            var protectedUntil = previous.firstSeen
+            for (cue, following) in zip(context, context.dropFirst() + [next]) {
+                protectedUntil = max(protectedUntil, visibleEnd(cue) + 1.25, cue.firstSeen + 2.5)
+                let resume = following.firstSeen - (following.kind.isObjective ? 6 : 3)
+                if resume - protectedUntil >= 1.5,
+                   !cashoutContext.contains(where: { resume > $0.start && protectedUntil < $0.end }) {
+                    gaps.append(ScanRange(start: protectedUntil, end: resume))
+                }
+            }
+        }
+        return ReelStreak(eliminations: run.map(\.firstSeen), fastForwards: gaps,
+                          killNumbers: kills.map { $0.1.number }, lifeStart: kills.first?.1.start)
+    }
+
+    private static func plan(_ group: Group, deaths: [Double], range: ScanRange, participation: [HUDCue],
+                             streak: ReelStreak?) -> PlannedPlay? {
         guard let first = group.cues.first, let last = group.cues.last else { return nil }
         let objective = group.cues.contains { $0.kind.isObjective }
         let lead = objective ? 12.0 : 7.0
@@ -171,7 +236,7 @@ public enum FinalsPlayPlanner {
         let reason = cap.time <= end ? cap.reason : .activityGap
         let segment = ReelSegment(start: start, end: end, cues: group.cues.map(\.id),
                                   caption: HighlightScoring.caption(for: group.cues, from: start, to: end, participation: participation),
-                                  endReason: reason, activity: group.cues.map(ReelActivityCue.init))
+                                  endReason: reason, activity: group.cues.map(ReelActivityCue.init), streak: streak)
         let windowStart = max(minimumEnd, endOfAction + (objective ? 5.0 : 3.0))
         let windowEnd = min(cap.time, endOfAction + (objective ? 10.0 : 8.0))
         let window = reason == .activityGap && windowEnd - windowStart >= 0.8
@@ -203,6 +268,9 @@ public enum FinalsPlayPlanner {
         if (left.kind.isObjective && left.perspective == .unknown) ||
             (right.kind.isObjective && right.perspective == .unknown) { return false }
         if (left.perspective == .spectator) != (right.perspective == .spectator) { return true }
+        if left.perspective == .firstPerson, right.perspective == .firstPerson, let leftLife = left.life, let rightLife = right.life {
+            return leftLife != rightLife
+        }
         return left.player != nil && right.player != nil && left.player?.lowercased() != right.player?.lowercased()
     }
 }

@@ -1,5 +1,5 @@
 import { ArrowRight, CircleAlert, FolderPlus, Play } from 'lucide-react';
-import { duration, reelPosterURL, thumbURL } from './api';
+import { duration, recordingTitle, reelPosterURL, thumbURL } from './api';
 import type { Job, Library, Recording } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { RecordingCard } from './LibraryView';
@@ -26,7 +26,7 @@ export function Dashboard({library, reels, openRecording, highlightLink}: {
       </div>}
       <div className="dashboard-feature-copy">
         {featured && <p className="feature-label">{featuredJob ? 'Latest highlight reel' : 'Latest recording'}</p>}
-        <h2 id="feature-title">{reelName ?? featured?.title ?? 'Add your first recording'}</h2>
+        <h2 id="feature-title">{reelName ?? (featured ? recordingTitle(featured) : 'Add your first recording')}</h2>
         {featured && <p className="feature-detail">{reelDetails.length ? reelDetails.join(' · ') :
           [featured.player, featured.metadata && duration(featured.metadata.duration)].filter(Boolean).join(' · ')}</p>}
         {!featured && <p className="feature-detail">Watch a local folder or mounted share for new gameplay.</p>}

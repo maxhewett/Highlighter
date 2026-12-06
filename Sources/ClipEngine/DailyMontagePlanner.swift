@@ -57,8 +57,8 @@ public enum DailyMontagePlanner {
                 let evidence = allEvidence.filter { $0.firstSeen >= start && $0.firstSeen < end }
                 let clip = MontageClip(
                     recordingID: source.recording.id, sourceFingerprint: source.recording.fingerprint,
-                    sourceReelID: source.report.jobID, recordingTitle: source.recording.title,
-                    start: start, end: end
+                    sourceReelID: source.report.jobID, recordingTitle: source.recording.displayTitle,
+                    start: start, end: end, streak: segment.streak?.within(ScanRange(start: start, end: end))
                 )
                 let events = matched.filter { $0.firstSeen >= start && $0.firstSeen < end }.map { cue in
                     GameplayEvent(id: cue.id, kind: cue.kind.rawValue, timestamp: cue.firstSeen, confidence: cue.ocrConfidence)
@@ -96,10 +96,13 @@ public enum DailyMontagePlanner {
                     let protectedStart = max(start, min(cueLead, sequenceLead))
                     let visibleEnd = max(last.firstSeen, min(last.lastSeen, last.firstSeen + 2.5))
                     let protectedEnd = candidate.keepEnd ? end : min(end, visibleEnd + (objective ? 5.0 : 2.0))
-                    guard protectedEnd - protectedStart <= remaining else { continue }
-                    start = max(start, protectedEnd - remaining)
+                    let protectedDuration = clip.streak?.elapsed(at: protectedEnd, from: protectedStart)
+                        ?? (protectedEnd - protectedStart)
+                    guard protectedDuration <= remaining else { continue }
+                    let offset = max(0, (clip.streak?.elapsed(at: protectedEnd, from: start) ?? (protectedEnd - start)) - remaining)
+                    start = clip.streak?.sourceTime(at: offset, from: start) ?? start + offset
                 }
-                end = min(end, start + remaining)
+                end = min(end, clip.streak?.sourceTime(at: remaining, from: start) ?? start + remaining)
             }
             let caption = HighlightScoring.caption(for: candidate.cues, from: start, to: end)?
                 .withRankedPlayer(from: candidate.rankedPlayers)
@@ -107,10 +110,12 @@ public enum DailyMontagePlanner {
                 recordingID: clip.recordingID, sourceFingerprint: clip.sourceFingerprint, sourceReelID: clip.sourceReelID,
                 recordingTitle: clip.recordingTitle, start: start, end: end,
                 caption: request.cueOverlays == false ? nil : caption,
-                activity: request.cueOverlays == false ? nil : candidate.cues.filter {
+                activity: candidate.cues.filter {
                     $0.firstSeen >= start && $0.firstSeen < end
-                }.map(ReelActivityCue.init)
+                }.map(ReelActivityCue.init),
+                streak: clip.streak?.within(ScanRange(start: start, end: end))
             )
+            guard trimmed.duration <= remaining + 0.001 else { continue }
             selected.append(Candidate(clip: trimmed, recordedAt: candidate.recordedAt,
                                       score: candidate.score, cues: candidate.cues, keepEnd: candidate.keepEnd,
                                       rankedPlayers: candidate.rankedPlayers))

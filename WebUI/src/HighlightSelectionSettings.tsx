@@ -36,7 +36,7 @@ export function HighlightSelectionSettings() {
 
   return <section className="settings-panel" aria-labelledby="highlight-selection">
     <h2 id="highlight-selection">Highlight selection</h2>
-    <p>Choose how many events need to happen close together to include a play in a reel.</p>
+    <p>Choose how many events make a play. Streaks of three or more eliminations from the same player can qualify across longer gaps. A streak still needs to meet your minimum event count.</p>
     {!draft && !feedback && <p role="status">Loading highlight settings…</p>}
     {draft && <form className="clip-destination-form highlight-selection-form" onSubmit={event => {
       event.preventDefault();

@@ -194,6 +194,7 @@ function App() {
       </div>
     </main>
     {selected && <RecordingViewer key={selected.id} recording={selected} highlightHref={highlightLink(selected.id)}
+      analysisKey={library.jobs.find(job => job.recordingID === selected.id && job.type === 'highlightReel' && job.state === 'completed')?.id}
       close={() => setSelectedID(null)} toggleFavorite={toggleFavorite} favoritePending={favoritePending}
       onRenamed={recording => { applyRecording(recording); void refresh(); }}/>}
   </div>;

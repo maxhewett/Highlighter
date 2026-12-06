@@ -138,6 +138,27 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
     #expect(foundWhite)
 }
 
+@Test func dailyReelRendersAcrossFractionalSpeedChangesAndTheNextClip() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("synthetic-high-speed-source.mp4")
+    try await writeSolidVideo(to: source, width: 1280, height: 720, pixel: 0xFF0000FF)
+    let streak = ReelStreak(eliminations: [0.18, 0.78, 1.50], fastForwards: [
+        .init(start: 0.34213, end: 0.58700), .init(start: 0.91113, end: 1.16738)
+    ])
+    let request = DailyMontageRequest(day: "2026-12-07", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .crossfade, transitionSeconds: 0.2, title: nil, maxSeconds: 30)
+    let destination = root.appendingPathComponent("synthetic-paced-daily.mp4")
+    let clips = [MontageInput(source: source, range: .init(start: 0.12000, end: 1.82), streak: streak),
+                 MontageInput(source: source, range: .init(start: 0.1, end: 1.10))]
+    let artifact = try await MontageExporter.render(inputs: clips, options: request, destination: destination)
+    let expected = streak.elapsed(at: 1.82, from: 0.12) + 1 - request.transitionSeconds
+    #expect(abs(artifact.duration - expected) <= 1.0 / 30)
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: destination))
+    let last = try await generator.image(at: CMTime(seconds: 2.1, preferredTimescale: 600)).image
+    #expect(try centerPixel(last)[2] > 160)
+}
+
 private func writeSolidVideo(to url: URL, width: Int, height: Int, pixel: UInt32) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -355,6 +376,36 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     #expect(TheFinalsHUDTracker.centerKind("EIIMINA TED") == nil)
 }
 
+@Test func changedEliminationTargetsSplitAnUninterruptedBannerAfterTwoReadings() {
+    // Synthetic transcriptions exercise stacked score-line noise and a rapid change of victim.
+    let center = TheFinalsHUDTracker.center
+    let player = TheFinalsHUDTracker.activePlayer
+    let health = HUDReading(text: "150/150 FIXTURE", confidence: 0.95, lines: [
+        .init(text: "150/150", x: 0.1, y: 0.2, confidence: 0.98),
+        .init(text: "FIXTURE", x: 0.1, y: 0.55, confidence: 0.98),
+    ])
+    var tracker = TheFinalsHUDTracker()
+    func read(_ text: String, at time: Double) {
+        tracker.observe(at: time, readings: [player: health, center: HUDReading(text: text, confidence: 0.95, lines: [
+            .init(text: text, x: 0.2, y: 0.4, confidence: 0.95),
+        ])])
+    }
+    read("ELIMINATED RIVERFOX", at: 1.00)
+    read("ELIMINATED RIVERFO", at: 1.20)
+    read("ELIMINATED RIVERFOX", at: 1.30)
+    read("ELIMINATED ELIMINATION", at: 1.40)
+    read("ELIMINATED ONEOFFGLITCH", at: 1.50)
+    read("ELIMINATED RIVERFOX", at: 1.60)
+    read("ELIMINATED [TEAM] COPPERBIRD", at: 1.72)
+    read("ELIMINATED [TEAM] COPPERBIRD", at: 1.90)
+    read("ELIMINATED QERBIRD", at: 2.00)
+    read("ELIMINATED QERBIRD", at: 2.15)
+    let kills = tracker.cues.filter { $0.kind == .elimination && $0.suitableForReel }
+    #expect(kills.map(\.firstSeen) == [1.00, 1.72])
+    #expect(kills.map(\.eliminationTarget) == ["RIVERFOX", "COPPERBIRD"])
+    #expect(kills.map(\.life) == [0, 0])
+}
+
 @Test func objectiveCuesUseConfirmedCashChangesAndFavorTeamWipes() throws {
     var tracker = TheFinalsHUDTracker()
     let center = TheFinalsHUDTracker.center
@@ -452,7 +503,7 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let report = ReelReport(
         jobID: running.id, recordingID: imported.id, sourceFingerprint: imported.fingerprint,
         detector: "synthetic-test", detectorVersion: 1, range: ScanRange(start: 0, end: 30),
-        decodedFrames: 100, sampledFrames: 15, scanSeconds: 1, cues: [], segments: [], artifact: nil
+        decodedFrames: 100, sampledFrames: 15, scanSeconds: 1, cues: [], segments: [], artifact: nil, editorVersion: nil
     )
     try await store.completeReel(report)
     let reopened = try LibraryStore(path: database)
@@ -464,9 +515,20 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     #expect(try await reopened.recording(imported.id)?.state == .ready)
     let updated = try await reopened.setRecordingTitle(imported.id, title: " Last-second    steal ")
     #expect(updated.title == "Last-second steal")
+    #expect(updated.displayTitle == "Last-second steal")
     #expect(updated.filename == imported.filename && updated.sourcePath == imported.sourcePath)
+    let legacyEdit = try await reopened.enqueueReel(recordingID: imported.id, range: nil)
+    #expect(legacyEdit.id != running.id)
+    #expect(legacyEdit.analysisSourceID == running.id)
+    _ = try await reopened.claimNext()
+    try await reopened.completeReel(ReelReport(
+        jobID: legacyEdit.id, recordingID: imported.id, sourceFingerprint: imported.fingerprint,
+        detector: report.detector, detectorVersion: report.detectorVersion, range: report.range,
+        decodedFrames: report.decodedFrames, sampledFrames: report.sampledFrames, scanSeconds: report.scanSeconds,
+        cues: [], segments: [], artifact: nil
+    ))
     let cached = try await reopened.enqueueReel(recordingID: imported.id, range: nil)
-    #expect(cached.id == running.id)
+    #expect(cached.id == legacyEdit.id)
     #expect(cached.state == .completed)
     await #expect(throws: PlatformError.self) {
         try await reopened.updateHighlightSelection(.init(minimumEvents: 0, events: [.death]))
@@ -475,9 +537,9 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     #expect(try await reopened.updateHighlightSelection(newSelection) == newSelection)
     let edit = try await reopened.enqueueReel(recordingID: imported.id, range: nil)
     #expect(edit.id != running.id)
-    #expect(edit.analysisSourceID == running.id)
+    #expect(edit.analysisSourceID == legacyEdit.id)
     #expect(edit.highlightSelection == newSelection)
-    let sameEdit = try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: running.id)
+    let sameEdit = try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: legacyEdit.id)
     #expect(sameEdit.id == edit.id)
     await #expect(throws: PlatformError.self) {
         try await reopened.enqueueReel(recordingID: imported.id, range: nil, analysisSourceID: UUID())
@@ -514,7 +576,8 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     try await store.finishImport(imported, jobID: importJob.id, automaticHighlights: true)
     let job = try #require(await store.claimNext())
     func cue(_ kind: HUDCueKind, at time: Double) -> HUDCue {
-        var cue = HUDCue(kind: kind, timestamp: time, evidence: "Synthetic cue fixture", ocrConfidence: 1)
+        var cue = HUDCue(kind: kind, timestamp: time, evidence: "Synthetic cue fixture", ocrConfidence: 1,
+                         perspective: .firstPerson, player: "Fixture")
         cue.samples = 2
         return cue
     }
@@ -543,6 +606,9 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     #expect(counts.objectives == 2)
     #expect(counts.assists == 1)
     #expect(try await store.recording(imported.id)?.detectedGameMode == "Cashout")
+    let recordingSummary = try #require(await store.recording(imported.id))
+    #expect(recordingSummary.detectedEliminations == 3)
+    #expect(recordingSummary.displayTitle.hasSuffix("3 detected kills"))
     _ = try await store.linkMatch(MatchSnapshot(embarkID: "Synthetic#1000", mode: "Quick Cash"), to: imported.id)
     #expect(try await store.recording(imported.id)?.gameMode == "Quick Cash")
     try await store.unlinkMatch(from: imported.id)

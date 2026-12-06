@@ -9,6 +9,7 @@ import VideoEngine
 import VisionEngine
 
 extension Recording: @retroactive Content {}
+extension RecordingTimeline: @retroactive Content {}
 extension PersistentJob: @retroactive Content {}
 extension LibrarySnapshot: @retroactive Content {}
 extension ServerStatus: @retroactive Content {}
@@ -510,6 +511,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         }
     }
     api.get("recordings", ":id") { req async throws -> Recording in guard let r = try await store.recording(id(req)) else { throw Abort(.notFound) }; return r }
+    api.get("recordings", ":id", "events") { req async throws -> RecordingTimeline in
+        guard let timeline = try await store.recordingTimeline(id(req)) else { throw Abort(.notFound) }
+        return timeline
+    }
     api.put("recordings", ":id", "title") { req async throws -> Recording in
         let input = try req.content.decode(RecordingTitleRequest.self)
         do { return try await store.setRecordingTitle(id(req), title: input.title) }

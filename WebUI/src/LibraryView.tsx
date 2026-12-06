@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, Film, FolderPlus, Grid2X2, List, Play, Scissors, Search, SlidersHorizontal, Star, X } from 'lucide-react';
-import { bytes, duration, gameMode, gameModeEvidence, mediaURL, thumbURL } from './api';
-import type { Job, Library, Recording } from './api';
+import { bytes, customRecordingTitle, duration, gameMode, gameModeEvidence, mediaURL, recordingTitle, request, thumbURL } from './api';
+import type { Job, Library, Recording, RecordingTimeline } from './api';
 import { HighlightBadges, highlightDescription } from './HighlightBadges';
 import { RecordingTitle } from './RecordingTitle';
 import { VideoPlayer } from './VideoPlayer';
@@ -20,7 +20,7 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
   const items = library.recordings.filter(recording =>
     (!filters.favorite || recording.favorite) && (!filters.ready || recording.state === 'ready') &&
     (!filters.folder || recording.folderID === filters.folder) &&
-    `${recording.title} ${recording.filename} ${recording.player} ${gameMode(recording) ?? ''}`.toLowerCase().includes(search)
+    `${recordingTitle(recording)} ${recording.filename} ${recording.player}`.toLowerCase().includes(search)
   ).sort((a, b) => filters.sort === 'duration' ? (b.metadata?.duration ?? 0) - (a.metadata?.duration ?? 0) :
     filters.sort === 'oldest' ? a.recordedAt.localeCompare(b.recordedAt) : b.recordedAt.localeCompare(a.recordedAt));
   const optionCount = Number(filters.ready) + Number(Boolean(filters.folder)) + Number(filters.sort !== 'newest');
@@ -86,7 +86,9 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
 }) {
   const ready = recording.state === 'ready';
   const mode = gameMode(recording);
-  const meta = [mode ?? (recording.game === 'the-finals' ? 'THE FINALS' : recording.game), new Date(recording.recordedAt).toLocaleDateString()];
+  const title = recordingTitle(recording);
+  const meta = customRecordingTitle(recording)
+    ? [mode, new Date(recording.recordedAt).toLocaleDateString()].filter(Boolean).join(' · ') : recording.filename;
   const content = <>
     <div className="thumbnail">
       {recording.thumbnail
@@ -97,14 +99,14 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
       <span className="duration">{recording.metadata ? duration(recording.metadata.duration) : recording.state}</span>
     </div>
     <div className="media-info">
-      <strong className="media-title" title={recording.title}>{recording.title}</strong>
-      <span className="media-meta" title={mode ? gameModeEvidence(recording) : undefined}>{meta.join(' · ')}</span>
+      <strong className="media-title" title={title}>{title}</strong>
+      <span className="media-meta" title={customRecordingTitle(recording) ? gameModeEvidence(recording) : recording.filename}>{meta}</span>
       {recording.error && <p className="media-error">{recording.error}</p>}
     </div>
   </>;
 
   return <article className="media-card">
-    {ready ? <button type="button" className="recording-card-action" aria-label={`Play ${recording.title}`}
+    {ready ? <button type="button" className="recording-card-action" aria-label={`Play ${title}`}
       aria-description={highlightDescription(reel?.highlightCounts)} onClick={() => openRecording(recording)}>{content}</button>
       : <div className="recording-card-action">{content}</div>}
     {favorite && <button className="icon-button favorite" type="button" aria-label={recording.favorite ? 'Remove favorite' : 'Add favorite'}
@@ -113,16 +115,26 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
   </article>;
 }
 
-export function RecordingViewer({recording, highlightHref, close, toggleFavorite, favoritePending, onRenamed}: {
+export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, onRenamed}: {
   recording: Recording; highlightHref: string; close: () => void; toggleFavorite: (recording: Recording) => void;
-  favoritePending: string | null; onRenamed: (recording: Recording) => void;
+  analysisKey?: string; favoritePending: string | null; onRenamed: (recording: Recording) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [timeline, setTimeline] = useState<RecordingTimeline>();
+  const [markerError, setMarkerError] = useState(false);
   useEffect(() => {
     const viewer = dialog.current;
     viewer?.showModal();
     return () => viewer?.close();
   }, []);
+  useEffect(() => {
+    if (!analysisKey) return;
+    const controller = new AbortController();
+    setMarkerError(false);
+    void request<RecordingTimeline>(`recordings/${recording.id}/events`, 'GET', undefined, controller.signal)
+      .then(setTimeline).catch(() => { if (!controller.signal.aborted) setMarkerError(true); });
+    return () => controller.abort();
+  }, [analysisKey, recording.id]);
 
   return <dialog ref={dialog} className="viewer" aria-labelledby="viewer-title"
     onCancel={event => {
@@ -134,11 +146,12 @@ export function RecordingViewer({recording, highlightHref, close, toggleFavorite
       const rect = event.currentTarget.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
     }}>
-    <header><h2 id="viewer-title">{recording.title}</h2>
+    <header><h2 id="viewer-title">{recordingTitle(recording)}</h2>
       <button className="icon-button" aria-label="Close viewer" autoFocus onClick={close}><X size={21}/></button>
     </header>
-    <VideoPlayer label="Original recording" autoPlay src={mediaURL(recording.id)}
+    <VideoPlayer label="Original recording" autoPlay src={mediaURL(recording.id)} markers={timeline?.markers} showMarkersByDefault
       poster={recording.thumbnail ? thumbURL(recording.id) : undefined}/>
+    {markerError && <p className="compatibility" role="status">Event markers could not be loaded.</p>}
     <div className="viewer-meta">
       <span>{recording.metadata ? `${recording.metadata.height}p · ${duration(recording.metadata.duration)} · ${bytes(recording.fileSize)}` : 'Metadata pending'}</span>
       <div>

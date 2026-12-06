@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crop, Download, Film, LoaderCircle, Play, RotateCcw, Scissors, SkipForward, Trash2 } from 'lucide-react';
-import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, reelPosterURL, reelURL, request, thumbURL } from './api';
+import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, recordingTitle, reelPosterURL, reelURL, request, thumbURL } from './api';
 import type { ArenyzeSettings, FinalsRoster, HighlightCounts, HighlightRemovalAction, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
-import { HighlightBadges } from './HighlightBadges';
+import { HighlightBadges, StreakBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
 import { VideoPlayer } from './VideoPlayer';
+import { playbackTimeline } from './playback-events';
 import { ReelProcessing, processingTitle } from './ReelProcessing';
 import { DiscordReelButton } from './Publishing';
 import { hudHandle, lookupChoices, PlayerLookupField } from './PlayerLookupField';
@@ -41,7 +42,7 @@ export function Highlights({ recordings, jobs, canManage, recordingID, onSelect,
   return <div className="highlights-workspace">
     {eligible.length > 1 && <label className="reel-source-picker">Recording
       <select value={current.id} onChange={event => onSelect(event.target.value)}>
-        {eligible.map(item => <option key={item.id} value={item.id}>{withReels.get(item.id)?.reelTitle ?? item.title}</option>)}
+        {eligible.map(item => <option key={item.id} value={item.id}>{withReels.get(item.id)?.reelTitle ?? recordingTitle(item)}</option>)}
       </select>
     </label>}
     <aside className="reel-library" aria-label="Recordings">
@@ -54,7 +55,7 @@ export function Highlights({ recordings, jobs, canManage, recordingID, onSelect,
           aria-pressed={item.id === current.id} onClick={() => onSelect(item.id)}>
           {cover || original ? <img src={cover ?? original} alt=""
             onError={event => { if (original && event.currentTarget.getAttribute('src') !== original) event.currentTarget.src = original; }}/> : <Film size={26}/>}
-          <span><strong>{reel?.reelTitle ?? item.title}</strong>
+          <span><strong>{reel?.reelTitle ?? recordingTitle(item)}</strong>
             {item.highlightProcessingSkipped ? <small>Processing skipped</small>
               : (!reel || job?.state !== 'completed') && <small>{job ? jobState(job) : 'Ready to analyze'}</small>}
             <HighlightBadges counts={reel?.highlightCounts}/>
@@ -197,7 +198,7 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
       <button type="submit" className="primary-button" disabled={busy}>{visibleReport ? <RotateCcw size={15}/> : <Scissors size={15}/>}
         {visibleReport ? 'Build new version' : 'Build highlight reel'}</button>
     </form>;
-  return <section className="reel-workspace" aria-label={`Highlights for ${recording.title}`}>
+  return <section className="reel-workspace" aria-label={`Highlights for ${recordingTitle(recording)}`}>
     {reportError && <div className="error" role="alert">{reportError}</div>}
     {skipped && <div className="reel-skip-status">
       <div><strong><SkipForward size={16}/> Processing skipped</strong><a href="#settings?section=highlights&focus=skipped">Manage skipped recordings</a></div>
@@ -207,7 +208,7 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
       counts={completed.find(job => job.id === visibleReport.jobID)?.highlightCounts} busy={busy}
       onDelete={() => { setDeleteError(''); setDeleteTarget(visibleReport); }}/>
       : selectedID && !reportError ? <p className="reel-hint" role="status">Opening reel…</p>
-      : <div className="reel-heading"><div><h2>{recording.title}</h2>
+      : <div className="reel-heading"><div><h2>{recordingTitle(recording)}</h2>
         <p>{recording.metadata ? `${duration(recording.metadata.duration)} · ${recording.metadata.height}p original` : 'Original recording'}</p>
       </div></div>}
     {active && <div className="reel-progress">
@@ -240,7 +241,7 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
       onToggle={event => setBuilderOpen(event.currentTarget.open)}>
       <summary>{visibleReport ? 'Build another version' : 'Build highlights'}</summary>
       <div className="reel-tools-body">
-        <p className="reel-hint">{recording.title}
+        <p className="reel-hint">{recordingTitle(recording)}
           {gameMode(recording) && <span title={gameModeEvidence(recording)}> · {gameMode(recording)}</span>}</p>
         <p className="reel-hint">Rebuild with your current <a href="#settings?section=highlights">highlight settings</a>. A saved scan is reused when available.</p>
         {buildForm}
@@ -410,12 +411,18 @@ function ReelResult({ recording, report, counts, busy, onDelete }: {
     report.segments.some(segment => cue.firstSeen >= segment.start && cue.firstSeen < segment.end && segment.cues.includes(cue.id)))
     .map(cue => cue.id));
   const artifact = report.artifact;
-  const playStarts: number[] = [];
-  let elapsed = 0;
-  for (const segment of report.segments) {
-    playStarts.push(elapsed);
-    elapsed += segment.end - segment.start;
-  }
+  const cuesByID = new Map(report.cues.map(cue => [cue.id, cue]));
+  const {starts: playStarts, markers: editMarkers} = playbackTimeline(report.segments.map(segment => ({
+    ...segment,
+    activity: segment.activity ?? segment.cues.flatMap(id => {
+      const cue = cuesByID.get(id);
+      return cue ? [{time: cue.firstSeen, kind: cue.kind}] : [];
+    }),
+  })));
+  const sourceMarkers = report.cues.filter(cue => cue.kind === 'death' ? cue.samples >= 2 : cue.kind !== 'revivePrompt' &&
+    ((cue.cashGain !== undefined && cue.ocrConfidence >= 0.8) || (cue.samples >= 2 &&
+      (cue.perspective === 'spectator' ? Boolean(cue.player) : !cue.deathOverlay))))
+    .map(cue => ({id: cue.id, kind: cue.kind, time: cue.firstSeen}));
 
   function jumpTo(second: number, original: boolean) {
     const video = player.current;
@@ -458,6 +465,7 @@ function ReelResult({ recording, report, counts, busy, onDelete }: {
     </div>}
     {(source || artifact) && <div ref={playerSlot} className="reel-player-slot"><VideoPlayer key={source ? 'source' : 'reel'} videoRef={player}
       label={source ? 'Original recording' : 'Highlight reel'} playStarts={source ? undefined : playStarts}
+      markers={source ? sourceMarkers : editMarkers}
       src={source ? mediaURL(recording.id) : reelURL(report.jobID)}
       poster={source ? recording.thumbnail ? thumbURL(recording.id) : undefined :
         report.posterTime !== undefined ? reelPosterURL(report.jobID) : undefined}
@@ -517,6 +525,7 @@ function PlayList({report, seekOriginal, playStarts, seekReel}: {
         <div><strong>{segment.caption?.story?.title ?? `Play ${index + 1}`}</strong>
           {report.artifact && <small>{duration(playStarts[index])} in reel</small>}
           <small>{Array.from(counts, ([kind, count]) => `${count} × ${cueNames[kind]}`).join(' · ')}</small>
+          {segment.streak && <StreakBadges streak={segment.streak}/>}
           {segment.caption?.player && <small>{segment.caption.perspective === 'spectator' ? 'Spectating ' : ''}{segment.caption.player}</small>}
           {segment.caption?.cashoutSequence && <small>Steal attempt {duration(segment.caption.cashoutSequence.contest.start)}–{duration(segment.caption.cashoutSequence.contest.end)} in source</small>}
           {segment.caption?.cashoutSequence?.teamStealCall !== undefined && <small>Earlier team steal announced at {duration(segment.caption.cashoutSequence.teamStealCall)}</small>}

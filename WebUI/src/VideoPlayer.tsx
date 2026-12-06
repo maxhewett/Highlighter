@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactEventHandler, RefObject } from 'react';
-import { ChevronDown, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, Crosshair, Flag, Handshake, HeartPulse, ListVideo, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
+import { cueNames } from './api';
+import type { PlaybackMarker } from './playback-events';
 import './video-player.css';
 
 type VideoPlayerProps = {
@@ -11,6 +13,8 @@ type VideoPlayerProps = {
   videoRef?: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata?: ReactEventHandler<HTMLVideoElement>;
   playStarts?: number[];
+  markers?: PlaybackMarker[];
+  showMarkersByDefault?: boolean;
 };
 
 type SafariVideo = HTMLVideoElement & {
@@ -31,7 +35,13 @@ function timeLabel(seconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
 }
 
-export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts }: VideoPlayerProps) {
+const markerIcons = {
+  elimination: Crosshair, assist: Handshake, death: Skull, teamWipe: UsersRound, cashoutComplete: Flag,
+  cashoutSteal: Flag, stealStopped: Flag, revive: HeartPulse, revivePrompt: HeartPulse,
+};
+
+export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts, markers,
+  showMarkersByDefault = false }: VideoPlayerProps) {
   const root = useRef<HTMLDivElement>(null);
   const internalVideo = useRef<HTMLVideoElement>(null);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
@@ -49,6 +59,7 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
   const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState('');
+  const [showMarkers, setShowMarkers] = useState(showMarkersByDefault);
 
   useEffect(() => {
     const video = media.current as SafariVideo | null;
@@ -233,6 +244,7 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
     </div>
 
     <div className="video-player-controls">
+      {showMarkers && duration > 0 && !!markers?.length && <EventRail markers={markers} duration={duration} onSeek={seek}/>}
       <div className="video-player-seek">
         <div className="video-player-rail" aria-hidden="true">
           {buffered.map(({start, end}) => <span className="video-player-buffer" key={start}
@@ -260,6 +272,9 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
         <span className="video-player-time"><strong>{timeLabel(position)}</strong><span aria-hidden="true">/</span>
           {duration ? timeLabel(duration) : '–:–'}</span>
         <div className="video-player-cluster video-player-tools">
+          {!!markers?.length && <button className="video-player-events-toggle" type="button" aria-label="Event markers"
+            aria-pressed={showMarkers} title={showMarkers ? 'Hide event markers' : 'Show event markers'}
+            onClick={() => setShowMarkers(value => !value)}><ListVideo size={19}/></button>}
           <button type="button" aria-label={silent ? 'Unmute' : 'Mute'} title={silent ? 'Unmute' : 'Mute'}
             onClick={toggleMute}>{silent ? <VolumeX size={19}/> : <Volume2 size={19}/>}</button>
           <input className="video-player-volume" type="range" aria-label="Volume" title="Volume"
@@ -285,5 +300,80 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
     {failed || message ? <p className="video-player-message" role="status">
       {failed ? 'This video could not be played. Press Retry playback to try again.' : message}
     </p> : null}
+  </div>;
+}
+
+function EventRail({markers, duration, onSeek}: {markers: PlaybackMarker[]; duration: number; onSeek: (time: number) => void}) {
+  const rail = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [width, setWidth] = useState(320);
+  const [open, setOpen] = useState<string>();
+  const groups = useMemo(() => {
+    const buckets: PlaybackMarker[][] = [];
+    const minimum = 31 / Math.max(width, 1) * duration;
+    for (const marker of markers.filter(item => item.time >= 0 && item.time <= duration).sort((a, b) => a.time - b.time)) {
+      const last = buckets.at(-1);
+      if (last && marker.time - last[0].time < minimum) last.push(marker);
+      else buckets.push([marker]);
+    }
+    return buckets;
+  }, [markers, duration, width]);
+
+  useEffect(() => {
+    const element = rail.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => { if (entry.contentRect.width > 0) setWidth(entry.contentRect.width); });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector('button')?.focus({preventScroll: true});
+    const dismiss = (event: PointerEvent) => {
+      if (!rail.current?.contains(event.target as Node)) setOpen(undefined);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [open]);
+
+  function choose(marker: PlaybackMarker) {
+    onSeek(Math.max(marker.clipStart ?? 0, marker.time - 2));
+    if (open) trigger.current?.focus({preventScroll: true});
+    setOpen(undefined);
+  }
+
+  return <div className="video-player-event-rail" ref={rail} role="group" aria-label="Detected gameplay events"
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || !open) return;
+      event.preventDefault(); event.stopPropagation();
+      setOpen(undefined); trigger.current?.focus({preventScroll: true});
+    }}>
+    {groups.map(group => {
+      const marker = group[0];
+      const Icon = markerIcons[marker.kind];
+      const position = `${marker.time / duration * 100}%`;
+      const multiple = group.length > 1;
+      const description = multiple ? `${group.length} events near ${timeLabel(marker.time)}` : `${cueNames[marker.kind]} at ${timeLabel(marker.time)}`;
+      return <div key={marker.id}>
+        <button type="button" className={`video-player-event-mark ${multiple ? 'cluster' : marker.kind}`}
+          aria-label={description} title={description} aria-expanded={multiple ? open === marker.id : undefined}
+          style={{left: `clamp(0px, ${position}, 100%)`}} onClick={event => {
+            if (!multiple) { choose(marker); return; }
+            if (open === marker.id) setOpen(undefined);
+            else { trigger.current = event.currentTarget; setOpen(marker.id); }
+          }}>{multiple ? group.length : <Icon size={14} aria-hidden="true"/>}</button>
+        {open === marker.id && multiple && <div ref={menu} className="video-player-event-list" role="group"
+          aria-label={description} style={{left: `clamp(0px, ${position} - 90px, 100% - min(220px, 100%))`}}>
+          {group.map(item => {
+            const EventIcon = markerIcons[item.kind];
+            return <button key={item.id} type="button" onClick={() => choose(item)}>
+              <EventIcon size={15} aria-hidden="true"/>{cueNames[item.kind]}<time>{timeLabel(item.time)}</time>
+            </button>;
+          })}
+        </div>}
+      </div>;
+    })}
   </div>;
 }

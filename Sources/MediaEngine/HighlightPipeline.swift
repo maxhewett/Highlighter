@@ -40,6 +40,11 @@ public struct HighlightPipeline: Sendable {
         try await store.setReelProgress(job.id, phase: .planning)
         try Task.checkCancellation()
         _ = try await validateSource(recording)
+        let pointBreakHUD: Bool
+        if let reviewed = scan.pointBreakHUD { pointBreakHUD = reviewed }
+        else { pointBreakHUD = try await FrameAnalyzer.hasPointBreakHUD(source: source, within: scan.range) }
+        var identifiedRecording = recording
+        if pointBreakHUD { identifiedRecording.detectedGameMode = "Point Break" }
         var reviewedCues = scan.needsCashoutContextReview
             ? try await FrameAnalyzer.corroborateCashoutLeadIn(source: source, cues: scan.cues, within: scan.range)
             : scan.cues
@@ -79,7 +84,7 @@ public struct HighlightPipeline: Sendable {
                 .withRankedPlayer(from: snapshots)
             return segment
         }
-        let identity = segments.isEmpty ? nil : ReelIdentity(recording: recording, cues: cues, segments: segments)
+        let identity = segments.isEmpty ? nil : ReelIdentity(recording: identifiedRecording, cues: cues, segments: segments)
         let poster = posters?.appendingPathComponent(job.id.uuidString + ".jpg")
         var retained = false
         defer {
@@ -112,8 +117,8 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 11,
-            cashoutContextReviewed: true, cashoutSequenceReviewed: true
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 12,
+            cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,
@@ -156,7 +161,8 @@ public struct HighlightPipeline: Sendable {
         return ReelReport(jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
                           detector: profile.id, detectorVersion: profile.version, range: scan.range,
                           decodedFrames: scan.timeline.decodedFrames, sampledFrames: scan.timeline.sampledFrames,
-                          scanSeconds: scan.timeline.elapsedSeconds, cues: scan.cues, segments: [], artifact: nil)
+                          scanSeconds: scan.timeline.elapsedSeconds, cues: scan.cues, segments: [], artifact: nil,
+                          editorVersion: nil)
     }
 
     private static func posterCue(_ cues: [HUDCue], within segments: [ReelSegment]) -> (HUDCue, ReelSegment)? {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, FolderOpen, Plug2, Scissors, SkipForward, Wifi } from 'lucide-react';
-import { request } from './api';
+import { recordingTitle, request } from './api';
 import type { FolderProcessingSettings, NetworkAccessOptions, NetworkAccessStatus, Recording } from './api';
 import { ClipDestinationSettings } from './ClipDestinationSettings';
 import { FinalsIntegrationSettings } from './FinalsIntegrationSettings';
@@ -66,7 +66,7 @@ function SkippedRecordings({recordings, libraryLoaded, libraryError, onResume, r
       const updated = await request<Recording>(`recordings/${recording.id}/highlight-processing`, 'PUT', {skipped: false});
       heading.current?.focus({preventScroll: true});
       onResume(updated);
-      setFeedback({error: false, text: `Processing resumed for ${recording.title}.`});
+      setFeedback({error: false, text: `Processing resumed for ${recordingTitle(recording)}.`});
     } catch (reason) {
       setFeedback({error: true, text: String(reason)});
     } finally {
@@ -80,7 +80,7 @@ function SkippedRecordings({recordings, libraryLoaded, libraryError, onResume, r
       <p>Unskip a recording to build highlights from it again.</p>
       <ul className="skipped-recordings">{recordings.map(recording => <li key={recording.id}>
         <div>
-          <a href={`#highlights?recording=${encodeURIComponent(recording.id)}`}>{recording.title}</a>
+          <a href={`#highlights?recording=${encodeURIComponent(recording.id)}`}>{recordingTitle(recording)}</a>
           <small>{new Date(recording.recordedAt).toLocaleDateString()}</small>
         </div>
         <button type="button" className="secondary-button" disabled={pending !== undefined}

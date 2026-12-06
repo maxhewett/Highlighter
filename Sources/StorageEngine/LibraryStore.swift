@@ -361,6 +361,7 @@ public actor LibraryStore {
            previous.highlightSelection == selection,
            analysisSourceID == nil || analysisSourceID == previous.id || analysisSourceID == previous.analysisSourceID,
            let report = try reel(previous.id), report.sourceFingerprint == recording.fingerprint,
+           report.editorVersion == ReelReport.currentEditorVersion,
            !report.needsCashoutContextReview, !report.needsCashoutSequenceReview {
             return previous
         }
@@ -434,14 +435,20 @@ public actor LibraryStore {
             job.highlightCounts = HighlightCounts(cues: report.cues, segments: report.segments)
         }
         let source = try recording(report.recordingID)
-        let detectedMode = HUDCue.inferredFinalsMode(from: report.cues)
+        let detectedMode = report.pointBreakHUD == true || source?.detectedGameMode == "Point Break"
+            ? "Point Break" : HUDCue.inferredFinalsMode(from: report.cues)
         try transaction {
             try write("INSERT INTO reels(job_id,json) VALUES(?,?)", [report.jobID.uuidString, try json(report)])
             try write("DELETE FROM reel_render_checkpoints WHERE job_id=?", [job.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
-            if let detectedMode, source?.detectedGameMode != detectedMode, var updated = source {
-                updated.detectedGameMode = detectedMode
-                try write("UPDATE recordings SET json=? WHERE id=?", [try json(updated), updated.id.uuidString])
+            if var updated = source {
+                if let detectedMode { updated.detectedGameMode = detectedMode }
+                if job.scanRange == nil {
+                    updated.detectedEliminations = HUDCue.detectedPlayerEliminations(in: report.cues)
+                }
+                if updated != source {
+                    try write("UPDATE recordings SET json=? WHERE id=?", [try json(updated), updated.id.uuidString])
+                }
             }
         }
     }
@@ -450,6 +457,23 @@ public actor LibraryStore {
         try query("SELECT json FROM reels WHERE job_id=?", [jobID.uuidString]).first.map {
             try decoder.decode(ReelReport.self, from: $0)
         }
+    }
+
+    private func latestRecordingAnalysis(_ recording: Recording, fullOnly: Bool = false) throws -> ReelReport? {
+        try query("""
+            SELECT reels.json FROM reels JOIN jobs ON reels.job_id=jobs.id
+            WHERE jobs.recording_id=? AND json_extract(jobs.json,'$.state')='completed'
+            AND json_extract(reels.json,'$.sourceFingerprint')=?
+            AND (?='no' OR json_extract(jobs.json,'$.scanRange') IS NULL)
+            ORDER BY json_extract(jobs.json,'$.scanRange') IS NOT NULL, jobs.rowid DESC LIMIT 1
+            """, [recording.id.uuidString, recording.fingerprint, fullOnly ? "yes" : "no"]).first.map {
+                try decoder.decode(ReelReport.self, from: $0)
+            }
+    }
+
+    public func recordingTimeline(_ id: UUID) throws -> RecordingTimeline? {
+        guard let recording = try recording(id), let report = try latestRecordingAnalysis(recording) else { return nil }
+        return RecordingTimeline(range: report.range, cues: report.cues)
     }
 
     public func visibleReel(_ jobID: UUID) throws -> ReelReport? {
@@ -561,6 +585,10 @@ public actor LibraryStore {
                     }
                 }
             }
+            if recording.detectedEliminations == nil, let report = try latestRecordingAnalysis(recording, fullOnly: true) {
+                recording.detectedEliminations = HUDCue.detectedPlayerEliminations(in: report.cues)
+                changed = true
+            }
             if changed { try save(recording) }
         }
     }
@@ -614,6 +642,7 @@ public actor LibraryStore {
             throw PlatformError.invalid("Enter a recording name of up to 300 bytes.")
         }
         recording.title = clean
+        recording.usesCustomTitle = true
         try save(recording)
         return recording
     }

@@ -79,11 +79,19 @@ public struct TheFinalsHUDTracker: Sendable {
     public static let spectatedPlayer = "spectator-name"
     public static let activePlayer = "player-health-and-name"
     public static let scoreboard = "cash-scoreboard"
+    /// Lower-left role label measured in the supplied 1080p Point Break recording.
+    public static let pointBreakRole = HUDRegion(id: "point-break-role", x: 0.027, y: 0.698, width: 0.13, height: 0.068)
+
+    public static func isPointBreakRole(_ text: String, confidence: Double) -> Bool {
+        guard confidence.isFinite, confidence >= 0.65 else { return false }
+        let label = text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return label == "ATTACKERS" || label == "DEFENDERS"
+    }
 
     /// Bounds measured against the 720p and 1080p user's recordings. This English HUD preset is experimental.
     public static let profile = HUDProfile(
         id: "the-finals-english-hud",
-        version: 4,
+        version: 5,
         gameVersion: "2025–2026 sample recordings",
         regions: [
             HUDRegion(id: center, x: 0.32, y: 0.628, width: 0.37, height: 0.081),
@@ -96,10 +104,18 @@ public struct TheFinalsHUDTracker: Sendable {
     )
 
     private static let bridge = 1.2
+    private struct TargetReading {
+        let name: String
+        let start: Double
+        let reading: HUDReading
+    }
     private var active: [HUDCueKind: HUDCue] = [:]
     private var completed: [HUDCue] = []
+    private var pendingTarget: TargetReading?
     private var lastSpectator = -Double.infinity
     private var lastDeath = -Double.infinity
+    private var lastUnalive = -Double.infinity
+    private var life = 0
     private var activeName = RepeatedReading<String>()
     private var spectatorName = RepeatedReading<String>()
     private var teamCash = RepeatedReading<Int>()
@@ -116,6 +132,13 @@ public struct TheFinalsHUDTracker: Sendable {
         let hasSpectator = Self.isSpectatorFooter(footer)
         if hasSpectator { lastSpectator = timestamp }
         if hasDeath { lastDeath = timestamp }
+        if hasDeath || hasSpectator {
+            if timestamp - lastUnalive > Self.bridge {
+                life += 1
+                activeName = RepeatedReading()
+            }
+            lastUnalive = timestamp
+        }
         let isSpectator = timestamp - lastSpectator <= Self.bridge
         if hasSpectator, let reading = readings[Self.spectatedPlayer], let name = Self.spectatorPlayer(reading) {
             spectatorName.observe(name, at: timestamp)
@@ -139,11 +162,13 @@ public struct TheFinalsHUDTracker: Sendable {
                         if cue.perspective != .spectator { cue.player = nil }
                         cue.perspective = .spectator
                         cue.player = cue.player ?? player
+                        cue.life = nil
                     } else if cue.perspective == .unknown, !hasDeath, !cue.deathOverlay, let player {
                         cue.perspective = .firstPerson
                         cue.player = player
+                        cue.life = life
                     }
-                    if hasDeath { cue.deathOverlay = true }
+                    if hasDeath { cue.deathOverlay = true; cue.life = nil }
                 }
                 if kind != .death, cue.perspective == .spectator, isSpectator, cue.player == nil, timestamp - cue.firstSeen <= 1.2 {
                     cue.player = player
@@ -156,6 +181,7 @@ public struct TheFinalsHUDTracker: Sendable {
             } else {
                 completed.append(cue)
                 active[kind] = nil
+                if kind == .elimination { pendingTarget = nil }
             }
         }
 
@@ -182,11 +208,33 @@ public struct TheFinalsHUDTracker: Sendable {
         let perspective: HUDPerspective = spectator ? .spectator : (knownPlayer == nil ? .unknown : .firstPerson)
         if let cue = active[kind], time - cue.firstSeen > 0.55,
            (spectator != (cue.perspective == .spectator) ||
-            (knownPlayer != nil && cue.player != nil && knownPlayer != cue.player)) {
+            (spectator && knownPlayer != nil && cue.player != nil && knownPlayer != cue.player)) {
             completed.append(cue)
             active[kind] = nil
+            if kind == .elimination { pendingTarget = nil }
         }
         if var cue = active[kind] {
+            if kind == .elimination, let target = Self.eliminationTarget(reading) {
+                if let previous = cue.eliminationTarget, Self.sameTarget(previous, target) {
+                    if target.hasPrefix(previous) { cue.eliminationTarget = target }
+                    pendingTarget = nil
+                } else if let pending = pendingTarget, time - pending.start <= 0.65, Self.sameTarget(target, pending.name) {
+                    if cue.eliminationTarget != nil {
+                        // Keep the first sighting of the new name, even when the banner never disappeared.
+                        cue.lastSeen = min(cue.lastSeen, pending.start)
+                        completed.append(cue)
+                        cue = HUDCue(kind: kind, timestamp: pending.start, evidence: pending.reading.text,
+                                     ocrConfidence: pending.reading.confidence, perspective: perspective,
+                                     deathOverlay: overlay, player: knownPlayer)
+                        cue.life = perspective == .firstPerson ? life : nil
+                    }
+                    cue.eliminationTarget = pending.name.hasPrefix(target) ? pending.name : target
+                    pendingTarget = nil
+                } else {
+                    pendingTarget = TargetReading(name: target, start: time, reading: reading)
+                    if cue.eliminationTarget != nil { return }
+                }
+            }
             cue.lastSeen = time
             cue.samples += 1
             if reading.confidence > cue.ocrConfidence {
@@ -194,6 +242,7 @@ public struct TheFinalsHUDTracker: Sendable {
                 cue.evidence = reading.text
             }
             cue.deathOverlay = cue.deathOverlay || overlay
+            if cue.deathOverlay { cue.life = nil }
             active[kind] = cue
         } else {
             let change = kind.isObjective ? cashNear(time) : nil
@@ -203,8 +252,45 @@ public struct TheFinalsHUDTracker: Sendable {
                 cashGain: change?.amount
             )
             cue.cashGainObservedAt = change?.timestamp
+            cue.life = perspective == .firstPerson ? life : nil
+            if kind == .elimination {
+                pendingTarget = Self.eliminationTarget(reading).map { TargetReading(name: $0, start: time, reading: reading) }
+            }
             active[kind] = cue
         }
+    }
+
+    private static func eliminationTarget(_ reading: HUDReading) -> String? {
+        for line in reading.lines where line.confidence >= 0.75 && (0.18...0.55).contains(line.y) {
+            guard centerKind(line.text) == .elimination else { continue }
+            let suffix = line.text.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init)
+            let adjacent = reading.lines.filter {
+                $0.confidence >= 0.75 && $0.x >= line.x + 0.13 && abs($0.y - line.y) < 0.09
+            }.min { $0.x < $1.x }?.text
+            if let value = suffix ?? adjacent, let target = targetToken(value) { return target }
+        }
+        return nil
+    }
+
+    private static func targetToken(_ value: String) -> String? {
+        // When the team tag is read as another word, the handle comes last on the same line.
+        let words = value.uppercased().replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace)
+        guard !words.contains(where: { $0.hasPrefix("ELIMINATI") || $0 == "BY" }),
+              let name = words.last?.filter({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              (3...24).contains(name.count), name.contains(where: \.isLetter),
+              !name.hasPrefix("ASSIST") else { return nil }
+        return String(name)
+    }
+
+    private static func sameTarget(_ left: String, _ right: String) -> Bool {
+        if left == right { return true }
+        // Vision can clip a trailing character as the banner animates.
+        if min(left.count, right.count) >= 5, abs(left.count - right.count) == 1,
+           left.hasPrefix(right) || right.hasPrefix(left) { return true }
+        // A partially occluded tag or leading glyph can shift OCR without changing the visible handle tail.
+        let suffix = zip(left.reversed(), right.reversed()).prefix { $0 == $1 }.count
+        return suffix >= 6 && min(left.count, right.count) - suffix <= 2 && max(left.count, right.count) - suffix <= 5
     }
 
     public static func centerKind(_ text: String) -> HUDCueKind? {

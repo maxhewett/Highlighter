@@ -120,10 +120,13 @@ public enum FrameAnalyzer {
             var lastSeen: [String: Double] = [:]
             var tracker = TheFinalsHUDTracker()
             var lastCenterCue = -Double.infinity
+            var lastElimination = -Double.infinity
+            var lastSpectatorHUD = -Double.infinity
             var truncated = false
             var lastProgress: ContinuousClock.Instant?
             var lastPreview: ContinuousClock.Instant?
             let previewContext = progress == nil ? nil : CIContext(options: [.cacheIntermediates: false])
+            let colorContext = gameplay ? CIContext(options: [.cacheIntermediates: false]) : nil
             let regionRequests = profile.regions.map { region in
                 (region, OCRRegionReader(region: region, languages: profile.languages, crop: gameplay))
             }
@@ -138,7 +141,9 @@ public enum FrameAnalyzer {
                     guard timestamp.isFinite, timestamp + 0.00001 >= nextTime else { return (-1, [:], nil) }
                     sampled += 1
                     let followBanner = gameplay && timestamp - lastCenterCue <= 1.4
-                    nextTime = timestamp + 1 / (followBanner ? max(rate, 5) : rate)
+                    let reviewFirstPerson = gameplay && timestamp - lastSpectatorHUD > 1.4
+                    nextTime = timestamp + 1 / (reviewFirstPerson && timestamp - lastElimination <= 1.35
+                        ? max(rate, 8) : followBanner ? max(rate, 5) : rate)
                     guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return (timestamp, [:], nil) }
                     var reading: [String: HUDReading] = [:]
                     let periodicAudit = sampled == 1 || sampled.isMultiple(of: 3)
@@ -155,12 +160,24 @@ public enum FrameAnalyzer {
                         let began = clock.now
                         let specialized = gameplay && scanner.isContextRegion
                         let precise = specialized || periodicAudit || timestamp - lastCenterCue <= 1.25
-                        if let value = try scanner.read(buffer, orientation: orientation, precise: precise) {
+                        var value = try scanner.read(buffer, orientation: orientation, precise: precise)
+                        if reviewFirstPerson, region.id == TheFinalsHUDTracker.center, let colorContext {
+                            let kind = value.flatMap { TheFinalsHUDTracker.centerKind($0.text) }
+                            if (kind == nil || kind == .elimination), timestamp - lastElimination <= 1.35 ||
+                                value?.text.localizedCaseInsensitiveContains("eliminat") == true {
+                                value = try scanner.readVisibleElimination(buffer, context: colorContext) ?? value
+                            }
+                        }
+                        if let value {
                             reading[region.id] = value
+                            if gameplay, region.id == TheFinalsHUDTracker.spectator, TheFinalsHUDTracker.isSpectatorFooter(value) {
+                                lastSpectatorHUD = timestamp
+                            }
                             if gameplay, region.id == TheFinalsHUDTracker.center,
-                               TheFinalsHUDTracker.centerKind(value.text) != nil {
+                               let kind = TheFinalsHUDTracker.centerKind(value.text) {
                                 lastCenterCue = timestamp
-                                nextTime = timestamp + 1 / max(rate, 5)
+                                if kind == .elimination { lastElimination = timestamp }
+                                nextTime = timestamp + 1 / max(rate, reviewFirstPerson && kind == .elimination ? 8 : 5)
                             }
                         }
                         ocrTime += seconds(began.duration(to: clock.now))
@@ -301,15 +318,39 @@ private final class OCRRegionReader {
         }
         let results = request.results ?? []
         if crop, region.id == TheFinalsHUDTracker.scoreboard { return cashReading(results, buffer: buffer) }
-        let lines = results.compactMap { observation -> HUDTextLine? in
+        let lines = Self.lines(results)
+        guard !lines.isEmpty else { return nil }
+        let text = lines.map(\.text).joined(separator: " ")
+        let confidence = lines.reduce(0.0) { $0 + $1.confidence } / Double(lines.count)
+        return HUDReading(text: text, confidence: confidence,
+                          lines: isContextRegion || region.id == TheFinalsHUDTracker.center ? lines : [])
+    }
+
+    func readVisibleElimination(_ buffer: CVPixelBuffer, context: CIContext) throws -> HUDReading? {
+        let image = CIImage(cvPixelBuffer: buffer)
+        let bounds = image.extent
+        let crop = CGRect(x: bounds.minX + bounds.width * region.x,
+                          y: bounds.maxY - bounds.height * (region.y + region.height),
+                          width: bounds.width * region.width, height: bounds.height * region.height).integral
+        guard let color = context.createCGImage(image, from: crop) else { return nil }
+        request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 1)
+        request.minimumTextHeight = 0.08
+        try VNImageRequestHandler(cgImage: color).perform([request])
+        let lines = Self.lines(request.results ?? [])
+        // The center banner photographed in both samples places the headline on the upper row.
+        guard let headline = lines.first(where: {
+            $0.confidence >= 0.75 && (0.18...0.55).contains($0.y) &&
+                TheFinalsHUDTracker.centerKind($0.text) == .elimination
+        }) else { return nil }
+        return HUDReading(text: headline.text, confidence: headline.confidence, lines: lines)
+    }
+
+    private static func lines(_ observations: [VNRecognizedTextObservation]) -> [HUDTextLine] {
+        observations.compactMap { observation in
             guard let line = observation.topCandidates(1).first else { return nil }
             return HUDTextLine(text: line.string, x: observation.boundingBox.minX,
                                y: 1 - observation.boundingBox.midY, confidence: Double(line.confidence))
         }
-        guard !lines.isEmpty else { return nil }
-        let text = lines.map(\.text).joined(separator: " ")
-        let confidence = lines.reduce(0.0) { $0 + $1.confidence } / Double(lines.count)
-        return HUDReading(text: text, confidence: confidence, lines: isContextRegion ? lines : [])
     }
 
     private func cashReading(_ observations: [VNRecognizedTextObservation], buffer: CVPixelBuffer) -> HUDReading? {
@@ -564,6 +605,35 @@ extension FrameAnalyzer {
         context.interpolationQuality = .high
         context.draw(crop, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
         return context.makeImage()
+    }
+
+    /// A bounded probe independent of cue selection so saved analyses can acquire a mode on re-edit.
+    public static func hasPointBreakHUD(source: URL, within range: ScanRange) async throws -> Bool {
+        guard range.duration >= 4 else { return false }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1920, height: 1080)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 60_000)
+        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+        let times = [0.08, 0.22, 0.38, 0.54, 0.70, 0.86].map { range.start + $0 * range.duration }
+        var lastHit: Double?
+        for time in times {
+            try Task.checkCancellation()
+            guard let result = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 60_000)),
+                  abs(Double(result.image.width) / Double(result.image.height) - 16.0 / 9) < 0.07,
+                  let crop = bannerCrop(result.image, region: TheFinalsHUDTracker.pointBreakRole) else { continue }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: crop).perform([request])
+            let hit = request.results?.compactMap { $0.topCandidates(1).first }.contains { reading in
+                TheFinalsHUDTracker.isPointBreakRole(reading.string, confidence: Double(reading.confidence))
+            } == true
+            guard hit else { continue }
+            if let lastHit, result.actualTime.seconds - lastHit >= 2 { return true }
+            lastHit = lastHit ?? result.actualTime.seconds
+        }
+        return false
     }
 
     /// Inspect retained objective cues only. Weak or inconsistent readings leave the report's clock empty.

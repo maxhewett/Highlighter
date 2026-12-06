@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Download, Film, Plus } from 'lucide-react';
 import { ReelProcessing } from './ReelProcessing';
 import { VideoPlayer } from './VideoPlayer';
+import { playbackTimeline } from './playback-events';
 import { DiscordReelButton } from './Publishing';
-import { bytes, cueNames, duration, featuredReels, montageURL, request } from './api';
+import { StreakBadges } from './HighlightBadges';
+import { bytes, cueNames, duration, featuredReels, montageURL, recordingTitle, request } from './api';
 import type { DailyMontageRequest, DiscordStatus, Job, MontageReport, Recording } from './api';
 import './daily-reels.css';
 
@@ -187,8 +189,10 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
 }
 
 function ReelPlayback({report}: {report: MontageReport}) {
+  const {request: options, clips} = report.plan;
+  const edited = playbackTimeline(clips, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
   return <>
-    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)}/>
+    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)} markers={edited.markers}/>
     {report.artifact.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{report.artifact.savedPath}</code></details>}
     <details className="reel-evidence">
       <summary>Source clips · {report.plan.clips.length}</summary>
@@ -196,6 +200,7 @@ function ReelPlayback({report}: {report: MontageReport}) {
         <div><a href={`#highlights?recording=${encodeURIComponent(clip.recordingID)}`}>
           {clip.caption?.story?.title ?? clip.recordingTitle}</a>
           <small>{duration(clip.start)}–{duration(clip.end)} in original{clip.caption?.story && ` · ${clip.recordingTitle}`}</small>
+          {clip.streak && <StreakBadges streak={clip.streak}/>}
           {clip.caption?.cashoutSequence?.teamStealCall !== undefined && <small>Includes the earlier team steal</small>}</div>
         {clip.caption && <span className="reel-cue-status">{cueNames[clip.caption.kind]}
           {!clip.caption.story && clip.caption.player && ` · ${clip.caption.perspective === 'spectator' ? 'Spectating ' : ''}${clip.caption.player}`}</span>}
@@ -280,7 +285,7 @@ function ReelBuilder({draft, change, recordings, available, busy, build}: {
       <p className="reels-help">{usesHours ? 'For an overnight session, set the end date to the following day. ' : ''}Dates use {draft.timeZone}.</p>
       {rangeValid && included.length > 0 && <details className="reels-source-summary">
         <summary>{included.length} {included.length === 1 ? 'recording has' : 'recordings have'} highlights</summary>
-        <ul>{included.map(item => <li key={item.id}>{item.title}</li>)}</ul>
+        <ul>{included.map(item => <li key={item.id}>{recordingTitle(item)}</li>)}</ul>
       </details>}
     </section>
 

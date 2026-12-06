@@ -9,12 +9,15 @@ public struct MontageInput: Sendable {
     public let range: ScanRange
     public let caption: ReelCaption?
     public let activity: [ReelActivityCue]?
+    public let streak: ReelStreak?
 
-    public init(source: URL, range: ScanRange, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil) {
+    public init(source: URL, range: ScanRange, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
+                streak: ReelStreak? = nil) {
         self.source = source
         self.range = range
         self.caption = caption
         self.activity = activity
+        self.streak = streak
     }
 }
 
@@ -29,6 +32,18 @@ public enum MontageExporter {
         let transform: CGAffineTransform
     }
 
+    private struct Slice {
+        let source: CMTimeRange
+        let accelerated: Bool
+
+        func edited(_ duration: CMTime) -> CMTime {
+            // Preserve an exact half tick so source splits and adjacent insertions share one boundary.
+            accelerated ? CMTime(value: duration.value, timescale: duration.timescale * 2) : duration
+        }
+
+        var duration: CMTime { edited(source.duration) }
+    }
+
     private struct Piece {
         let track: AVMutableCompositionTrack
         let start: CMTime
@@ -38,7 +53,12 @@ public enum MontageExporter {
         let caption: ReelCaption?
         let activity: [ReelActivityCue]?
         let sourceStart: Double
+        let streak: ReelStreak?
         var end: CMTime { start + length }
+
+        func editTime(_ source: Double) -> Double {
+            start.seconds + (streak?.elapsed(at: source, from: sourceStart) ?? (source - sourceStart))
+        }
     }
 
     public static func render(inputs: [MontageInput], options: DailyMontageRequest, destination: URL,
@@ -52,7 +72,7 @@ public enum MontageExporter {
                                        theme: ReelTheme = .init(), progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         let inputs = segments.map {
             MontageInput(source: source, range: ScanRange(start: $0.start, end: $0.end),
-                         caption: $0.caption, activity: $0.activity ?? [])
+                         caption: $0.caption, activity: $0.activity ?? [], streak: $0.streak)
         }
         let track = try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first
         let nominalRate = try await track?.load(.nominalFrameRate) ?? 0
@@ -82,6 +102,11 @@ public enum MontageExporter {
             guard range.isValid, !range.isEmpty else { throw PlatformError.media("A montage clip has no video frames.") }
             return range
         }
+        let streaks = zip(inputs, ranges).map { input, range in
+            input.streak?.within(ScanRange(start: range.start.seconds, end: range.end.seconds))
+        }
+        let slicesByClip = zip(ranges, streaks).map { slices(in: $0, streak: $1) }
+        let durations = slicesByClip.map { $0.map(\.duration).reduce(CMTime.zero, +) }
 
         let composition = AVMutableComposition()
         let videoTracks = try (0..<2).map { _ in try makeTrack(.video, in: composition) }
@@ -94,24 +119,20 @@ public enum MontageExporter {
         for (index, input) in inputs.enumerated() {
             try Task.checkCancellation()
             let lane = index % 2
-            let range = ranges[index]
             guard let source = sources[input.source] else { throw PlatformError.media("A montage source is unavailable.") }
-            let fadeIn = overlap(before: index, ranges: ranges, seconds: transitionSeconds)
-            let fadeOut = overlap(before: index + 1, ranges: ranges, seconds: transitionSeconds)
+            let fadeIn = overlap(before: index, durations: durations, seconds: transitionSeconds)
+            let fadeOut = overlap(before: index + 1, durations: durations, seconds: transitionSeconds)
             let start = (pieces.last?.end ?? opening) - fadeIn
-            let video = videoTracks[lane]
-            try video.insertTimeRange(range, of: source.video, at: start)
-            if let audio = source.audio, let audioRange = source.audioRange {
-                let available = range.intersection(audioRange)
-                if available.isValid, !available.isEmpty {
-                    try audioTracks[lane].insertTimeRange(available, of: audio, at: start + (available.start - range.start))
-                    configureAudio(audioParameters[lane], start: start, length: range.duration, fadeIn: fadeIn, fadeOut: fadeOut)
-                    hasSelectedAudio = true
-                }
+            let streak = streaks[index]
+            let hasAudio = try insert(source: source, slices: slicesByClip[index], at: start,
+                                      video: videoTracks[lane], audio: hasSourceAudio ? audioTracks[lane] : nil)
+            if hasAudio {
+                configureAudio(audioParameters[lane], start: start, length: durations[index], fadeIn: fadeIn, fadeOut: fadeOut)
+                hasSelectedAudio = true
             }
-            pieces.append(Piece(track: video, start: start, length: range.duration, fadeIn: fadeIn,
+            pieces.append(Piece(track: videoTracks[lane], start: start, length: durations[index], fadeIn: fadeIn,
                                 transform: fit(source, to: canvas), caption: input.caption, activity: input.activity,
-                                sourceStart: range.start.seconds))
+                                sourceStart: ranges[index].start.seconds, streak: streak))
         }
 
         let videoComposition = AVMutableVideoComposition()
@@ -135,7 +156,7 @@ public enum MontageExporter {
         let boundaries = pieces.dropFirst().map { CMTimeRange(start: $0.start, duration: $0.fadeIn) }
         let glyph = ReelGraphics.cornerGlyph(theme)
         if openingIdentity != nil || glyph != nil || title != nil ||
-            pieces.contains(where: { $0.caption != nil || $0.activity?.isEmpty == false }) ||
+            pieces.contains(where: { $0.caption != nil || $0.activity?.isEmpty == false || $0.streak != nil }) ||
             (!boundaries.isEmpty && (transition == .slide || transition == .stinger)) {
             videoComposition.animationTool = overlay(title: title, openingIdentity: openingIdentity, pieces: pieces,
                                                      boundaries: boundaries, transition: transition,
@@ -155,6 +176,40 @@ public enum MontageExporter {
         }
         return try await ReelExporter.finish(session, destination: destination, duration: duration,
                                              clipCount: pieces.count, hasAudio: hasSelectedAudio, progress: progress)
+    }
+
+    private static func slices(in range: CMTimeRange, streak: ReelStreak?) -> [Slice] {
+        let boundaries = [range.start] + (streak?.fastForwards ?? []).flatMap { [time($0.start), time($0.end)] } + [range.end]
+        return zip(boundaries, boundaries.dropFirst()).enumerated().compactMap { index, bounds in
+            guard bounds.1 > bounds.0 else { return nil }
+            return Slice(source: CMTimeRange(start: bounds.0, end: bounds.1), accelerated: !index.isMultiple(of: 2))
+        }
+    }
+
+    private static func insert(source: Source, slices: [Slice], at start: CMTime,
+                               video: AVMutableCompositionTrack, audio: AVMutableCompositionTrack?) throws -> Bool {
+        var hasAudio = false
+        var destination = start
+        for slice in slices {
+            try video.insertTimeRange(slice.source, of: source.video, at: destination)
+            if slice.accelerated {
+                video.scaleTimeRange(CMTimeRange(start: destination, duration: slice.source.duration), toDuration: slice.duration)
+            }
+            if let audio, let sourceAudio = source.audio, let sourceRange = source.audioRange {
+                let available = slice.source.intersection(sourceRange)
+                if available.isValid, !available.isEmpty {
+                    let audioStart = destination + slice.edited(available.start - slice.source.start)
+                    try audio.insertTimeRange(available, of: sourceAudio, at: audioStart)
+                    if slice.accelerated {
+                        audio.scaleTimeRange(CMTimeRange(start: audioStart, duration: available.duration),
+                                             toDuration: slice.edited(available.duration))
+                    }
+                    hasAudio = true
+                }
+            }
+            destination = destination + slice.duration
+        }
+        return hasAudio
     }
 
     private static func card(on track: AVMutableCompositionTrack, source: Source, from range: CMTimeRange,
@@ -189,9 +244,9 @@ public enum MontageExporter {
 
     private static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 60_000) }
 
-    private static func overlap(before index: Int, ranges: [CMTimeRange], seconds: Double) -> CMTime {
-        guard seconds > 0, index > 0, index < ranges.count else { return .zero }
-        return time(min(seconds, ranges[index - 1].duration.seconds / 3, ranges[index].duration.seconds / 3))
+    private static func overlap(before index: Int, durations: [CMTime], seconds: Double) -> CMTime {
+        guard seconds > 0, index > 0, index < durations.count else { return .zero }
+        return time(min(seconds, durations[index - 1].seconds / 3, durations[index].seconds / 3))
     }
 
     private static func fit(_ source: Source, to canvas: CGSize) -> CGAffineTransform {
@@ -287,15 +342,26 @@ public enum MontageExporter {
             let last = index < boundaries.count ? boundaries[index].start.seconds : piece.end.seconds
             guard last > first else { continue }
             let visible = visiblePlay(caption: piece.caption, activity: piece.activity, sourceStart: piece.sourceStart,
-                                      editStart: piece.start.seconds, onscreen: first..<last)
+                                      editStart: piece.start.seconds, onscreen: first..<last, streak: piece.streak)
+            if let streak = piece.streak {
+                let numbers = streak.killNumbers ?? Array(1...streak.eliminations.count)
+                let steps = zip(streak.eliminations.map(piece.editTime), numbers).filter { (first..<last).contains($0.0) }
+                if piece.activity != nil { ReelGraphics.addKillStreak(steps, to: parent, canvas: size, until: last) }
+                for gap in streak.fastForwards {
+                    let begin = max(first, piece.editTime(gap.start))
+                    let end = min(last, piece.editTime(gap.end))
+                    if end > begin { ReelGraphics.addFastForward(to: parent, canvas: size, begin: begin, duration: end - begin) }
+                }
+            }
             if piece.activity != nil {
                 let edited = visible.activity.map {
-                    ReelActivityCue(time: piece.start.seconds + ($0.time - piece.sourceStart), kind: $0.kind)
+                    ReelActivityCue(time: piece.editTime($0.time), kind: $0.kind)
                 }
                 ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last)
             }
             guard let caption = visible.caption else { continue }
-            if index == 0, openingIdentity != nil { continue }
+            let pacedStreak = piece.streak?.fastForwards.isEmpty == false
+            if (pacedStreak && !caption.kind.isObjective) || (index == 0 && openingIdentity != nil) { continue }
             let defendedCashout = caption.cashoutSequence != nil && caption.story != nil
             if defendedCashout, pieces.count == 1, title != nil {
                 openingStory = caption.story?.title
@@ -303,7 +369,7 @@ public enum MontageExporter {
             }
             let span = last - first
             let firstAction = caption.play?.firstAction ?? caption.timestamp
-            let lead = piece.start.seconds + (firstAction - piece.sourceStart) - first
+            let lead = piece.editTime(firstAction) - first
             let eliminations = caption.play?.eliminations ?? 0
             guard caption.kind != .teamWipe || eliminations > 0 else { continue }
             let major = eliminations >= 2 || caption.kind.isObjective || caption.kind == .teamWipe
@@ -327,7 +393,7 @@ public enum MontageExporter {
         }
         if let openingIdentity, let first = pieces.first {
             let firstCue = first.activity?.map(\.time).min() ?? (first.sourceStart + openingLength)
-            let lead = firstCue - first.sourceStart
+            let lead = first.editTime(firstCue) - first.start.seconds
             if lead >= 1.4, openingLength >= 1.4, first.caption?.cashoutSequence == nil {
                 ReelGraphics.addMotionCard(openingIdentity.headline, subtitle: "\(openingIdentity.mode)  /  \(openingIdentity.date)",
                                            to: parent, canvas: size, begin: 0, duration: 1.15, role: .opening, theme: theme)
@@ -341,11 +407,11 @@ public enum MontageExporter {
     }
 
     static func visiblePlay(caption: ReelCaption?, activity: [ReelActivityCue]?, sourceStart: Double, editStart: Double,
-                            onscreen: Range<Double>) -> (caption: ReelCaption?, activity: [ReelActivityCue]) {
+                            onscreen: Range<Double>, streak: ReelStreak? = nil) -> (caption: ReelCaption?, activity: [ReelActivityCue]) {
         // Older clips only have a timestamp for the primary cue. Other events need timed evidence.
         let evidence = activity ?? caption.map { [ReelActivityCue(time: $0.timestamp, kind: $0.kind)] } ?? []
         let visible = evidence.filter { cue in
-            onscreen.contains(editStart + (cue.time - sourceStart))
+            onscreen.contains(editStart + (streak?.elapsed(at: cue.time, from: sourceStart) ?? (cue.time - sourceStart)))
         }
         let eliminations = visible.filter { $0.kind == .elimination }
         let retained = visible.filter { cue in
@@ -354,8 +420,10 @@ public enum MontageExporter {
             }
         }
         let includesAllObjectives = evidence.filter { $0.kind.isObjective }.count == retained.filter { $0.kind.isObjective }.count
-        let sourceWindow = ScanRange(start: sourceStart + (onscreen.lowerBound - editStart),
-                                     end: sourceStart + (onscreen.upperBound - editStart))
+        let sourceWindow = ScanRange(
+            start: streak?.sourceTime(at: onscreen.lowerBound - editStart, from: sourceStart) ?? sourceStart + (onscreen.lowerBound - editStart),
+            end: streak?.sourceTime(at: onscreen.upperBound - editStart, from: sourceStart) ?? sourceStart + (onscreen.upperBound - editStart)
+        )
         return (caption?.withVisibleActivity(retained, includesAllObjectives: includesAllObjectives, visibleSource: sourceWindow), retained)
     }
 

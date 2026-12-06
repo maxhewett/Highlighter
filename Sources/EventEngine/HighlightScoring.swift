@@ -19,9 +19,13 @@ public enum HighlightScoring {
 
         init?(_ cue: HUDCue) {
             guard cue.kind == .elimination else { return nil }
-            let words = cue.evidence.uppercased().split { !$0.isLetter && !$0.isNumber }
-            guard words.first == "ELIMINATED", words.count > 1, words[1] != "BY" else { return nil }
-            target = words.dropFirst().joined(separator: " ")
+            if let confirmedTarget = cue.eliminationTarget {
+                target = confirmedTarget
+            } else {
+                let words = cue.evidence.uppercased().split { !$0.isLetter && !$0.isNumber }
+                guard words.first == "ELIMINATED", words.count > 1, words[1] != "BY" else { return nil }
+                target = words.dropFirst().joined(separator: " ")
+            }
             guard target.count >= 3 else { return nil }
             perspective = cue.perspective.rawValue
             player = cue.player?.lowercased()

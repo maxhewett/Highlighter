@@ -60,6 +60,10 @@
 - [x] H21 Build play titles from corroborated HUD actions, camera identity and round-clock evidence.
 - [x] H22 Preserve the lead-up through payout for a contested Cashout sequence and title the defense when the camera and elimination evidence agree.
 - [x] H23 Delete a highlight directly, reprocess its saved scan, and manage persistent recording skips from Settings.
+- [x] H24 Recognize the experimental Point Break team-role HUD and preserve qualifying same-player streaks with labeled fast-forward gaps in highlights and daily reels.
+- [ ] H25 Validate the Point Break defender HUD and objective milestones on annotated recordings.
+- [x] H26 Carry same-life streak ordinals across cuts and distinguish corroborated rapid changes of elimination target.
+- [x] H27 Add clickable gameplay markers to playback and descriptive default recording titles.
 
 ## M4 — Exports and montages
 - [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.

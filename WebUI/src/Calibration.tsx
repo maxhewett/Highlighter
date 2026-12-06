@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
 import { ChevronLeft, ChevronRight, Download, LocateFixed, Plus, ScanText, Upload } from 'lucide-react';
-import { request } from './api';
+import { recordingTitle, request } from './api';
 import type { HUDImage, HUDInspection, HUDProfile, HUDProfiles, HUDRegion, Recording } from './api';
 import './calibration.css';
 
@@ -228,7 +228,7 @@ function FrameBench({ recording, startTime, recordings, onSource }: {
             onSource(event.target.value);
             seek(0); setFrame(undefined); setFrameError(''); setReadError(''); setDrawing(false);
           }}>
-          {recordings.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          {recordings.map(item => <option key={item.id} value={item.id}>{recordingTitle(item)}</option>)}
         </select></label>
         <button className="secondary-button" type="button" aria-pressed={drawing}
           disabled={!frameReady || profile.regions.length >= 32} onClick={() => setDrawing(value => !value)}>

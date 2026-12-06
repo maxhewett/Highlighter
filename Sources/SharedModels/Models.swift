@@ -189,10 +189,24 @@ public struct Recording: Codable, Sendable, Identifiable, Equatable {
     public var fileSize: Int64; public var sourceModified: Double; public var importedAt: Date; public var recordedAt: Date
     public var state: RecordingState; public var metadata: MediaMetadata?; public var thumbnail: Bool; public var error: String?; public var favorite: Bool
     public var detectedGameMode: String?
+    public var detectedEliminations: Int?
+    public var usesCustomTitle: Bool?
     public var linkedGameMode: String?
     public var rankedPlayers: [RankedPlayerSnapshot]?
     public var highlightProcessingSkipped: Bool?
     public var gameMode: String? { linkedGameMode ?? detectedGameMode }
+    public var hasCustomTitle: Bool { usesCustomTitle == true || title != (filename as NSString).deletingPathExtension }
+    public var displayTitle: String {
+        if hasCustomTitle { return title }
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_NZ")
+        date.dateFormat = "d MMM yyyy"
+        var parts = [gameMode ?? (game == "the-finals" ? "THE FINALS" : "Recording"), date.string(from: recordedAt)]
+        if let detectedEliminations {
+            parts.append("\(detectedEliminations) detected \(detectedEliminations == 1 ? "kill" : "kills")")
+        }
+        return parts.joined(separator: " · ")
+    }
     public init(id: UUID = UUID(), path: String, folder: WatchedFolder, fingerprint: String, fileSize: Int64, modified: Double) {
         self.id = id; title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent; filename = URL(fileURLWithPath: path).lastPathComponent; sourcePath = path
         folderID = folder.id; game = folder.game; player = folder.player; self.fingerprint = fingerprint; self.fileSize = fileSize; sourceModified = modified
@@ -226,7 +240,7 @@ public struct LibrarySnapshot: Codable, Sendable {
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
 public enum HighlighterVersion {
-    public static let current = "1.0.5"
+    public static let current = "1.0.6"
 }
 
 public struct ServerStatus: Codable, Sendable {
