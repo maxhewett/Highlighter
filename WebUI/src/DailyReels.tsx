@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Download, Film, ListVideo, Play, Plus } from 'lucide-react';
+import { ArrowLeft, Download, Film, Plus } from 'lucide-react';
 import { ReelProcessing } from './ReelProcessing';
-import { PlaybackEventIcon, VideoPlayer } from './VideoPlayer';
-import { PlaybackDetails, PlaybackFile, PlaybackPanel } from './PlaybackDetails';
-import { playbackTimeline } from './playback-events';
+import { VideoPlayer } from './VideoPlayer';
+import { PlaybackDetails } from './PlaybackDetails';
+import { playbackTimeline, playbackTitle } from './playback-events';
 import { DiscordReelButton } from './Publishing';
-import { StreakBadges } from './HighlightBadges';
-import { bytes, cueNames, duration, featuredReels, montageURL, recordingTitle, request } from './api';
+import { bytes, duration, featuredReels, montageURL, recordingTitle, request } from './api';
 import type { DailyMontageRequest, DiscordStatus, Job, MontageReport, Recording } from './api';
 import './daily-reels.css';
 
@@ -62,8 +61,8 @@ function startingDraft(recordings: Recording[], saved?: DailyMontageRequest): Re
     maxSeconds: 90, titles: true, title: '', cueOverlays: true, players: ''};
 }
 
-export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: {
-  recordings: Recording[]; jobs: Job[]; linkedReelID?: string; creating: boolean; refresh: () => Promise<void>;
+export function DailyReels({recordings, jobs, linkedReelID, creating, canManage, refresh}: {
+  recordings: Recording[]; jobs: Job[]; linkedReelID?: string; creating: boolean; canManage: boolean; refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<ReelDraft>();
   const [submitted, setSubmitted] = useState<Job>();
@@ -77,7 +76,9 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
   const history = submitted && !savedReels.some(item => item.id === submitted.id) ? [submitted, ...savedReels] : savedReels;
   const selected = linkedReelID ? history.find(item => item.id === linkedReelID) : history[0];
   const savedSettings = selected?.montageRequest;
-  const reportID = !creating && selected?.state === 'completed' ? selected.id : undefined;
+  const canEdit = location.protocol !== 'https:' || canManage;
+  const showBuilder = creating && canEdit;
+  const reportID = !showBuilder && selected?.state === 'completed' ? selected.id : undefined;
   const visibleReport = report?.jobID === reportID ? report : undefined;
   const currentDraft = draft ?? startingDraft(available);
 
@@ -129,13 +130,13 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
 
   return <div className="reels-studio">
     <div className="reels-toolbar">
-      {creating ? <a className="secondary-button" href={selected ? reelLink(selected.id) : reelsHome}
+      {showBuilder ? <a className="secondary-button" href={selected ? reelLink(selected.id) : reelsHome}
         onClick={() => setError('')}><ArrowLeft size={16}/> Saved reels</a>
         : <h2>Saved reels <span>{history.length}</span></h2>}
-      {!creating && <button className="primary-button" type="button" onClick={() => begin()}><Plus size={17}/> New reel</button>}
+      {!showBuilder && canEdit && <button className="primary-button" type="button" onClick={() => begin()}><Plus size={17}/> New reel</button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
-    {creating ? <ReelBuilder draft={currentDraft} change={value => { setDraft(value); setError(''); }}
+    {showBuilder ? <ReelBuilder draft={currentDraft} change={value => { setDraft(value); setError(''); }}
       recordings={recordings} available={available} busy={busy} build={build}/>
     : !history.length ? <section className="empty">
       <Film size={30}/><h2>No reels yet</h2>
@@ -165,16 +166,17 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
         </div>
         {reportError && <p className="error" role="alert">{reportError}</p>}
         <div className="reels-preview-actions">
-          {!visibleReport && savedSettings && <button type="button" className="secondary-button"
+          {canEdit && !visibleReport && savedSettings && <button type="button" className="secondary-button"
             onClick={() => begin(savedSettings)}>Use these settings</button>}
-          {(selected.state === 'queued' || selected.state === 'running') &&
+          {canEdit && (selected.state === 'queued' || selected.state === 'running') &&
             <button className="secondary-button" type="button" disabled={busy}
               onClick={() => void invoke(`jobs/${selected.id}/cancel`)}>Cancel build</button>}
-          {(selected.state === 'failed' || selected.state === 'cancelled') &&
+          {canEdit && (selected.state === 'failed' || selected.state === 'cancelled') &&
             <button className="primary-button" type="button" disabled={busy}
               onClick={() => void invoke(`jobs/${selected.id}/retry`)}>{selected.renderReady ? 'Retry save' : 'Retry build'}</button>}
         </div>
-        {visibleReport ? <ReelPlayback report={visibleReport} reuse={savedSettings ? () => begin(savedSettings) : undefined}/>
+        {visibleReport ? <ReelPlayback report={visibleReport} canManage={canManage}
+          reuse={canEdit && savedSettings ? () => begin(savedSettings) : undefined}/>
           : selected.state === 'completed' && !reportError ? <p role="status">Opening reel…</p>
           : selected.state === 'running' ? <ReelProcessing job={selected}/>
           : selected.state === 'queued' ? <p role="status">Waiting for the media worker.</p>
@@ -184,7 +186,7 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
   </div>;
 }
 
-function ReelPlayback({report, reuse}: {report: MontageReport; reuse?: () => void}) {
+function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canManage: boolean; reuse?: () => void}) {
   const video = useRef<HTMLVideoElement>(null);
   const pending = useRef<number | null>(null);
   const {request: options, clips} = report.plan;
@@ -194,6 +196,7 @@ function ReelPlayback({report, reuse}: {report: MontageReport; reuse?: () => voi
   }));
   const edited = playbackTimeline(withActivity, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
   const {artifact} = report;
+  const sources = new Map(clips.map(clip => [clip.recordingID, clip.recordingTitle]));
 
   function jump(second: number) {
     if (video.current && video.current.readyState >= 1) video.current.currentTime = second;
@@ -208,45 +211,24 @@ function ReelPlayback({report, reuse}: {report: MontageReport; reuse?: () => voi
         event.currentTarget.currentTime = pending.current;
         pending.current = null;
       }}/>
-    <PlaybackDetails sidebar={<>
-      <PlaybackPanel title="Export" icon={<Download size={16}/>}>
-        <div className="playback-panel-body">
-          <dl className="playback-spec">
-            <div><dt>Length</dt><dd>{duration(artifact.duration)}</dd></div>
-            <div><dt>Video</dt><dd>{artifact.height}p</dd></div>
-            <div><dt>File size</dt><dd>{bytes(artifact.fileSize)}</dd></div>
-          </dl>
-          <div className="reels-export-actions">
-            <a className="primary-button" href={montageURL(report.jobID, true)}><Download size={16}/> Download MP4</a>
-            <DiscordReelButton reelID={report.jobID}/>
-            {reuse && <button type="button" className="text-button" onClick={reuse}>Use these settings</button>}
-          </div>
-        </div>
-      </PlaybackPanel>
-      {artifact.savedPath && <PlaybackFile path={artifact.savedPath}/>}
-    </>}>
-      <PlaybackPanel title="Plays in this reel" icon={<ListVideo size={17}/>}
-        aside={<span className="playback-panel-count">{clips.length} {clips.length === 1 ? 'clip' : 'clips'}</span>}>
-        <ol className="playback-chapters">{clips.map((clip, index) => {
-          const time = duration(edited.starts[index]);
-          const kinds = [...new Set(withActivity[index].activity.map(cue => cue.kind))];
-          return <li key={`${clip.recordingID}-${clip.start}-${index}`}>
-            <button type="button" className="secondary-button playback-chapter-time" onClick={() => jump(edited.starts[index])}
-              aria-label={`Jump to clip ${index + 1} at ${time}`}><Play size={13}/>{time}</button>
-            <div className="playback-chapter-heading">
-              <strong>{clip.caption?.story?.title ?? clip.recordingTitle}</strong>
-              {clip.caption?.story && <small>{clip.recordingTitle}</small>}
-              <div className="playback-chapter-events">
-                {kinds.map(kind => <span key={kind} title={cueNames[kind]} aria-label={cueNames[kind]} role="img">
-                  <PlaybackEventIcon kind={kind} size={14}/></span>)}
-                {clip.streak && <StreakBadges streak={clip.streak}/>}
-              </div>
-            </div>
-            <a className="text-button playback-chapter-link" href={`#highlights?recording=${encodeURIComponent(clip.recordingID)}`}>Source</a>
-          </li>;
-        })}</ol>
-      </PlaybackPanel>
-    </PlaybackDetails>
+    <PlaybackDetails chapters={clips.map((clip, index) => ({
+      id: index, time: duration(edited.starts[index]), jump: () => jump(edited.starts[index]),
+      title: playbackTitle(index, clip.caption, clip.streak, withActivity[index].activity[0]?.kind),
+    }))} actions={<a href={montageURL(report.jobID, true)} aria-label="Download MP4"><Download size={15}/> Download</a>}
+    details={<>
+      <dl className="playback-facts">
+        <div><dt>Export</dt><dd>{artifact.height}p · {bytes(artifact.fileSize)}</dd></div>
+        {canManage && artifact.savedPath && <div><dt>Saved file</dt><dd><code>{artifact.savedPath}</code></dd></div>}
+      </dl>
+      {sources.size > 0 && <div className="playback-sources">
+        <strong>{sources.size === 1 ? 'Source recording' : 'Source recordings'}</strong>
+        <ul>{Array.from(sources, ([id, title]) => <li key={id}><a href={`#highlights?recording=${encodeURIComponent(id)}`}>{title}</a></li>)}</ul>
+      </div>}
+      {(canManage || reuse) && <div className="playback-detail-actions">
+        {canManage && <DiscordReelButton reelID={report.jobID}/>}
+        {reuse && <button type="button" className="secondary-button" onClick={reuse}>Use these settings</button>}
+      </div>}
+    </>}/>
   </div>;
 }
 

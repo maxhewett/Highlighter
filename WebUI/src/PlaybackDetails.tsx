@@ -1,28 +1,39 @@
-import { ChevronDown, FileVideo } from 'lucide-react';
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
 import './playback-details.css';
 
-export function PlaybackDetails({children, sidebar}: {children: ReactNode; sidebar?: ReactNode}) {
-  return <div className="playback-details">
-    <div className={sidebar ? 'playback-details-grid' : 'playback-details-single'}>
-      <div className="playback-details-column">{children}</div>
-      {sidebar && <div className="playback-details-column">{sidebar}</div>}
-    </div>
-  </div>;
-}
+type Chapter = { id: string | number; time: string; title: string; jump: () => void };
 
-export function PlaybackPanel({title, icon, aside, children}: {
-  title: string; icon?: ReactNode; aside?: ReactNode; children: ReactNode;
+export function PlaybackDetails({chapters, details, actions}: {
+  chapters?: Chapter[]; details?: ReactNode; actions?: ReactNode;
 }) {
-  return <section className="playback-panel">
-    <div className="playback-panel-heading"><h3>{icon}{title}</h3>{aside}</div>
-    {children}
-  </section>;
-}
+  const id = useId();
+  const [open, setOpen] = useState<'plays' | 'details' | null>(chapters?.length ? 'plays' : null);
+  const playsID = id + '-plays';
+  const detailsID = id + '-details';
 
-export function PlaybackFile({path}: {path: string}) {
-  return <details className="playback-file">
-    <summary><FileVideo size={16} aria-hidden="true"/> Saved file <ChevronDown size={15} aria-hidden="true"/></summary>
-    <code>{path}</code>
-  </details>;
+  function toggle(section: 'plays' | 'details') {
+    setOpen(current => current === section ? null : section);
+  }
+
+  return <div className="playback-details">
+    <div className="playback-bar">
+      {!!chapters?.length && <button type="button" className="playback-section-toggle" aria-expanded={open === 'plays'}
+        aria-controls={playsID} onClick={() => toggle('plays')}>Plays <ChevronDown size={14} aria-hidden="true"/></button>}
+      {details && <button type="button" className="playback-section-toggle" aria-expanded={open === 'details'}
+        aria-controls={detailsID} onClick={() => toggle('details')}>Details <ChevronDown size={14} aria-hidden="true"/></button>}
+      {actions && <div className="playback-bar-actions">{actions}</div>}
+    </div>
+    {!!chapters?.length && <ol id={playsID} className="playback-chapters" aria-label="Plays" hidden={open !== 'plays'}>
+      {chapters.map(({id: chapterID, time, title, jump}) => <li key={chapterID}>
+        <button type="button" className="playback-chapter" onClick={jump}>
+          <span className="playback-chapter-time">{time}</span><span>{title}</span>
+        </button>
+      </li>)}
+    </ol>}
+    {details && <div id={detailsID} className="playback-secondary" hidden={open !== 'details'}>
+      {details}
+    </div>}
+  </div>;
 }

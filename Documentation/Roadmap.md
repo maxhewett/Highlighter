@@ -65,6 +65,7 @@
 - [x] H26 Carry same-life streak ordinals across cuts and distinguish corroborated rapid changes of elimination target.
 - [x] H27 Add clickable gameplay markers to playback and descriptive default recording titles.
 - [x] H28 Show event symbols by default and give recordings, highlights, and reels consistent playback details and chapter navigation.
+- [x] H29 Keep the area below playback to timestamped plays and a single disclosure for technical details and management.
 
 ## M4 — Exports and montages
 - [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.
@@ -103,6 +104,7 @@
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
 - [x] U01b Individual passkey accounts, playback and administrator roles, and account management from the host Mac.
+- [x] U01g Change an existing passkey account’s access from the menu bar without reenrollment.
 - [x] U01f Authenticate a custom HTTPS hostname behind a local reverse proxy and preserve direct LAN access.
 - [ ] Manage certificate trust and renewals across client devices.
 - [x] U01c A phone access mode without an access code for testing on a private LAN, with a Mac menu setting for switching to HTTPS and sign-in.

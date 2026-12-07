@@ -41,9 +41,9 @@ const markerIcons = {
   cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse,
 };
 
-export function PlaybackEventIcon({kind, size = 16}: {kind: HUDCue['kind']; size?: number}) {
+function PlaybackEventIcon({kind}: {kind: HUDCue['kind']}) {
   const Icon = markerIcons[kind];
-  return <Icon className={`event-symbol ${kind}`} size={size} aria-hidden="true"/>;
+  return <Icon className={`event-symbol ${kind}`} size={16} aria-hidden="true"/>;
 }
 
 export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts, markers,

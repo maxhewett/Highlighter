@@ -33,7 +33,7 @@
   line-height: 1.55;
 }
 .reel-recording small { margin-top: 3px; }
-.reel-recording .highlight-badges, .reel-result-title .highlight-badges { margin-top: 6px; }
+.reel-recording .highlight-badges { margin-top: 6px; }
 
 .reel-workspace { padding: 22px; min-width: 0; }
 .reel-heading, .reel-result-title, .reel-progress-title, .reel-failure {
@@ -67,11 +67,11 @@
 .reel-failure p { color: var(--colors-danger, #ffa3aa); }
 
 .reel-result-title a { text-decoration: none; }
-.reel-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
-.reel-mode { display: flex; gap: 6px; }
-.reel-downloads { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
+.reel-source-switch { display: inline-flex; align-items: center; gap: 7px; font-size: .8rem; color: var(--colors-secondary-text); }
+.reel-source-switch select { min-height: 34px; background: var(--colors-background); border: 1px solid var(--colors-border);
+  border-radius: 4px; color: var(--colors-text); padding: 0 7px; font: inherit; }
 .reel-player-slot { scroll-margin-block: 75px; }
-.reel-mode [aria-pressed="true"] { border-color: var(--colors-primary); }
+.highlight-details { margin-block-start: 14px; }
 .reel-evidence { margin-top: 16px; border-top: 1px solid var(--colors-border); padding-top: 12px; }
 .reel-evidence summary { cursor: pointer; }
 .reel-evidence ul { list-style: none; padding: 0; margin: 0; }
@@ -139,7 +139,7 @@
 }
 
 
-.reel-delete-button { color: #ffacb6; margin-block-start: 8px; }
+.reel-delete-button { color: #ffacb6; }
 .reel-skip-status {
   display: flex;
   align-items: center;

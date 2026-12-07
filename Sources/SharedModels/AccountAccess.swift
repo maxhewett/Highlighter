@@ -7,7 +7,7 @@ public enum AccountRole: String, Codable, Sendable, CaseIterable {
 public struct AccessAccount: Codable, Sendable, Identifiable {
     public let id: UUID
     public let name: String
-    public let role: AccountRole
+    public var role: AccountRole
 
     public init(id: UUID = UUID(), name: String, role: AccountRole) {
         self.id = id
@@ -47,6 +47,14 @@ public struct AccessAccountRequest: Codable, Sendable {
 
     public init(name: String, role: AccountRole) {
         self.name = name
+        self.role = role
+    }
+}
+
+public struct AccountRoleRequest: Codable, Sendable {
+    public let role: AccountRole
+
+    public init(role: AccountRole) {
         self.role = role
     }
 }

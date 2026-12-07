@@ -176,6 +176,14 @@ public actor LibraryStore {
         }
     }
 
+    public func setAccessAccountRole(_ id: UUID, role: AccountRole) throws {
+        guard var account = try accessAccount(id) else { throw PlatformError.missing("Account not found.") }
+        guard account.role != role else { return }
+        account.role = role
+        try write("UPDATE access_accounts SET json=? WHERE id=?", [try json(account), id.uuidString])
+        changeContinuation.yield(())
+    }
+
     public func saveInvitation(account: AccessAccount, digest: String, expires: Date, newAccount: Bool) throws {
         try transaction {
             if newAccount {

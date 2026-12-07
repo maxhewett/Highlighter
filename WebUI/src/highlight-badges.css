@@ -11,5 +11,4 @@
 .highlight-badge.objectives svg { color: var(--events-cashout-steal); }
 .highlight-badge.assists svg { color: var(--colors-success); }
 .highlight-badge.killStreaks svg { color: var(--events-kill-streak); }
-.highlight-badge.fast-forward svg { color: var(--events-fast-forward); }
 .highlight-badges.on-thumbnail .highlight-badge { border-color: rgba(255,255,255,.24); background: rgba(17,17,20,.92); }

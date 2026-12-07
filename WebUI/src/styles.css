@@ -356,8 +356,6 @@ body:has(.viewer[open]) { overflow: hidden; }
 .highlight-thresholds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .highlight-selection-form fieldset { border: 1px solid var(--colors-border); border-radius: var(--radii-small); margin: 4px 0 8px; padding: 8px 12px; }
 .highlight-selection-form .highlight-event-option { display: flex; align-items: center; min-height: 36px; }
-.clip-saved-path { margin-block: 8px; color: var(--colors-secondary-text); }
-.clip-saved-path code { font-size: 12px; overflow-wrap: anywhere; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .finals-integrations h3 { font-size: .925rem; margin: 16px 0 4px; }
 

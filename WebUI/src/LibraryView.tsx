@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, Film, FolderPlus, Grid2X2, Info, List, Pencil, Play, Scissors, Search, SlidersHorizontal, Star, X } from 'lucide-react';
+import { ArrowDown, Film, FolderPlus, Grid2X2, List, Play, Scissors, Search, SlidersHorizontal, Star, X } from 'lucide-react';
 import { bytes, customRecordingTitle, duration, gameMode, gameModeEvidence, mediaURL, recordingTitle, request, thumbURL } from './api';
 import type { Job, Library, Recording, RecordingTimeline } from './api';
 import { HighlightBadges, highlightDescription } from './HighlightBadges';
 import { RecordingTitle } from './RecordingTitle';
 import { VideoPlayer } from './VideoPlayer';
-import { PlaybackDetails, PlaybackPanel } from './PlaybackDetails';
+import { PlaybackDetails } from './PlaybackDetails';
 
 export const initialFilters = {query: '', favorite: false, ready: false, folder: '', sort: 'newest', layout: 'grid'} as const;
 export type Filters = {
@@ -116,9 +116,9 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
   </article>;
 }
 
-export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, onRenamed}: {
+export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, canEdit, onRenamed}: {
   recording: Recording; highlightHref: string; close: () => void; toggleFavorite: (recording: Recording) => void;
-  analysisKey?: string; favoritePending: string | null; onRenamed: (recording: Recording) => void;
+  analysisKey?: string; favoritePending: string | null; canEdit: boolean; onRenamed: (recording: Recording) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [timeline, setTimeline] = useState<RecordingTimeline>();
@@ -153,30 +153,21 @@ export function RecordingViewer({recording, highlightHref, analysisKey, close, t
     <VideoPlayer label="Original recording" autoPlay src={mediaURL(recording.id)} markers={timeline?.markers}
       poster={recording.thumbnail ? thumbURL(recording.id) : undefined}/>
     {markerError && <p className="compatibility" role="status">Event markers could not be loaded.</p>}
-    <PlaybackDetails sidebar={<PlaybackPanel title="Recording title" icon={<Pencil size={16}/>}>
-      <div className="playback-panel-body">
-        <RecordingTitle recording={recording} onSaved={onRenamed}/>
-        <p className="playback-recording-file">{recording.filename}</p>
-      </div>
-    </PlaybackPanel>}>
-      <PlaybackPanel title="Recording" icon={<Info size={16}/>} aside={<div className="recording-actions">
-        {recording.game === 'the-finals' && <a className="secondary-button" href={highlightHref} onClick={close}><Scissors size={16}/> Highlights</a>}
-        <button className="icon-button" type="button" aria-label={recording.favorite ? 'Remove favorite' : 'Add favorite'}
+    <PlaybackDetails actions={<>
+        {recording.game === 'the-finals' && <a href={highlightHref} onClick={close}><Scissors size={15}/> Highlights</a>}
+        {canEdit && <button type="button" aria-label={recording.favorite ? 'Remove favorite' : 'Add favorite'}
           aria-pressed={recording.favorite} disabled={Boolean(favoritePending)} onClick={() => toggleFavorite(recording)}>
-          <Star size={18} fill={recording.favorite ? 'currentColor' : 'none'}/>
-        </button>
-      </div>}>
-        <div className="playback-panel-body">
-          {recording.metadata ? <dl className="playback-spec">
-            <div><dt>Duration</dt><dd>{duration(recording.metadata.duration)}</dd></div>
-            <div><dt>Resolution</dt><dd>{recording.metadata.height}p</dd></div>
-            <div><dt>Frame rate</dt><dd>{Math.round(recording.metadata.frameRate * 100) / 100} fps</dd></div>
-            <div><dt>File size</dt><dd>{bytes(recording.fileSize)}</dd></div>
-            <div><dt>Codec</dt><dd>{recording.metadata.codec}</dd></div>
-          </dl> : <p>Metadata pending.</p>}
-          {recording.metadata?.playbackCompatible === false && <p>This format may require a local video player.</p>}
-        </div>
-      </PlaybackPanel>
-    </PlaybackDetails>
+          <Star size={16} fill={recording.favorite ? 'currentColor' : 'none'}/>
+        </button>}
+      </>}
+      details={<>
+        <dl className="playback-facts">
+          <div><dt>File name</dt><dd>{recording.filename}</dd></div>
+          {recording.metadata && <div><dt>Video</dt><dd>{recording.metadata.height}p · {Math.round(recording.metadata.frameRate * 100) / 100} fps · {recording.metadata.codec}</dd></div>}
+          <div><dt>File size</dt><dd>{bytes(recording.fileSize)}</dd></div>
+        </dl>
+        {canEdit && <div className="playback-detail-actions"><RecordingTitle recording={recording} onSaved={onRenamed}/></div>}
+      </>}/>
+    {recording.metadata?.playbackCompatible === false && <p className="compatibility">This format may require a local video player.</p>}
   </dialog>;
 }

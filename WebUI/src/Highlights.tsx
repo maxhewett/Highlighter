@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Crop, Download, Film, ListVideo, LoaderCircle, Play, RotateCcw, Scissors, Settings2, SkipForward, Trash2 } from 'lucide-react';
-import { bytes, calibrationURL, cueNames, duration, featuredReels, gameMode, gameModeEvidence, jobPreviewURL, mediaURL, recordingTitle, reelPosterURL, reelURL, request, thumbURL } from './api';
-import type { ArenyzeSettings, FinalsRoster, HighlightCounts, HighlightRemovalAction, HUDCue, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
-import { HighlightBadges, StreakBadges } from './HighlightBadges';
+import { Crop, Download, Film, LoaderCircle, Play, RotateCcw, Scissors, SkipForward, Trash2 } from 'lucide-react';
+import { bytes, calibrationURL, cueNames, duration, featuredReels, jobPreviewURL, mediaURL, recordingTitle, reelPosterURL, reelURL, request, thumbURL } from './api';
+import type { ArenyzeSettings, FinalsRoster, HighlightRemovalAction, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
+import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
-import { PlaybackEventIcon, VideoPlayer } from './VideoPlayer';
-import { PlaybackDetails, PlaybackFile, PlaybackPanel } from './PlaybackDetails';
-import { playbackTimeline } from './playback-events';
+import { VideoPlayer } from './VideoPlayer';
+import { PlaybackDetails } from './PlaybackDetails';
+import { playbackTimeline, playbackTitle } from './playback-events';
 import { ReelProcessing, processingTitle } from './ReelProcessing';
 import { DiscordReelButton } from './Publishing';
 import { hudHandle, lookupChoices, PlayerLookupField } from './PlayerLookupField';
@@ -67,7 +67,7 @@ export function Highlights({ recordings, jobs, canManage, recordingID, onSelect,
     </aside>
     <ReelWorkspace key={current.id} recording={current}
       jobs={reels.filter(job => job.recordingID === current.id)} featuredID={withReels.get(current.id)?.id}
-      savedPlayers={canManage ? roster?.lookupIDs ?? [] : []} rosterError={rosterError} refresh={refresh}/>
+      canManage={canManage} savedPlayers={canManage ? roster?.lookupIDs ?? [] : []} rosterError={rosterError} refresh={refresh}/>
   </div>;
 }
 
@@ -83,8 +83,8 @@ function jobState(job: Job) {
   return 'Queued';
 }
 
-function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError, refresh }: {
-  recording: Recording; jobs: Job[]; featuredID?: string; savedPlayers: string[]; rosterError: string; refresh: () => Promise<void>;
+function ReelWorkspace({ recording, jobs, featuredID, canManage, savedPlayers, rosterError, refresh }: {
+  recording: Recording; jobs: Job[]; featuredID?: string; canManage: boolean; savedPlayers: string[]; rosterError: string; refresh: () => Promise<void>;
 }) {
   const active = jobs.find(job => job.state === 'queued' || job.state === 'running');
   const completed = jobs.filter(job => job.state === 'completed');
@@ -104,6 +104,7 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
   const [deleteError, setDeleteError] = useState('');
   const skipped = recording.highlightProcessingSkipped === true;
   const latest = jobs[0];
+  const canEdit = location.protocol !== 'https:' || canManage;
 
   useEffect(() => {
     if (!selectedID) return;
@@ -214,12 +215,10 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
         </option>)}
       </select>
     </label>}
-    {!active && !skipped && <details className="reel-tools" open={builderOpen || !visibleReport?.artifact}
+    {canEdit && !active && !skipped && <details className="reel-tools" open={builderOpen || !visibleReport?.artifact}
       onToggle={event => setBuilderOpen(event.currentTarget.open)}>
       <summary>{visibleReport ? 'Build another version' : 'Build highlights'}</summary>
       <div className="reel-tools-body">
-        <p className="reel-hint">{recordingTitle(recording)}
-          {gameMode(recording) && <span title={gameModeEvidence(recording)}> · {gameMode(recording)}</span>}</p>
         <p className="reel-hint">Rebuild with your current <a href="#settings?section=highlights">highlight settings</a>. A saved scan is reused when available.</p>
         {buildForm}
         <button type="button" className="text-button" disabled={busy}
@@ -227,19 +226,21 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
       </div>
     </details>}
     {rosterError && <p role="alert">Saved players could not load. {rosterError}</p>}
-    <MatchReviewPanel recording={recording} playerHints={playerHints} savedPlayers={savedPlayers}/>
-    <RankedOverlays recording={recording} hudNames={rankedHints} savedPlayers={savedPlayers} refresh={refresh}/>
+    {canEdit && <>
+      <MatchReviewPanel recording={recording} playerHints={playerHints} savedPlayers={savedPlayers}/>
+      <RankedOverlays recording={recording} hudNames={rankedHints} savedPlayers={savedPlayers} refresh={refresh}/>
+    </>}
   </>;
   return <section className="reel-workspace" aria-label={`Highlights for ${recordingTitle(recording)}`}>
     {reportError && <div className="error" role="alert">{reportError}</div>}
     {skipped && <div className="reel-skip-status">
       <div><strong><SkipForward size={16}/> Processing skipped</strong><a href="#settings?section=highlights&focus=skipped">Manage skipped recordings</a></div>
-      <button type="button" className="secondary-button" disabled={busy} onClick={() => void setSkipped(false)}>Resume processing</button>
+      {canEdit && <button type="button" className="secondary-button" disabled={busy} onClick={() => void setSkipped(false)}>Resume processing</button>}
     </div>}
     {active && <div className="reel-progress">
       <div className="reel-progress-title"><LoaderCircle size={17} className={active.state === 'running' ? 'spin' : ''}/>
         <strong>{jobState(active)}</strong>
-        <button className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${active.id}/cancel`)}>Cancel</button>
+        {canEdit && <button className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${active.id}/cancel`)}>Cancel</button>}
       </div>
       {active.state === 'running' && <ReelProcessing job={active} showPreview showTitle={false}/>}
     </div>}
@@ -247,28 +248,22 @@ function ReelWorkspace({ recording, jobs, featuredID, savedPlayers, rosterError,
     {notice && <p className="reel-hint" role="status">{notice}</p>}
     {!skipped && (latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
       <p>{latest.error ?? jobState(latest)}</p>
-      <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>
+      {canEdit && <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>}
     </div>}
     {visibleReport ? <ReelResult key={visibleReport.jobID} recording={recording} report={visibleReport}
-      counts={completed.find(job => job.id === visibleReport.jobID)?.highlightCounts} busy={busy} tools={tools}
-      onDelete={() => { setDeleteError(''); setDeleteTarget(visibleReport); }}/>
+      canManage={canManage} busy={busy} tools={tools}
+      onDelete={canEdit ? () => { setDeleteError(''); setDeleteTarget(visibleReport); } : undefined}/>
       : <>
         {selectedID && !reportError ? <p className="reel-hint" role="status">Opening reel…</p>
           : <div className="reel-heading"><div><h2>{recordingTitle(recording)}</h2>
             <p>{recording.metadata ? `${duration(recording.metadata.duration)} · ${recording.metadata.height}p original` : 'Original recording'}</p>
           </div></div>}
-        <PlaybackDetails><HighlightTools>{tools}</HighlightTools></PlaybackDetails>
+        <div className="playback-secondary">{tools}</div>
       </>}
-    {deleteTarget && <DeleteHighlightDialog report={deleteTarget} busy={busy} error={deleteError}
+    {canEdit && deleteTarget && <DeleteHighlightDialog report={deleteTarget} busy={busy} error={deleteError}
       processing={active?.state} skipped={skipped} close={() => setDeleteTarget(undefined)}
       confirm={after => void remove(deleteTarget, after)}/>}
   </section>;
-}
-
-function HighlightTools({children}: {children: ReactNode}) {
-  return <PlaybackPanel title="Manage highlight" icon={<Settings2 size={16}/>}>
-    <div className="playback-panel-body playback-support">{children}</div>
-  </PlaybackPanel>;
 }
 
 function DeleteHighlightDialog({report, busy, error, processing, skipped, close, confirm}: {
@@ -413,8 +408,8 @@ function RankedOverlays({ recording, hudNames, savedPlayers, refresh }: {
   </details>;
 }
 
-function ReelResult({ recording, report, counts, busy, tools, onDelete }: {
-  recording: Recording; report: ReelReport; counts?: HighlightCounts; busy: boolean; tools: ReactNode; onDelete: () => void;
+function ReelResult({ recording, report, canManage, busy, tools, onDelete }: {
+  recording: Recording; report: ReelReport; canManage: boolean; busy: boolean; tools: ReactNode; onDelete?: () => void;
 }) {
   const [source, setSource] = useState(!report.artifact);
   const player = useRef<HTMLVideoElement>(null);
@@ -457,21 +452,18 @@ function ReelResult({ recording, report, counts, busy, tools, onDelete }: {
     <div className="reel-result-title">
       <div><h2>{artifact ? report.identity?.headline ?? 'Highlight reel' : 'No reel generated'}</h2>
         {artifact && report.identity && <p>{report.identity.mode} · {report.identity.date}</p>}
-        <p>{artifact ? `${duration(artifact.duration)} · ${artifact.height}p · ${bytes(artifact.fileSize)}`
-          : <>No play met the selection rules. The scan was saved. You can adjust the rules in <a href="#settings?section=highlights">Settings</a>.</>}</p>
-        <HighlightBadges counts={counts}/>
+        {!artifact && <p>No play met the selection rules. The scan was saved.</p>}
       </div>
+      {artifact && <label className="reel-source-switch">Playback
+        <select value={source ? 'original' : 'edit'} aria-label="Playback source" onChange={event => {
+          seek.current = null;
+          setSource(event.target.value === 'original');
+        }}>
+          <option value="edit">Highlight</option>
+          <option value="original">Original</option>
+        </select>
+      </label>}
     </div>
-    {artifact && <div className="reel-actions">
-      <div className="reel-mode" role="group" aria-label="Playback source">
-        <button className="secondary-button" type="button" aria-pressed={!source} onClick={() => { seek.current = null; setSource(false); }}>Highlight reel</button>
-        <button className="secondary-button" type="button" aria-pressed={source} onClick={() => { seek.current = null; setSource(true); }}>Original</button>
-      </div>
-      <div className="reel-downloads">
-        <DiscordReelButton reelID={report.jobID}/>
-        <a className="primary-button" href={reelURL(report.jobID, true)} aria-label="Download MP4"><Download size={16}/> Download</a>
-      </div>
-    </div>}
     {(source || artifact) && <div ref={playerSlot} className="reel-player-slot"><VideoPlayer key={source ? 'source' : 'reel'} videoRef={player}
       label={source ? 'Original recording' : 'Highlight reel'} playStarts={source ? undefined : playStarts}
       markers={source ? sourceMarkers : editMarkers}
@@ -484,23 +476,30 @@ function ReelResult({ recording, report, counts, busy, tools, onDelete }: {
           seek.current = null;
         }
       }}/></div>}
-    <PlaybackDetails sidebar={<>
-      <HighlightTools>{tools}
-        <button className="text-button reel-delete-button" type="button" disabled={busy} onClick={onDelete}>
+    <PlaybackDetails chapters={report.segments.map((segment, index) => {
+      const second = source ? segment.start : playStarts[index];
+      return {id: index, time: duration(second), title: playbackTitle(index, segment.caption, segment.streak,
+        segment.activity?.[0]?.kind ?? cuesByID.get(segment.cues[0])?.kind), jump: () => jumpTo(second, source)};
+    })} actions={artifact && <a href={reelURL(report.jobID, true)} aria-label="Download MP4"><Download size={15}/> Download</a>}
+    details={<>
+      {artifact && <dl className="playback-facts">
+        <div><dt>Export</dt><dd>{artifact.height}p · {bytes(artifact.fileSize)}</dd></div>
+        {canManage && artifact.savedPath && <div><dt>Saved file</dt><dd><code>{artifact.savedPath}</code></dd></div>}
+      </dl>}
+      {((canManage && artifact) || onDelete) && <div className="playback-detail-actions">
+        {canManage && artifact && <DiscordReelButton reelID={report.jobID}/>}
+        {onDelete && <button className="text-button reel-delete-button" type="button" disabled={busy} onClick={onDelete}>
           <Trash2 size={15}/> {artifact ? 'Delete highlight' : 'Delete result'}
-        </button>
-      </HighlightTools>
-      {artifact?.savedPath && <PlaybackFile path={artifact.savedPath}/>}
-    </>}>
-      <PlayList report={report} seekOriginal={seekOriginal} playStarts={playStarts} seekReel={second => jumpTo(second, false)}/>
-      <PlaybackPanel title="Analysis">
-      <div className="playback-panel-body playback-support">
-      <DeathReview report={report} seekOriginal={seekOriginal}/>
-      <details className="reel-evidence">
-      <summary>Detected HUD events <span className="playback-panel-count">· {report.cues.length}</span></summary>
+        </button>}
+      </div>}
+      <div className="highlight-details">
+      <PlayContext report={report}/>
+      {report.cues.some(cue => cue.kind === 'death' && cue.samples >= 2) && <DeathReview report={report} seekOriginal={seekOriginal}/>}
+      {report.cues.length > 0 && <details className="reel-evidence">
+      <summary>Detected HUD events ({report.cues.length})</summary>
       <p>Analyzed {duration(report.range.start)}–{duration(report.range.end)} in {report.scanSeconds.toFixed(1)} s with detector v{report.detectorVersion}.
         The detector uses repeated readings for player tags and team cash changes.</p>
-      {report.cues.length > 0 && <ul>{report.cues.map(cue => <li key={cue.id}>
+      <ul>{report.cues.map(cue => <li key={cue.id}>
         <button type="button" className="secondary-button" onClick={() => seekOriginal(cue.firstSeen)}
           aria-label={`Jump to ${cueNames[cue.kind]} at ${duration(cue.firstSeen)}`}><Play size={13}/>{duration(cue.firstSeen)}</button>
         <div><strong>{cueNames[cue.kind]}</strong>
@@ -513,11 +512,11 @@ function ReelResult({ recording, report, counts, busy, tools, onDelete }: {
             : cue.deathOverlay ? 'Death card visible' : cue.samples < 2 ? 'Single reading' : 'Outside reel'}</span>
         <a className="icon-button" href={calibrationURL(recording.id, cue.firstSeen)}
           aria-label={`Inspect ${cueNames[cue.kind]} in calibration`} title="Inspect frame in calibration"><Crop size={16}/></a>
-      </li>)}</ul>}
-      </details>
+      </li>)}</ul>
+      </details>}
+      {tools}
       </div>
-      </PlaybackPanel>
-    </PlaybackDetails>
+    </>}/>
   </div>;
 }
 
@@ -527,44 +526,30 @@ const endLabels: Record<ReelEndReason, string> = {
   editorLimit: 'Play length limit', scanEnd: 'End of scan', quietAudio: 'Audio lull',
 };
 
-function PlayList({report, seekOriginal, playStarts, seekReel}: {
-  report: ReelReport; seekOriginal: (second: number) => void; playStarts: number[]; seekReel: (second: number) => void;
-}) {
+function PlayContext({report}: {report: ReelReport}) {
   if (!report.segments.length) return null;
-  const cues = new Map(report.cues.map(cue => [cue.id, cue]));
-  return <PlaybackPanel title="Plays in this highlight" icon={<ListVideo size={17}/>}
-    aside={<span className="playback-panel-count">{report.segments.length} {report.segments.length === 1 ? 'play' : 'plays'}</span>}>
-    <ol className="playback-chapters">{report.segments.map((segment, index) => {
-      const counts = new Map<HUDCue['kind'], number>();
-      const stats = segment.caption?.play;
-      for (const id of segment.cues) {
-        const cue = cues.get(id);
-        if (cue && cue.firstSeen >= segment.start && cue.firstSeen < segment.end) {
-          counts.set(cue.kind, (counts.get(cue.kind) ?? 0) + 1);
-        }
+  return <details className="reel-evidence">
+    <summary>Play context</summary>
+    <ul>{report.segments.map((segment, index) => {
+      const {caption, streak} = segment;
+      const context = [];
+      if (caption?.player && caption.perspective === 'spectator') context.push(`Spectating ${caption.player}`);
+      if (caption?.cashoutSequence) {
+        const {contest, teamStealCall} = caption.cashoutSequence;
+        context.push(`Steal attempt ${duration(contest.start)}–${duration(contest.end)} in original`);
+        if (teamStealCall !== undefined) context.push(`Team steal at ${duration(teamStealCall)}`);
       }
-      const time = duration(report.artifact ? playStarts[index] : segment.start);
-      return <li key={segment.start}>
-        <button type="button" className="secondary-button playback-chapter-time"
-          onClick={() => report.artifact ? seekReel(playStarts[index]) : seekOriginal(segment.start)}
-          aria-label={`Jump to play ${index + 1} at ${time}`}><Play size={13}/>{time}</button>
-        <div className="playback-chapter-heading"><strong title={segment.endReason ? endLabels[segment.endReason] : undefined}>
-          {segment.caption?.story?.title ?? `Play ${index + 1}`}</strong>
-          <div className="playback-chapter-events">
-            {Array.from(counts, ([kind, count]) => <span key={kind} title={`${count} × ${cueNames[kind]}`}
-              role="img" aria-label={`${count} × ${cueNames[kind]}`}><PlaybackEventIcon kind={kind} size={14}/>{count}</span>)}
-          {segment.streak && <StreakBadges streak={segment.streak}/>}
-          </div>
-          {segment.caption?.player && (segment.caption.perspective === 'spectator' || !segment.caption.story) &&
-            <small>{segment.caption.perspective === 'spectator' ? 'Spectating ' : ''}{segment.caption.player}</small>}
-          {segment.caption?.cashoutSequence && <small>Steal attempt {duration(segment.caption.cashoutSequence.contest.start)}–{duration(segment.caption.cashoutSequence.contest.end)} in source</small>}
-          {segment.caption?.cashoutSequence?.teamStealCall !== undefined && <small>Earlier team steal announced at {duration(segment.caption.cashoutSequence.teamStealCall)}</small>}
-          {stats?.teamCashGain !== undefined && <small>Team gained +${stats.teamCashGain.toLocaleString('en-NZ')}</small>}
-          {stats?.roundSecondsRemaining !== undefined && <small>Round clock {duration(stats.roundSecondsRemaining)}</small>}
-        </div>
-        {report.artifact && <button type="button" className="text-button playback-chapter-link" onClick={() => seekOriginal(segment.start)}
-          aria-label={`Jump to play ${index + 1} in original at ${duration(segment.start)}`}>Original</button>}
-      </li>;
-    })}</ol>
-  </PlaybackPanel>;
+      if (caption?.play?.teamCashGain !== undefined) context.push(`Team gained +${caption.play.teamCashGain.toLocaleString('en-NZ')}`);
+      if (caption?.play?.roundSecondsRemaining !== undefined) context.push(`Round clock ${duration(caption.play.roundSecondsRemaining)}`);
+      if (segment.endReason) context.push(endLabels[segment.endReason]);
+      const kills = streak?.killNumbers?.at(-1) ?? streak?.eliminations.length ?? 0;
+      if (kills >= 3) context.push(`${kills}-kill streak`);
+      if (streak?.fastForwards.length) context.push(`${streak.fastForwards.length} fast-forward gaps`);
+      return <li key={index}><div>
+        <strong>{playbackTitle(index, caption, streak)}</strong>
+        <small>{duration(segment.start)}–{duration(segment.end)} in original</small>
+        {context.length > 0 && <small>{context.join(' · ')}</small>}
+      </div></li>;
+    })}</ul>
+  </details>;
 }

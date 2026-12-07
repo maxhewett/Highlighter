@@ -66,7 +66,6 @@
 .reels-preview-heading p { color: var(--colors-secondary-text); }
 .reels-playback { min-width: 0; }
 .reels-playback .video-player { margin-top: 0; }
-.reels-export-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .reels-preview-actions:empty { display: none; }
 .reels-preview-actions { padding-top: 10px; border-top: 1px solid var(--colors-border); }
 

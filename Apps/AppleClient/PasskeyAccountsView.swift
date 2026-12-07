@@ -38,22 +38,33 @@ struct PasskeyAccountsView: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text(row.account.name).fontWeight(.medium)
-                        Text("\(row.account.role == .viewer ? "Playback" : "Administrator") · \(row.passkeyCount) passkey\(row.passkeyCount == 1 ? "" : "s")")
+                        Text("\(row.passkeyCount) passkey\(row.passkeyCount == 1 ? "" : "s")")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Picker("Access for \(row.account.name)", selection: Binding(get: { row.account.role }, set: { newRole in
+                        guard newRole != row.account.role else { return }
+                        Task { await changeRole(row.id, to: newRole) }
+                    })) {
+                        Text("Playback").tag(AccountRole.viewer)
+                        Text("Administrator").tag(AccountRole.administrator)
+                    }
+                    .labelsHidden()
+                    .frame(width: 132)
+                    .disabled(busy)
                     Button("Copy new invite") { Task { await reissue(row.id) } }
                         .disabled(busy || directory?.passkeyURL == nil)
                     Button(role: .destructive) { removal = row } label: { Image(systemName: "trash") }
                         .accessibilityLabel("Remove \(row.account.name)")
                         .disabled(busy)
                 }
+                .buttonStyle(.borderless)
             }
             if !message.isEmpty { Text(message).font(.callout).textSelection(.enabled) }
             Button("Refresh") { Task { await load() } }.disabled(busy)
         }
         .padding()
-        .frame(minWidth: 420, minHeight: 280)
+        .frame(minWidth: 470, minHeight: 280)
         .task(id: address) { await load() }
         .alert("Remove account?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                presenting: removal) { row in
@@ -83,6 +94,13 @@ struct PasskeyAccountsView: View {
 
     private func reissue(_ id: UUID) async {
         await change { try copyInvitation(await response("/\(id.uuidString)/invite", method: "POST")) }
+    }
+
+    private func changeRole(_ id: UUID, to role: AccountRole) async {
+        await change {
+            _ = try await response("/\(id.uuidString)", method: "PATCH", body: JSONCoding.encoder().encode(AccountRoleRequest(role: role)))
+            message = "Account access updated."
+        }
     }
 
     private func remove(_ id: UUID) async {

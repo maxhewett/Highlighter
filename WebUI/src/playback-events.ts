@@ -1,8 +1,14 @@
-import { editedDuration } from './api';
-import type { ReelActivityCue, ReelProgressMarker, ReelStreak, ScanRange } from './api';
+import { cueNames, editedDuration } from './api';
+import type { HUDCue, ReelActivityCue, ReelCaption, ReelProgressMarker, ReelStreak, ScanRange } from './api';
 
 export type PlaybackMarker = ReelProgressMarker & { clipStart?: number };
 type Clip = ScanRange & { activity?: ReelActivityCue[]; streak?: ReelStreak };
+
+export function playbackTitle(index: number, caption?: ReelCaption, streak?: ReelStreak, event?: HUDCue['kind']) {
+  const kills = streak?.killNumbers?.at(-1) ?? streak?.eliminations.length ?? 0;
+  const kind = caption?.kind ?? event;
+  return caption?.story?.title ?? (kills >= 3 ? `${kills}-kill streak` : kind ? cueNames[kind] : `Play ${index + 1}`);
+}
 
 export function playbackTimeline(clips: Clip[], opening = 0, transition = 0) {
   const lengths = clips.map(clip => editedDuration(clip.start, clip.end, clip.streak));

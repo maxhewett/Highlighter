@@ -9,6 +9,7 @@ import WebAuthn
 extension AccountDirectory: @retroactive Content {}
 extension AccountInvitation: @retroactive Content {}
 extension AccessAccountRequest: @retroactive Content {}
+extension AccountRoleRequest: @retroactive Content {}
 
 private struct PasskeyOptions<Options: Codable & Sendable>: Content {
     let ceremony: UUID
@@ -151,6 +152,13 @@ func registerAccountManagement(on api: RoutesBuilder, store: LibraryStore, netwo
             throw Abort(.notFound)
         }
         return try await inviteAccount(account, url: url, store: store, newAccount: false)
+    }
+    api.patch("access", "accounts", ":account") { req async throws -> HTTPResponseStatus in
+        guard let id = req.parameters.get("account", as: UUID.self) else { throw Abort(.notFound) }
+        let input = try req.content.decode(AccountRoleRequest.self)
+        do { try await store.setAccessAccountRole(id, role: input.role) }
+        catch PlatformError.missing { throw Abort(.notFound) }
+        return .noContent
     }
     api.delete("access", "accounts", ":account") { req async throws -> HTTPResponseStatus in
         guard let id = req.parameters.get("account", as: UUID.self) else { throw Abort(.notFound) }

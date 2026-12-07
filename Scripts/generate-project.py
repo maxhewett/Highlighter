@@ -80,7 +80,7 @@ for name,deps in targets.items():
                    INFOPLIST_FILE='Apps/AppleClient/Info.plist', ENABLE_APP_SANDBOX='NO',
                    ASSETCATALOG_COMPILER_APPICON_NAME='Highlighter', PRODUCT_BUNDLE_IDENTIFIER='com.maxhewett.highlighter',
                    CODE_SIGNING_ALLOWED='YES', CODE_SIGN_STYLE='Automatic', DEVELOPMENT_TEAM='FHXMYC956U',
-                   MARKETING_VERSION='1.0.8', CURRENT_PROJECT_VERSION='9')
+                   MARKETING_VERSION='1.0.9', CURRENT_PROJECT_VERSION='10')
   configs.append(add(name+mode,isa='XCBuildConfiguration',name=mode,buildSettings=settings))
  cl=add(name+'Configs',isa='XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Debug')
  pt='com.apple.product-type.framework' if islib else 'com.apple.product-type.bundle.unit-test' if istest else 'com.apple.product-type.application' if isapp else 'com.apple.product-type.tool'

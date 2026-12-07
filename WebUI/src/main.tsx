@@ -42,7 +42,7 @@ function App() {
   const recordingID = params.get('recording');
   const focusSkipped = page.id === 'settings' && params.get('focus') === 'skipped';
   const [status, setStatus] = useState<ServerStatus>();
-  const canManage = status?.canManageSettings ?? (status?.localOnly === true || location.protocol === 'https:');
+  const canManage = status?.canManageSettings ?? status?.localOnly ?? false;
   const [library, setLibrary] = useState(emptyLibrary);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -54,12 +54,6 @@ function App() {
   const heading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef(page.id);
   const refreshID = useRef(0);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    request<ServerStatus>('status', 'GET', undefined, abort.signal).then(setStatus).catch(() => {});
-    return () => abort.abort();
-  }, []);
 
   useEffect(() => {
     const navigate = () => { setHash(location.hash); setSelectedID(null); setActionError(''); };
@@ -83,9 +77,12 @@ function App() {
   const refresh = useCallback(async () => {
     const id = ++refreshID.current;
     try {
-      const snapshot = await request<Library>('library');
+      const [snapshot, currentStatus] = await Promise.all([
+        request<Library>('library'), request<ServerStatus>('status').catch(() => undefined),
+      ]);
       if (id !== refreshID.current) return;
       setLibrary(snapshot);
+      if (currentStatus) setStatus(currentStatus);
       setLoaded(true);
       setError('');
     } catch (reason) {
@@ -175,7 +172,7 @@ function App() {
             openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending}/>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
-          {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs}
+          {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
           {page.id === 'activity' && <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh}/>}
           {page.id === 'folders' && <WatchFolders recordings={library.recordings} refreshLibrary={refresh} canManage={canManage}/>}
@@ -196,6 +193,7 @@ function App() {
     {selected && <RecordingViewer key={selected.id} recording={selected} highlightHref={highlightLink(selected.id)}
       analysisKey={library.jobs.find(job => job.recordingID === selected.id && job.type === 'highlightReel' && job.state === 'completed')?.id}
       close={() => setSelectedID(null)} toggleFavorite={toggleFavorite} favoritePending={favoritePending}
+      canEdit={location.protocol !== 'https:' || canManage}
       onRenamed={recording => { applyRecording(recording); void refresh(); }}/>}
   </div>;
 }
