@@ -151,6 +151,7 @@ function NetworkSettings({canManage}: {canManage: boolean}) {
     {(error || status?.problem) && <p className="error" role="alert">{status?.problem ?? error}</p>}
     {target && <p role="status">The network listener is switching. Open the updated address above if this page disconnects.
       {!target.settings.enabled && ' Network access will turn off.'}</p>}
+    {status?.passkeyURL && <p>Open the hostname address above to use a passkey. Manage accounts and invitations from the Highlighter menu on the host Mac.</p>}
     {options && canManage && <form className="network-form" onSubmit={event => { event.preventDefault(); void save(); }}>
       <label className="daily-check"><input type="checkbox" checked={options.enabled}
         onChange={event => { setTarget(undefined); setDraft({...options, enabled: event.target.checked}); }}/> Enable network access</label>
@@ -161,7 +162,7 @@ function NetworkSettings({canManage}: {canManage: boolean}) {
             address: options.requireAuthentication ? undefined : options.address})}>
           <option value="trusted">Trusted network · full access</option>
           <option value="playback">Trusted network · limited settings</option>
-          <option value="https" disabled={!status?.httpsAvailable}>HTTPS with access code</option>
+          <option value="https" disabled={!status?.httpsAvailable}>HTTPS with sign-in</option>
         </select></label>
         <p>Full access lets devices that can reach this address manage Highlighter. Use it on a network you trust.</p>
         <label>Server address<input placeholder={options.requireAuthentication ? 'Address in the TLS certificate' : 'Automatic'}

@@ -1,0 +1,151 @@
+import CBOR
+import CryptoKit
+import Foundation
+import JobEngine
+import MediaIngestion
+import SharedModels
+import StorageEngine
+import Testing
+import Vapor
+import VaporTesting
+import WebAuthn
+@testable import ServerCore
+
+private struct Ceremony<Options: Decodable>: Decodable {
+    let ceremony: UUID
+    let options: Options
+}
+private struct SignedReply<Credential: Encodable>: Encodable {
+    let ceremony: UUID
+    let credential: Credential
+}
+
+@Test func passkeyInviteAndSignInVerifyTheHostRoleAndRevocation() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let certificate = root.appendingPathComponent("certificate.pem").path
+    let keyFile = root.appendingPathComponent("tls-key.pem").path
+    let code = root.appendingPathComponent("recovery")
+    try Data("synthetic-test-owner-recovery-code".utf8).write(to: code)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: code.path)
+    let openssl = Process()
+    openssl.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+    openssl.arguments = ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                         "-nodes", "-days", "1", "-subj", "/CN=fixture.home.arpa", "-keyout", keyFile, "-out", certificate]
+    openssl.standardOutput = FileHandle.nullDevice
+    openssl.standardError = FileHandle.nullDevice
+    try openssl.run()
+    openssl.waitUntilExit()
+    try #require(openssl.terminationStatus == 0)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyFile)
+
+    let host = "fixture.home.arpa"
+    let authority = host + ":8798"
+    let origin = "https://" + authority
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    let phone = try PhoneAccess(settings: .init(address: "192.168.1.51", port: 8798, requireAuthentication: true,
+        certificatePath: certificate, privateKeyPath: keyFile, passwordPath: code.path, passkeyHost: host), webRoot: config.webRoot)
+    let network = NetworkAccessControl(status: {
+        NetworkAccessStatus(settings: .init(enabled: true, requireAuthentication: true), urls: [origin], httpsAvailable: true, passkeyURL: origin)
+    }, update: { _ in throw Abort(.notImplemented) })
+    let local = try await Application.make(.testing)
+    let remote = try await Application.make(.testing)
+    let ingestion = FolderIngestor(store: store, configuration: config)
+    let worker = JobWorker(store: store) { _ in }
+    do {
+        try configure(local, configuration: config, store: store, ingestor: ingestion, worker: worker, network: network)
+        try configure(remote, configuration: config, store: store, ingestor: ingestion, worker: worker, phone: phone, network: network)
+        let localHeaders: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+        let secureHeaders: HTTPHeaders = ["Host": authority, "Origin": origin, "Content-Type": "application/json"]
+        let accountRoute = "/api/v1/access/accounts"
+        let enrollment = "/phone/passkeys/enroll/"
+        let authentication = "/phone/passkeys/sign-in/"
+        let inviteResponse = try await local.testing().sendRequest(.POST, accountRoute, headers: localHeaders,
+            body: ByteBuffer(string: #"{"name":"Fixture Viewer","role":"viewer"}"#))
+        let invitation = try inviteResponse.content.decode(AccountInvitation.self)
+        let token = try #require(invitation.url.split(separator: "=").last)
+        #expect(invitation.url.hasPrefix(origin + "/phone/enroll#invite="))
+        let anonymous = try await remote.testing().sendRequest(.GET, "/api/v1/status", headers: secureHeaders)
+        #expect(anonymous.status == .unauthorized)
+        let loginPage = try await remote.testing().sendRequest(.GET, "/", headers: secureHeaders)
+        #expect(loginPage.body.string.contains("Sign in with a passkey"))
+        let numericIP = try await remote.testing().sendRequest(.POST, authentication + "options",
+            headers: ["Host": "192.168.1.51:8798", "Origin": "https://192.168.1.51:8798"])
+        #expect(numericIP.status == .notFound)
+        let wrongOrigin = try await remote.testing().sendRequest(.POST, authentication + "options",
+            headers: ["Host": authority, "Origin": "https://other.home.arpa:8798"])
+        #expect(wrongOrigin.status == .forbidden)
+
+        let inviteJSON = ByteBuffer(string: "{\"invite\":\"\(token)\"}")
+        let options = try await remote.testing().sendRequest(.POST, enrollment + "options", headers: secureHeaders, body: inviteJSON)
+            .content.decode(Ceremony<PublicKeyCredentialCreationOptions>.self)
+
+        // A synthetic software authenticator for the test. No physical passkey is enrolled.
+        let signer = CryptoKit.P256.Signing.PrivateKey()
+        let publicKey = Array(signer.publicKey.x963Representation.dropFirst())
+        let cose = CBOR.map([
+            .unsignedInt(1): .unsignedInt(2), .unsignedInt(3): .negativeInt(6), .negativeInt(0): .unsignedInt(1),
+            .negativeInt(1): .byteString(Array(publicKey.prefix(32))), .negativeInt(2): .byteString(Array(publicKey.suffix(32))),
+        ]).encode()
+        let identifier = Array(repeating: UInt8(42), count: 32)
+        let encodedID = identifier.base64URLEncodedString()
+        let rpHash = Array(CryptoKit.SHA256.hash(data: Data(host.utf8)))
+        let registrationData = rpHash + [0x45, 0, 0, 0, 0] + Array(repeating: 0, count: 16) + [0, 32] + identifier + cose
+        let attestation = CBOR.map([
+            .textString("fmt"): .textString("none"), .textString("attStmt"): .map([:]),
+            .textString("authData"): .byteString(registrationData),
+        ]).encode()
+        func client(_ type: String, _ challenge: [UInt8], origin: String) throws -> [UInt8] {
+            Array(try JSONSerialization.data(withJSONObject: ["type": type, "challenge": challenge.base64URLEncodedString().asString(),
+                                                                "origin": origin, "crossOrigin": false]))
+        }
+        let attestationResponse = AuthenticatorAttestationResponse(
+            clientDataJSON: try client("webauthn.create", options.options.challenge, origin: origin), attestationObject: attestation)
+        let registration = RegistrationCredential(id: encodedID, type: .publicKey, rawID: identifier, attestationResponse: attestationResponse)
+        let enrollmentBody = ByteBuffer(data: try JSONEncoder().encode(SignedReply(ceremony: options.ceremony, credential: registration)))
+        let registered = try await remote.testing().sendRequest(.POST, enrollment + "finish", headers: secureHeaders, body: enrollmentBody)
+        try #require(registered.status == .noContent)
+        let registeredCookie = try #require(registered.headers.first(name: .setCookie))
+        #expect(registeredCookie.contains("Secure"))
+        #expect(registeredCookie.contains("HttpOnly"))
+        #expect(registeredCookie.contains("SameSite=Strict"))
+        #expect(try await remote.testing().sendRequest(.POST, enrollment + "options", headers: secureHeaders, body: inviteJSON).status == .unauthorized)
+
+        let opts = try await remote.testing().sendRequest(.POST, authentication + "options", headers: secureHeaders)
+            .content.decode(Ceremony<PublicKeyCredentialRequestOptions>.self)
+        let assertionData = rpHash + [0x05, 0, 0, 0, 1]
+        let assertionClient = try client("webauthn.get", opts.options.challenge, origin: origin)
+        let signature = try signer.signature(for: Data(assertionData + CryptoKit.SHA256.hash(data: Data(assertionClient))))
+        let response = AuthenticatorAssertionResponse(clientDataJSON: assertionClient, authenticatorData: assertionData,
+            signature: Array(signature.derRepresentation), userHandle: options.options.user.id, attestationObject: nil)
+        let assertion = AuthenticationCredential(id: encodedID, rawID: identifier, response: response,
+                                                  authenticatorAttachment: nil, type: .publicKey)
+        let loginBody = ByteBuffer(data: try JSONEncoder().encode(SignedReply(ceremony: opts.ceremony, credential: assertion)))
+        let signedIn = try await remote.testing().sendRequest(.POST, authentication + "finish", headers: secureHeaders, body: loginBody)
+        try #require(signedIn.status == .noContent)
+        #expect(try await remote.testing().sendRequest(.POST, authentication + "finish", headers: secureHeaders, body: loginBody).status == .unauthorized)
+        let cookie = try #require(signedIn.headers.first(name: .setCookie)?.split(separator: ";").first)
+        var viewer = secureHeaders
+        viewer.add(name: .cookie, value: String(cookie))
+        let status = try await remote.testing().sendRequest(.GET, "/api/v1/status", headers: viewer)
+            .content.decode(ServerStatus.self)
+        #expect(status.canManageSettings == false)
+        #expect(try await remote.testing().sendRequest(.POST, "/api/v1/scan", headers: viewer).status == .forbidden)
+        #expect(try await remote.testing().sendRequest(.GET, accountRoute, headers: viewer).status == .notFound)
+        let account = try #require(await store.accessAccounts().first)
+        #expect(account.passkeyCount == 1)
+        #expect(try await local.testing().sendRequest(.DELETE, accountRoute + "/" + account.id.uuidString, headers: localHeaders).status == .noContent)
+        #expect(try await remote.testing().sendRequest(.GET, "/api/v1/status", headers: viewer).status == .unauthorized)
+        #expect(try await store.storedPasskey(encodedID.asString()) == nil)
+        try await remote.asyncShutdown()
+        try await local.asyncShutdown()
+    } catch {
+        try? await remote.asyncShutdown()
+        try? await local.asyncShutdown()
+        throw error
+    }
+}

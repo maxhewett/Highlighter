@@ -128,6 +128,14 @@
 		20A3CDE443019A7200D7F5F2 /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
 		C8E632153E7AFFDC6F3801BB /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
 		5BD29398F1C40FA5A8969267 /* DesignTokens.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F2B2FFF0B1714E622574AC4 /* DesignTokens.framework */; };
+		366C7C6D0D2825666830B55C /* Sources/ServerCore/PasskeyAccess.swift in Sources */ = { isa = "PBXBuildFile"; fileRef = "EBFB37067912E057CDDACCA6"; };
+		4C6C5174CEAB02AAA96ABA0A /* Apps/AppleClient/PasskeyAccountsView.swift in Sources */ = { isa = "PBXBuildFile"; fileRef = "F9B332B92CF31FA04030CAD0"; };
+		7965B873224756832689C37E /* CBOR in Frameworks */ = { isa = "PBXBuildFile"; productRef = "98E1551E508769A7C1FEA4D0"; };
+		9428F8CDD3D9881B2E181DC3 /* CBOR in Frameworks */ = { isa = "PBXBuildFile"; productRef = "4272B08EDF4EEB8A9A085E8E"; };
+		AA2171ADF296C05819E519EA /* Sources/SharedModels/AccountAccess.swift in Sources */ = { isa = "PBXBuildFile"; fileRef = "F4BE7D8761619AF1AF4FB983"; };
+		F1E5BBDCF299601786A3100E /* Tests/ServerTests/PasskeyTests.swift in Sources */ = { isa = "PBXBuildFile"; fileRef = "27DF8B646D0DF5F78EF50006"; };
+		FDDFDE6FA6B5B8318D91A06B /* WebAuthn in Frameworks */ = { isa = "PBXBuildFile"; productRef = "F810BC42E7B77265C1800918"; };
+		2AD97D8A2A381888B2A30C94 /* WebAuthn in Frameworks */ = {isa = PBXBuildFile; productRef = F9522105A826EF0C771F9C20 /* WebAuthn */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -517,6 +525,10 @@
 		EF1CACE6FD39EC4370BCB374 /* WebUI/dist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WebUI/dist; sourceTree = SOURCE_ROOT; };
 		F01E8A1995EDF84429D1DBE4 /* highlighter-server */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "highlighter-server"; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF068E8FA982BC0B6ED2AC5B /* CoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = CoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		27DF8B646D0DF5F78EF50006 /* Tests/ServerTests/PasskeyTests.swift */ = { path = "Tests/ServerTests/PasskeyTests.swift"; isa = "PBXFileReference"; lastKnownFileType = "sourcecode.swift"; sourceTree = "SOURCE_ROOT"; };
+		EBFB37067912E057CDDACCA6 /* Sources/ServerCore/PasskeyAccess.swift */ = { path = "Sources/ServerCore/PasskeyAccess.swift"; isa = "PBXFileReference"; lastKnownFileType = "sourcecode.swift"; sourceTree = "SOURCE_ROOT"; };
+		F4BE7D8761619AF1AF4FB983 /* Sources/SharedModels/AccountAccess.swift */ = { path = "Sources/SharedModels/AccountAccess.swift"; isa = "PBXFileReference"; lastKnownFileType = "sourcecode.swift"; sourceTree = "SOURCE_ROOT"; };
+		F9B332B92CF31FA04030CAD0 /* Apps/AppleClient/PasskeyAccountsView.swift */ = { path = "Apps/AppleClient/PasskeyAccountsView.swift"; isa = "PBXFileReference"; lastKnownFileType = "sourcecode.swift"; sourceTree = "SOURCE_ROOT"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -574,6 +586,8 @@
 				30C4A71E6034316ED60676D5 /* JobEngine.framework in Frameworks */,
 				52F71444FEBF0C967EBF9BC0 /* Vapor in Frameworks */,
 				A78E09CBC8FBF7AF7B1B4501 /* NIOSSL in Frameworks */,
+				2AD97D8A2A381888B2A30C94 /* WebAuthn in Frameworks */,
+				7965B873224756832689C37E /* CBOR in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -697,6 +711,8 @@
 				65C55AD033897224B9F869F0 /* ServerCore.framework in Frameworks */,
 				0E9F16ED7CD42688CED6593D /* Vapor in Frameworks */,
 				E6ECDBFB695796F2D503D518 /* VaporTesting in Frameworks */,
+				FDDFDE6FA6B5B8318D91A06B,
+				9428F8CDD3D9881B2E181DC3,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -735,6 +751,7 @@
 				3F091D0A8593A385CD4CDB5F /* Sources/SharedModels/Models.swift */,
 				38EA35530E5783F5B048603E /* Sources/SharedModels/Montages.swift */,
 				C32E39D5729E4AAEDCC1211D /* Sources/SharedModels/Publishing.swift */,
+				F4BE7D8761619AF1AF4FB983,
 			);
 			name = SharedModels;
 			sourceTree = "<group>";
@@ -785,6 +802,7 @@
 			children = (
 				62C8CB7FC072705FA6675B83 /* Apps/AppleClient/HighlighterApp.swift */,
 				EF1CACE6FD39EC4370BCB374 /* WebUI/dist */,
+				F9B332B92CF31FA04030CAD0,
 			);
 			name = Highlighter;
 			sourceTree = "<group>";
@@ -878,6 +896,7 @@
 			isa = PBXGroup;
 			children = (
 				0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */,
+				27DF8B646D0DF5F78EF50006,
 			);
 			name = ServerTests;
 			sourceTree = "<group>";
@@ -918,6 +937,7 @@
 			children = (
 				5D66C3243E263D29235CD21D /* Sources/ServerCore/PhoneAccess.swift */,
 				BA3EC0B96022741E5282628E /* Sources/ServerCore/ServerCore.swift */,
+				EBFB37067912E057CDDACCA6,
 			);
 			name = ServerCore;
 			sourceTree = "<group>";
@@ -971,6 +991,8 @@
 			packageProductDependencies = (
 				0E2572EFB975F04CC81621D8 /* Vapor */,
 				D1F7749B20436338DFC43BC8 /* NIOSSL */,
+				F9522105A826EF0C771F9C20,
+				98E1551E508769A7C1FEA4D0,
 			);
 			productName = ServerCore;
 			productReference = 3FA0A9FAC6D2C29D715EDF0F /* ServerCore.framework */;
@@ -1037,6 +1059,8 @@
 			packageProductDependencies = (
 				D16A376BD1AE93C00ADE1DE8 /* Vapor */,
 				066E5831FBAAA7825BEA78A4 /* VaporTesting */,
+				F810BC42E7B77265C1800918,
+				4272B08EDF4EEB8A9A085E8E,
 			);
 			productName = ServerTests;
 			productReference = 083B577AD34B770A41368CC8 /* ServerTests.xctest */;
@@ -1344,6 +1368,8 @@
 			packageReferences = (
 				50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */,
 				BCA0B3A33541CF0426216DAA /* XCRemoteSwiftPackageReference "swift-nio-ssl" */,
+				B502049CB25DA2B49D392F5D,
+				F9C62A19E3EE390418B5E16F,
 			);
 			productRefGroup = 1E78B559816E575FC0BDB29C /* Products */;
 			projectDirPath = "";
@@ -1434,6 +1460,7 @@
 			files = (
 				0764A7C8EFBDBD85B0C915E5 /* Sources/ServerCore/PhoneAccess.swift in Sources */,
 				5D0B2B04AD6FE35051E24FCE /* Sources/ServerCore/ServerCore.swift in Sources */,
+				366C7C6D0D2825666830B55C,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1442,6 +1469,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4619BABB1076049FDDF24D86 /* Apps/AppleClient/HighlighterApp.swift in Sources */,
+				4C6C5174CEAB02AAA96ABA0A,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1467,6 +1495,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				30E5F1C7356ACA970D47B751 /* Tests/ServerTests/ServerTests.swift in Sources */,
+				F1E5BBDCF299601786A3100E,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1498,6 +1527,7 @@
 				6768374BF42E530B9EA4F494 /* Sources/SharedModels/Models.swift in Sources */,
 				16E2865658A2796FADBCC4A4 /* Sources/SharedModels/Montages.swift in Sources */,
 				BC93C47F08CC95DF7C5F362D /* Sources/SharedModels/Publishing.swift in Sources */,
+				AA2171ADF296C05819E519EA,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2061,9 +2091,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = FHXMYC956U;
-				MARKETING_VERSION = 1.0.6;
+				MARKETING_VERSION = 1.0.7;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
@@ -2195,9 +2225,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = FHXMYC956U;
-				MARKETING_VERSION = 1.0.6;
+				MARKETING_VERSION = 1.0.7;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
@@ -2566,6 +2596,8 @@
 				minimumVersion = 2.37.8;
 			};
 		};
+		B502049CB25DA2B49D392F5D /* swift-webauthn */ = { isa = "XCRemoteSwiftPackageReference"; repositoryURL = "https://github.com/swift-server/swift-webauthn.git"; requirement = { kind = "exactVersion"; version = "1.0.0-beta.4"; }; };
+		F9C62A19E3EE390418B5E16F /* swift-cbor */ = { isa = "XCRemoteSwiftPackageReference"; repositoryURL = "https://github.com/brokenhandsio/swift-cbor.git"; requirement = { kind = "upToNextMajorVersion"; minimumVersion = "1.0.0-rc.1"; }; };
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -2594,6 +2626,10 @@
 			package = BCA0B3A33541CF0426216DAA /* XCRemoteSwiftPackageReference "swift-nio-ssl" */;
 			productName = NIOSSL;
 		};
+		4272B08EDF4EEB8A9A085E8E /* CBOR */ = { isa = "XCSwiftPackageProductDependency"; package = "F9C62A19E3EE390418B5E16F"; productName = "CBOR"; };
+		98E1551E508769A7C1FEA4D0 /* CBOR */ = { isa = "XCSwiftPackageProductDependency"; package = "F9C62A19E3EE390418B5E16F"; productName = "CBOR"; };
+		F810BC42E7B77265C1800918 /* WebAuthn */ = { isa = "XCSwiftPackageProductDependency"; package = "B502049CB25DA2B49D392F5D"; productName = "WebAuthn"; };
+		F9522105A826EF0C771F9C20 /* WebAuthn */ = { isa = "XCSwiftPackageProductDependency"; package = "B502049CB25DA2B49D392F5D"; productName = "WebAuthn"; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = F6F4DA8D93E88A08220E03B7 /* Project object */;

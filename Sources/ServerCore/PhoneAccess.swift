@@ -10,6 +10,13 @@ public struct PhoneAccess: Sendable {
     let addresses: [String]
     let tls: TLSConfiguration?
     let sessions: PhoneSessions?
+    var passkeyAuthority: String? {
+        guard sessions != nil else { return nil }
+        return settings.passkeyHost.map { "\($0):\(settings.port)" }
+    }
+    var allowedHosts: [String] {
+        addresses.map { "\($0):\(settings.port)" } + [passkeyAuthority].compactMap { $0 }
+    }
 
     public init(settings: PhoneAccessConfiguration, webRoot: String, addresses: [String]? = nil) throws {
         self.settings = settings
@@ -67,11 +74,13 @@ public struct PhoneAccess: Sendable {
             let input = try req.content.decode(PhoneSignIn.self)
             switch await sessions.signIn(password: input.password, replacing: Self.token(req)) {
             case .limited:
-                let response = Self.signInPage(status: .tooManyRequests, message: "Too many attempts. Try again in one minute.")
+                let response = Self.signInPage(status: .tooManyRequests, message: "Too many attempts. Try again in one minute.",
+                                               passkeys: Self.hasPasskeys(req, authority: passkeyAuthority))
                 response.headers.replaceOrAdd(name: .retryAfter, value: "60")
                 return response
             case .denied:
-                return Self.signInPage(status: .unauthorized, message: "That access code didn’t match.")
+                return Self.signInPage(status: .unauthorized, message: "That access code didn’t match.",
+                                       passkeys: Self.hasPasskeys(req, authority: passkeyAuthority))
             case .granted(let token):
                 let response = req.redirect(to: "/")
                 response.cookies[Self.cookieName] = Self.cookie(token, maxAge: PhoneSessions.lifetime)
@@ -88,11 +97,20 @@ public struct PhoneAccess: Sendable {
 
     private static let cookieName = "__Host-highlighter"
     static func token(_ request: Request) -> String? { request.cookies[cookieName]?.string }
+    static func hasPasskeys(_ request: Request, authority: String?) -> Bool {
+        guard let authority else { return false }
+        return request.headers.first(name: .host)?.lowercased() == authority
+    }
+    static func passkeySession(_ token: String) -> Response {
+        let response = Response(status: .noContent)
+        response.cookies[cookieName] = cookie(token, maxAge: PhoneSessions.lifetime)
+        return response
+    }
     private static func cookie(_ value: String, maxAge: Int) -> HTTPCookies.Value {
         .init(string: value, maxAge: maxAge, path: "/", isSecure: true, isHTTPOnly: true, sameSite: .strict)
     }
 
-    static func signInPage(status: HTTPResponseStatus = .ok, message: String = "") -> Response {
+    static func signInPage(status: HTTPResponseStatus = .ok, message: String = "", passkeys: Bool = false) -> Response {
         Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .init(string: """
         <!doctype html>
         <html lang="en">
@@ -114,14 +132,22 @@ public struct PhoneAccess: Sendable {
         </head>
         <body><main>
         <h1><img src="/brand/wordmark.png" alt="Highlighter"></h1>
-        <p>Get the access code from Network Access in the Highlighter menu on your Mac.</p>
+        \(passkeys ? """
+        <p id="passkey-hint">Sign in with your saved passkey.</p>
+        <button type="button" id="use-passkey">Sign in with a passkey</button>
+        <button type="button" id="create-passkey" hidden>Create a passkey</button>
+        <p id="passkey-status" role="status" aria-live="polite"></p>
+        <script type="module" src="/auth/passkeys.js"></script>
+        """ : "<p>Get the access code from Network Access in the Highlighter menu on your Mac.</p>")
         \(message.isEmpty ? "" : "<p role=\"alert\">\(message)</p>")
-        <form action="/phone/sign-in" method="post">
+        \(passkeys ? "<details><summary>Use the Mac access code</summary>" : "")
+        <form action="/phone/sign-in" method="post" id="access-code-form">
         <label>Access code
           <input name="password" type="password" autocomplete="current-password" maxlength="128" required>
         </label>
         <button type="submit">Sign in</button>
         </form>
+        \(passkeys ? "</details>" : "")
         </main></body>
         </html>
         """))
@@ -133,10 +159,15 @@ private struct PhoneSignIn: Content { let password: String }
 actor PhoneSessions {
     private typealias PasswordMAC = CryptoKit.HMAC<CryptoKit.SHA256>
     enum SignInResult { case granted(String), denied, limited }
+    enum Identity: Sendable { case owner, account(UUID) }
+    private struct Session {
+        let expiry: ContinuousClock.Instant
+        let identity: Identity
+    }
     static let lifetime = 12 * 60 * 60
     private let key = CryptoKit.SymmetricKey(size: .bits256)
     private let passwordCode: PasswordMAC.MAC
-    private var tokens: [String: ContinuousClock.Instant] = [:]
+    private var tokens: [String: Session] = [:]
     private var failedAttempts: [ContinuousClock.Instant] = []
     private let clock = ContinuousClock()
 
@@ -153,25 +184,32 @@ actor PhoneSessions {
             return .denied
         }
         failedAttempts.removeAll()
-        tokens = tokens.filter { $0.value > now }
+        return .granted(issue(for: .owner, replacing: previous))
+    }
+
+    func issue(for identity: Identity, replacing previous: String?) -> String {
+        let now = clock.now
+        tokens = tokens.filter { $0.value.expiry > now }
         if let previous { tokens[previous] = nil }
-        if tokens.count >= 32, let oldest = tokens.min(by: { $0.value < $1.value })?.key {
+        if tokens.count >= 64, let oldest = tokens.min(by: { $0.value.expiry < $1.value.expiry })?.key {
             tokens[oldest] = nil
         }
         let token = CryptoKit.SymmetricKey(size: .bits256).withUnsafeBytes { bytes in
             Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-")
                 .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         }
-        tokens[token] = now + .seconds(Self.lifetime)
-        return .granted(token)
+        tokens[token] = Session(expiry: now + .seconds(Self.lifetime), identity: identity)
+        return token
     }
 
-    func contains(_ token: String?) -> Bool {
-        guard let token, let expiry = tokens[token] else { return false }
-        if expiry > clock.now { return true }
+    func identity(_ token: String?) -> Identity? {
+        guard let token, let session = tokens[token] else { return nil }
+        if session.expiry > clock.now { return session.identity }
         tokens[token] = nil
-        return false
+        return nil
     }
+
+    func contains(_ token: String?) -> Bool { identity(token) != nil }
 
     func signOut(_ token: String) { tokens[token] = nil }
 }

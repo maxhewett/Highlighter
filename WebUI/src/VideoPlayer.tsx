@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactEventHandler, RefObject } from 'react';
-import { ChevronDown, Crosshair, Flag, Handshake, HeartPulse, ListVideo, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, CircleDollarSign, Crosshair, Flag, Handshake, HeartPulse, ListVideo, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
 import { cueNames } from './api';
 import type { PlaybackMarker } from './playback-events';
 import './video-player.css';
@@ -36,8 +36,8 @@ function timeLabel(seconds: number) {
 }
 
 const markerIcons = {
-  elimination: Crosshair, assist: Handshake, death: Skull, teamWipe: UsersRound, cashoutComplete: Flag,
-  cashoutSteal: Flag, stealStopped: Flag, revive: HeartPulse, revivePrompt: HeartPulse,
+  elimination: Crosshair, assist: Handshake, death: Skull, teamWipe: UsersRound, cashoutComplete: CircleDollarSign,
+  cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse,
 };
 
 export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts, markers,
@@ -311,7 +311,7 @@ function EventRail({markers, duration, onSeek}: {markers: PlaybackMarker[]; dura
   const [open, setOpen] = useState<string>();
   const groups = useMemo(() => {
     const buckets: PlaybackMarker[][] = [];
-    const minimum = 31 / Math.max(width, 1) * duration;
+    const minimum = 43 / Math.max(width, 1) * duration;
     for (const marker of markers.filter(item => item.time >= 0 && item.time <= duration).sort((a, b) => a.time - b.time)) {
       const last = buckets.at(-1);
       if (last && marker.time - last[0].time < minimum) last.push(marker);
@@ -352,10 +352,10 @@ function EventRail({markers, duration, onSeek}: {markers: PlaybackMarker[]; dura
     }}>
     {groups.map(group => {
       const marker = group[0];
-      const Icon = markerIcons[marker.kind];
       const position = `${marker.time / duration * 100}%`;
       const multiple = group.length > 1;
-      const description = multiple ? `${group.length} events near ${timeLabel(marker.time)}` : `${cueNames[marker.kind]} at ${timeLabel(marker.time)}`;
+      const kinds = [...new Set(group.map(item => item.kind))];
+      const description = multiple ? `${group.length} events near ${timeLabel(marker.time)} · ${kinds.map(kind => cueNames[kind]).join(', ')}` : `${cueNames[marker.kind]} at ${timeLabel(marker.time)}`;
       return <div key={marker.id}>
         <button type="button" className={`video-player-event-mark ${multiple ? 'cluster' : marker.kind}`}
           aria-label={description} title={description} aria-expanded={multiple ? open === marker.id : undefined}
@@ -363,7 +363,10 @@ function EventRail({markers, duration, onSeek}: {markers: PlaybackMarker[]; dura
             if (!multiple) { choose(marker); return; }
             if (open === marker.id) setOpen(undefined);
             else { trigger.current = event.currentTarget; setOpen(marker.id); }
-          }}>{multiple ? group.length : <Icon size={14} aria-hidden="true"/>}</button>
+          }}>{kinds.slice(0, 2).map(kind => {
+            const Icon = markerIcons[kind];
+            return <Icon key={kind} className={`event-symbol ${kind}`} size={14} aria-hidden="true"/>;
+          })}{multiple && <span className="event-marker-count" aria-hidden="true">{group.length}</span>}</button>
         {open === marker.id && multiple && <div ref={menu} className="video-player-event-list" role="group"
           aria-label={description} style={{left: `clamp(0px, ${position} - 90px, 100% - min(220px, 100%))`}}>
           {group.map(item => {

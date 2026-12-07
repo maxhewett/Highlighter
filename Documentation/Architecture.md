@@ -26,7 +26,9 @@ The main listener binds to loopback. The menu bar app also starts a private netw
 
 HTTPS mode checks the session before routing WebUI, API, media, and WebSocket requests. It rate limits failed sign-ins and keeps bounded 12-hour sessions in memory. The session cookie is Secure, HttpOnly, host-only, and SameSite=Strict. A listener restart signs out existing sessions.
 
-Folder management accepts a directory to register as a watch root. Playback routes accept recording or export IDs and recheck source containment, including symlinks. Keep access-code-free mode on trusted networks. Per-user accounts and public hosting remain future work.
+Folder management accepts a directory to register as a watch root. Playback routes accept recording or export IDs and recheck source containment, including symlinks. Keep access-code-free mode on trusted networks. Public hosting and per-user media libraries remain future work.
+
+Passkeys use a configured DNS hostname on the HTTPS listener. The server uses Swift WebAuthn for ceremony verification and makes each challenge single-use. Playback accounts can browse and stream, while administrator accounts can manage application settings. Adding accounts, issuing or replacing invitations, and deleting accounts use the loopback listener. The menu bar window calls that same API. SQLite retains hashed invitations and public credentials. Invitations expire after 30 minutes and are redeemed atomically. Account removal revokes sessions and credentials. The Mac access code remains the owner recovery path. [Swift server passkeys guide](https://www.swift.org/documentation/server/guides/passkeys.html)
 
 ## Folder monitoring
 

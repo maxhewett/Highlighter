@@ -83,14 +83,17 @@ private func providerFailure(_ error: any Error, service: ArenyzeMatches.Service
     }
 }
 
+private struct PlaybackAccount: StorageKey { typealias Value = Bool }
+
 private struct AccessMiddleware: AsyncMiddleware {
     let phone: PhoneAccess?
+    let store: LibraryStore
 
     public func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         let host = request.headers.first(name: .host)?.lowercased() ?? ""
         let origin = request.headers.first(name: .origin)
         if let phone {
-            guard phone.addresses.contains(where: { host == "\($0):\(phone.settings.port)" }) else {
+            guard phone.allowedHosts.contains(host) else {
                 throw Abort(.forbidden, reason: "Use one of the Highlighter addresses shown in Network access.")
             }
             let isRead = [.GET, .HEAD].contains(request.method)
@@ -99,11 +102,30 @@ private struct AccessMiddleware: AsyncMiddleware {
                 throw Abort(.forbidden, reason: "Same-origin access required.")
             }
             if let sessions = phone.sessions {
-                let signIn = request.method == .POST && request.url.path == "/phone/sign-in"
-                let publicBrand = isRead && ["/brand/wordmark.png", "/brand/icon.png"].contains(request.url.path)
-                if !signIn, !publicBrand, !(await sessions.contains(PhoneAccess.token(request))) {
+                let path = request.url.path
+                let supportsPasskeys = PhoneAccess.hasPasskeys(request, authority: phone.passkeyAuthority)
+                let passkeyRoutes = ["/phone/passkeys/sign-in/options", "/phone/passkeys/sign-in/finish",
+                                     "/phone/passkeys/enroll/options", "/phone/passkeys/enroll/finish"]
+                let passkeyPage = path == "/phone/enroll" || path == "/auth/passkeys.js"
+                if !supportsPasskeys, passkeyPage || passkeyRoutes.contains(path) { throw Abort(.notFound) }
+                let publicRoute = request.method == .POST && (path == "/phone/sign-in" || passkeyRoutes.contains(path)) ||
+                    isRead && (passkeyPage || ["/brand/wordmark.png", "/brand/icon.png"].contains(path))
+                if !publicRoute, let identity = await sessions.identity(PhoneAccess.token(request)) {
+                    if case .account(let id) = identity {
+                        guard let account = try await store.accessAccount(id) else {
+                            if let token = PhoneAccess.token(request) { await sessions.signOut(token) }
+                            if request.method == .GET, path == "/" { return headers(PhoneAccess.signInPage(passkeys: supportsPasskeys)) }
+                            throw Abort(.unauthorized, reason: "Sign in to Highlighter.")
+                        }
+                        let playbackOnly = account.role == .viewer
+                        request.storage[PlaybackAccount.self] = playbackOnly
+                        if playbackOnly, !isRead, path != "/phone/sign-out" {
+                            throw Abort(.forbidden, reason: "This account has playback access.")
+                        }
+                    }
+                } else if !publicRoute {
                     if request.method == .GET, request.url.path == "/" {
-                        return headers(PhoneAccess.signInPage())
+                        return headers(PhoneAccess.signInPage(passkeys: supportsPasskeys))
                     }
                     throw Abort(.unauthorized, reason: "Sign in to Highlighter.")
                 }
@@ -128,7 +150,7 @@ private struct AccessMiddleware: AsyncMiddleware {
 
     private func headers(_ response: Response) -> Response {
         let socket = phone.map { entry in
-            entry.addresses.map { "\(entry.sessions == nil ? "ws" : "wss")://\($0):\(entry.settings.port)" }.joined(separator: " ")
+            entry.allowedHosts.map { "\(entry.sessions == nil ? "ws" : "wss")://\($0)" }.joined(separator: " ")
         }
             ?? "ws://localhost:* ws://127.0.0.1:*"
         response.headers.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
@@ -267,26 +289,30 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     app.http.server.configuration.port = phone?.settings.port ?? c.port
     app.http.server.configuration.tlsConfiguration = phone?.tls
     app.routes.defaultMaxBodySize = "16kb"
-    app.middleware.use(AccessMiddleware(phone: phone))
+    app.middleware.use(AccessMiddleware(phone: phone, store: store))
     app.middleware.use(FileMiddleware(publicDirectory: URL(fileURLWithPath: c.webRoot).standardizedFileURL.path))
     phone?.registerAuthentication(on: app)
     let changes = ChangeHub()
     app.storage[ChangeHubKey.self] = changes
     app.lifecycle.use(ChangeHubLifecycle(hub: changes))
     let api = app.grouped("api", "v1")
-    let canManage = phone?.settings.allowsAdministration ?? true
-    @Sendable func requireManagementAccess() throws {
-        guard canManage else { throw Abort(.forbidden, reason: "This listener is set to playback access. Sign in through the HTTPS listener or switch the network access mode.") }
+    if let phone { registerPasskeys(on: app, phone: phone, store: store) }
+    else { registerAccountManagement(on: api, store: store, network: network) }
+    @Sendable func canManage(_ req: Request) -> Bool {
+        req.storage[PlaybackAccount.self] != true && (phone?.settings.allowsAdministration ?? true)
     }
-    @Sendable func serverStatus() async -> ServerStatus {
+    @Sendable func requireManagementAccess(_ req: Request) throws {
+        guard canManage(req) else { throw Abort(.forbidden, reason: "This session has playback access.") }
+    }
+    @Sendable func serverStatus(_ req: Request) async -> ServerStatus {
         let address = await network?.status().urls.first ?? phoneURL
-        return ServerStatus(localOnly: phone == nil, phoneURL: address, canManageSettings: canManage)
+        return ServerStatus(localOnly: phone == nil, phoneURL: address, canManageSettings: canManage(req))
     }
-    api.get("status") { _ in await serverStatus() }
+    api.get("status") { req in await serverStatus(req) }
     if let network {
         api.get("settings", "network") { _ in await network.status() }
         api.put("settings", "network") { req async throws -> NetworkAccessStatus in
-            try requireManagementAccess()
+            try requireManagementAccess(req)
             let input = try req.content.decode(NetworkAccessOptions.self)
             do { return try await network.update(input) }
             catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
@@ -305,13 +331,13 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.get("settings", "folder-processing") { _ in try await ingestor.settings() }
     api.put("settings", "folder-processing") { req async throws -> FolderProcessingSettings in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         let options = try req.content.decode(FolderProcessingSettings.self)
         do { return try await store.updateFolderProcessingSettings(options) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     api.post("folders") { req async throws -> WatchedFolder in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         let input = try req.content.decode(AddWatchedFolder.self)
         do { return try await ingestor.add(input) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
@@ -332,13 +358,13 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             return try await ingestor.monitor()
         } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
     }
-    api.get("settings", "clip-exports") { _ async throws -> ClipExportSettings in
+    api.get("settings", "clip-exports") { req async throws -> ClipExportSettings in
         let saved = try await store.clipExportSettings()
-        return canManage ? saved : ClipExportSettings(destination: saved.destination)
+        return canManage(req) ? saved : ClipExportSettings(destination: saved.destination)
     }
     api.put("settings", "clip-exports") { req async throws -> ClipExportSettings in
         let input = try req.content.decode(ClipExportSettings.self)
-        if input.destination == .custom || input.customPath != nil { try requireManagementAccess() }
+        if input.destination == .custom || input.customPath != nil { try requireManagementAccess(req) }
         do { return try await outputs.update(input) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
@@ -350,71 +376,71 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         do { return try await store.updateHighlightSelection(input) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
-    api.post("scan") { _ async throws -> ServerStatus in
+    api.post("scan") { req async throws -> ServerStatus in
         await ingestor.scan()
-        return await serverStatus()
+        return await serverStatus(req)
     }
     let finalsRoster = api.grouped("settings", "finals-roster")
-    finalsRoster.get { _ async throws -> FinalsRoster in
-        try requireManagementAccess()
+    finalsRoster.get { req async throws -> FinalsRoster in
+        try requireManagementAccess(req)
         return try await discord?.finalsRoster() ?? FinalsRoster()
     }
     finalsRoster.put { req async throws -> FinalsRoster in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         guard let discord else { throw Abort(.serviceUnavailable) }
         let input = try req.content.decode(FinalsRosterUpdate.self)
         do { return try await discord.updateFinalsRoster(players: input.players, clubURL: input.clubURL) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     let arenyze = api.grouped("settings", "arenyze")
-    arenyze.get { _ async throws -> ArenyzeSettingsStatus in
+    arenyze.get { req async throws -> ArenyzeSettingsStatus in
         guard let matchLookup else { return ArenyzeSettingsStatus(keySource: .none, canSaveKey: false) }
         let saved = try await matchLookup.settings()
-        return ArenyzeSettingsStatus(keySource: saved.keySource, canSaveKey: canManage && saved.canSaveKey,
-                                     lookupAvailable: canManage && saved.lookupAvailable)
+        return ArenyzeSettingsStatus(keySource: saved.keySource, canSaveKey: canManage(req) && saved.canSaveKey,
+                                     lookupAvailable: canManage(req) && saved.lookupAvailable)
     }
     arenyze.put { req async throws -> ArenyzeSettingsStatus in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         guard let matchLookup else { throw Abort(.serviceUnavailable) }
         let input = try req.content.decode(ArenyzeKeyUpdate.self)
         do { return try await matchLookup.updateKey(input.apiKey) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         catch ArenyzeMatches.LookupError.busy { throw providerFailure(ArenyzeMatches.LookupError.busy) }
     }
-    arenyze.delete { _ async throws -> ArenyzeSettingsStatus in
-        try requireManagementAccess()
+    arenyze.delete { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess(req)
         guard let matchLookup else { throw Abort(.serviceUnavailable) }
         do { return try await matchLookup.updateKey(nil) }
         catch ArenyzeMatches.LookupError.busy { throw providerFailure(ArenyzeMatches.LookupError.busy) }
     }
     let finalsAPI = api.grouped("settings", "finals-id")
-    finalsAPI.get { _ async throws -> ArenyzeSettingsStatus in
+    finalsAPI.get { req async throws -> ArenyzeSettingsStatus in
         guard let finalsLookup else { return ArenyzeSettingsStatus(keySource: .none, canSaveKey: false) }
         let saved = try await finalsLookup.settings()
-        return ArenyzeSettingsStatus(keySource: saved.keySource, canSaveKey: canManage && saved.canSaveKey,
-                                     lookupAvailable: canManage && saved.lookupAvailable)
+        return ArenyzeSettingsStatus(keySource: saved.keySource, canSaveKey: canManage(req) && saved.canSaveKey,
+                                     lookupAvailable: canManage(req) && saved.lookupAvailable)
     }
     finalsAPI.put { req async throws -> ArenyzeSettingsStatus in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         guard let finalsLookup else { throw Abort(.serviceUnavailable) }
         let input = try req.content.decode(ArenyzeKeyUpdate.self)
         do { return try await finalsLookup.updateKey(input.apiKey) }
         catch { throw providerFailure(error, service: .finalsID) }
     }
-    finalsAPI.delete { _ async throws -> ArenyzeSettingsStatus in
-        try requireManagementAccess()
+    finalsAPI.delete { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess(req)
         guard let finalsLookup else { throw Abort(.serviceUnavailable) }
         do { return try await finalsLookup.updateKey(nil) }
         catch { throw providerFailure(error, service: .finalsID) }
     }
-    finalsAPI.post("check") { _ async throws -> FinalsAccountStatus in
-        try requireManagementAccess()
+    finalsAPI.post("check") { req async throws -> FinalsAccountStatus in
+        try requireManagementAccess(req)
         guard let finalsLookup else { throw Abort(.serviceUnavailable) }
         do { return try await FinalsAccountStatus(embarkID: finalsLookup.accountUsername()) }
         catch { throw providerFailure(error, service: .finalsID) }
     }
-    @Sendable func configuredLookup() async throws -> ArenyzeMatches? {
-        guard canManage else { return nil }
+    @Sendable func configuredLookup(_ req: Request) async throws -> ArenyzeMatches? {
+        guard canManage(req) else { return nil }
         for provider in [finalsLookup, matchLookup].compactMap({ $0 }) {
             if try await provider.settings().lookupAvailable { return provider }
         }
@@ -431,7 +457,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     let match = api.grouped("recordings", ":id", "match")
     match.get { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
-        let provider = try? await configuredLookup()
+        let provider = try? await configuredLookup(req)
         return try await MatchReview(clock: RecordingMatchClock(recording: recording),
             linkedMatch: store.recordingMatch(recording.id), lookupAvailable: provider != nil,
             lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze })
@@ -445,14 +471,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     match.delete { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
         try await store.unlinkMatch(from: recording.id)
-        let provider = try? await configuredLookup()
+        let provider = try? await configuredLookup(req)
         return MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil, lookupAvailable: provider != nil,
                            lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze })
     }
     match.post("lookup") { req async throws -> [MatchCandidate] in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         let recording = try await matchRecording(req)
-        guard let provider = try await configuredLookup() else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
+        guard let provider = try await configuredLookup(req) else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
         do {
             let matches = try await provider.recent(for: input.embarkID)
@@ -460,9 +486,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         } catch { throw providerFailure(error, service: provider.service) }
     }
     api.post("recordings", ":id", "ranked-players", "lookup") { req async throws -> RankedPlayerLookup in
-        try requireManagementAccess()
+        try requireManagementAccess(req)
         _ = try await matchRecording(req)
-        guard let provider = try await configuredLookup() else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
+        guard let provider = try await configuredLookup(req) else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
         do { return try await provider.ranked(for: input.embarkID) }
         catch { throw providerFailure(error, service: provider.service) }
@@ -625,7 +651,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     if let discord {
         let publishing = api.grouped("publishing", "discord")
         publishing.get { req async throws -> Response in
-            try requireManagementAccess()
+            try requireManagementAccess(req)
             do {
                 let status = try await discord.status(reelID: req.query[UUID.self, at: "reelID"])
                 let response = Response(headers: ["Cache-Control": "private, no-store"])
@@ -634,30 +660,30 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             } catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
         }
         publishing.post("settings") { req async throws -> DiscordStatus in
-            try requireManagementAccess()
+            try requireManagementAccess(req)
             let input = try req.content.decode(DiscordSettingsUpdate.self)
             do { return try await discord.update(input) }
             catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         }
         publishing.post("check") { req async throws -> DiscordWebhookConnection in
-            try requireManagementAccess()
+            try requireManagementAccess(req)
             let input = try req.content.decode(DiscordCheckRequest.self)
             do { return try await discord.checkWebhook(input.webhook) }
             catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         }
-        publishing.post("run") { _ async throws -> DiscordDelivery in
-            try requireManagementAccess()
+        publishing.post("run") { req async throws -> DiscordDelivery in
+            try requireManagementAccess(req)
             do { return try await discord.runLatestSession() }
             catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
         }
         publishing.post("reels", ":id") { req async throws -> DiscordDelivery in
-            try requireManagementAccess()
+            try requireManagementAccess(req)
             do { return try await discord.queue(reelID: id(req)) }
             catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
             catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
         }
         publishing.post("deliveries", ":delivery", "retry") { req async throws -> DiscordDelivery in
-            try requireManagementAccess()
+            try requireManagementAccess(req)
             guard let delivery = req.parameters.get("delivery") else { throw Abort(.badRequest) }
             do { return try await discord.retry(delivery) }
             catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
@@ -686,7 +712,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.webSocket("changes") { request, socket in
         let token = PhoneAccess.token(request)
-        Task { await changes.add(socket) { await phone?.sessions?.contains(token) ?? true } }
+        Task { await changes.add(socket) {
+            guard let sessions = phone?.sessions else { return true }
+            switch await sessions.identity(token) {
+            case .owner: return true
+            case let .account(id): return (try? await store.accessAccount(id)) != nil
+            case nil: return false
+            }
+        } }
     }
     app.get { req async throws -> Response in
         let index = URL(fileURLWithPath: c.webRoot).appendingPathComponent("index.html").path

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import secrets
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ def openssl(*arguments):
         raise RuntimeError(result.stderr.strip() or "OpenSSL failed")
 
 
-def provision(directory, address):
+def provision(directory, address, hostname):
     label = f"Highlighter Phone Access {address}"
     ca_certificate = directory / "Highlighter-Phone-Root.pem"
     certificate = directory / "server.pem"
@@ -57,10 +58,11 @@ keyUsage = critical,keyCertSign,cRLSign
 subjectKeyIdentifier = hash
 """)
         leaf_settings = scratch / "server.cnf"
+        names = f"IP:{address}" + (f",DNS:{hostname}" if hostname else "")
         leaf_settings.write_text(f"""basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = IP:{address}
+subjectAltName = {names}
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid,issuer
 """)
@@ -99,6 +101,7 @@ def main():
     parser.add_argument("--config", type=Path, default=Path("Configuration/local.json"))
     parser.add_argument("--address", type=ipaddress.IPv4Address, help="Mac's private IPv4 address on the Wi-Fi network")
     parser.add_argument("--port", type=int, default=8798)
+    parser.add_argument("--hostname", help="DNS name clients will use for passkeys, such as the Mac’s .local hostname")
     parser.add_argument("--require-authentication", action=argparse.BooleanOptionalAction, default=None,
                         help="Require an access code and HTTPS. Defaults to off on new setups.")
     action = parser.add_mutually_exclusive_group()
@@ -120,6 +123,11 @@ def main():
         parser.error("Choose a separate phone port from 1024 to 65535.")
     if previous and not args.renew:
         parser.error("Phone access is already configured. Use --renew to replace it or --disable to turn it off.")
+    hostname = (args.hostname or (previous or {}).get("passkeyHost") or "").lower()
+    labels = hostname.split(".")
+    if hostname and (len(hostname) > 253 or len(labels) < 2 or not re.search(r"[a-z]", labels[-1]) or
+                     not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in labels)):
+        parser.error("Use a DNS hostname with at least two labels for --hostname.")
 
     os.umask(0o077)
     require_authentication = args.require_authentication
@@ -129,18 +137,22 @@ def main():
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="setup-", dir=root))
     try:
-        certificate, key, password, profile = provision(directory, args.address)
+        certificate, key, password, profile = provision(directory, args.address, hostname)
         config["phoneAccess"] = {
             "address": str(args.address), "port": args.port, "certificatePath": str(certificate),
             "privateKeyPath": str(key), "passwordPath": str(password), "trustProfilePath": str(profile),
             "requireAuthentication": require_authentication,
         }
+        if hostname:
+            config["phoneAccess"]["passkeyHost"] = hostname
         write_config(config_path, config)
     except BaseException:
         shutil.rmtree(directory)
         raise
     scheme = "https" if require_authentication else "http"
     print(f"Phone URL: {scheme}://{args.address}:{args.port}")
+    if hostname:
+        print(f"Passkey URL after enabling HTTPS: https://{hostname}:{args.port}")
     if require_authentication:
         print(f"AirDrop this profile to your iPhone: {profile}")
         print("Use Network Access in the menu bar to copy the access code after restart.")

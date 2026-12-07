@@ -74,6 +74,7 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
     public let privateKeyPath: String?
     public let passwordPath: String?
     public let trustProfilePath: String?
+    public let passkeyHost: String?
     public var automaticAddress: Bool?
     public var trustedAdministration: Bool?
 
@@ -99,11 +100,13 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
 
     public init(address: String, port: Int, enabled: Bool? = nil, requireAuthentication: Bool? = nil,
                 certificatePath: String? = nil, privateKeyPath: String? = nil, passwordPath: String? = nil,
-                trustProfilePath: String? = nil, automaticAddress: Bool? = nil, trustedAdministration: Bool? = nil) {
+                trustProfilePath: String? = nil, automaticAddress: Bool? = nil, trustedAdministration: Bool? = nil,
+                passkeyHost: String? = nil) {
         self.address = address; self.port = port; self.enabled = enabled
         self.requireAuthentication = requireAuthentication; self.certificatePath = certificatePath
         self.privateKeyPath = privateKeyPath; self.passwordPath = passwordPath; self.trustProfilePath = trustProfilePath
         self.automaticAddress = automaticAddress; self.trustedAdministration = trustedAdministration
+        self.passkeyHost = passkeyHost?.lowercased()
     }
 
     public func validate(localPort: Int) throws {
@@ -118,6 +121,18 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
         if authenticationRequired, certificatePath == nil || privateKeyPath == nil || passwordPath == nil {
             throw PlatformError.invalid("Access-code mode requires a certificate, private key and password file.")
         }
+        if let passkeyHost, !Self.isPasskeyHostname(passkeyHost) {
+            throw PlatformError.invalid("Use a DNS hostname in the HTTPS certificate for passkeys.")
+        }
+    }
+
+    public static func isPasskeyHostname(_ hostname: String) -> Bool {
+        let labels = hostname.split(separator: ".", omittingEmptySubsequences: false)
+        return hostname.utf8.count <= 253 && labels.count >= 2 && labels.last?.utf8.contains(where: { (97...122).contains($0) }) == true &&
+            labels.allSatisfy { label in
+                (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&
+                    label.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+            }
     }
 }
 
@@ -141,11 +156,13 @@ public struct NetworkAccessStatus: Codable, Sendable {
     public let httpsAvailable: Bool
     public let problem: String?
     public let applying: Bool?
+    public let passkeyURL: String?
 
     public init(settings: NetworkAccessOptions, urls: [String], httpsAvailable: Bool, problem: String? = nil,
-                applying: Bool? = nil) {
+                applying: Bool? = nil, passkeyURL: String? = nil) {
         self.settings = settings; self.urls = urls; self.httpsAvailable = httpsAvailable; self.problem = problem
         self.applying = applying
+        self.passkeyURL = passkeyURL
     }
 }
 public struct ServerConfiguration: Codable, Sendable {
@@ -240,7 +257,7 @@ public struct LibrarySnapshot: Codable, Sendable {
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
 public enum HighlighterVersion {
-    public static let current = "1.0.6"
+    public static let current = "1.0.7"
 }
 
 public struct ServerStatus: Codable, Sendable {

@@ -9,7 +9,7 @@ export interface Folder { id:string; path:string; game:string; player:string; pa
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
 export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
 export interface NetworkAccessOptions { enabled:boolean; port:number; address?:string; requireAuthentication:boolean; trustedAdministration?:boolean }
-export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean }
+export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean; passkeyURL?:string }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
 export type MatchSource = 'manual' | 'arenyze' | 'finalsID';

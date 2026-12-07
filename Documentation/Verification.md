@@ -287,6 +287,10 @@ Synthetic planner cases carried ordinals across gaps of 38 to 48 seconds and res
 
 An isolated server used a real local MP4 with explicitly synthetic event timings. The Library showed the mode, date and two detected kills, with the filename as secondary text. In the browser, the Library showed markers by default. Choosing the assist at 10.6 seconds from a two-event group moved playback to 8.6 seconds. Highlights opened with markers hidden. After enabling them, the elimination at 16 seconds jumped to 14 seconds. The API preferred the saved full scan over a newer partial scan. The HTTP playback smoke test, Server tests, WebUI build, menu bar app build and standalone MediaAnalyzer build passed.
 
+## Passkey accounts and scrubber symbols
+
+The Server suite generates a software P-256 test credential and exercises the production registration and sign-in routes. It checks the invitation becomes unusable after enrollment, the sign-in challenge cannot be replayed, the HTTPS host and origin are enforced, playback accounts cannot mutate the library, and removing an account revokes its session. The existing access-code-free LAN settings test remains in the suite. A physical device still needs to trust the chosen certificate and enroll its own passkey.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

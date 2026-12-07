@@ -204,7 +204,7 @@ private actor NetworkListener {
 
     func status() -> NetworkAccessStatus {
         NetworkAccessStatus(settings: settings, urls: urls, httpsAvailable: httpsAvailable, problem: problem,
-                            applying: pending != nil)
+                            applying: pending != nil, passkeyURL: passkeyURL(in: urls, port: settings.port))
     }
 
     func start() async {
@@ -231,7 +231,8 @@ private actor NetworkListener {
             guard !Task.isCancelled else { return }
             await apply(input, prepared: prepared)
         }
-        return NetworkAccessStatus(settings: input, urls: next, httpsAvailable: httpsAvailable, applying: true)
+        return NetworkAccessStatus(settings: input, urls: next, httpsAvailable: httpsAvailable, applying: true,
+                                   passkeyURL: passkeyURL(in: next, port: input.port))
     }
 
     private func apply(_ input: NetworkAccessOptions, prepared: (listener: PhoneAccess, urls: [String])?) async {
@@ -266,15 +267,23 @@ private actor NetworkListener {
         let settings = PhoneAccessConfiguration(address: address, port: input.port, enabled: true,
             requireAuthentication: input.requireAuthentication, certificatePath: legacy?.certificatePath,
             privateKeyPath: legacy?.privateKeyPath, passwordPath: legacy?.passwordPath,
-            trustProfilePath: legacy?.trustProfilePath, trustedAdministration: input.trustedAdministration)
+            trustProfilePath: legacy?.trustProfilePath, trustedAdministration: input.trustedAdministration,
+            passkeyHost: legacy?.passkeyHost)
         try settings.validate(localPort: configuration.port)
         let addresses = address == "auto" ? Self.networkAddresses() : [address]
         guard !addresses.isEmpty else {
             throw PlatformError.invalid("No private IPv4 address is available. Connect the server to a network and try again.")
         }
         let scheme = input.requireAuthentication ? "https" : "http"
+        let preferred = input.requireAuthentication ? [legacy?.passkeyHost].compactMap { $0 } : []
         return (try PhoneAccess(settings: settings, webRoot: configuration.webRoot, addresses: addresses),
-                addresses.map { "\(scheme)://\($0):\(input.port)" })
+                (preferred + addresses).map { "\(scheme)://\($0):\(input.port)" })
+    }
+
+    private func passkeyURL(in urls: [String], port: Int) -> String? {
+        guard let host = configuration.phoneAccess?.passkeyHost else { return nil }
+        let url = "https://\(host):\(port)"
+        return urls.contains(url) ? url : nil
     }
 
     private static func networkAddresses() -> [String] {

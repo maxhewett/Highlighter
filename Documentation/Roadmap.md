@@ -101,7 +101,8 @@
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
-- [ ] U01b Individual accounts, per-user authorization, and managed certificate deployment.
+- [x] U01b Individual passkey accounts, playback and administrator roles, and account management from the host Mac.
+- [ ] Manage certificate trust and renewals across client devices.
 - [x] U01c A phone access mode without an access code for testing on a private LAN, with a Mac menu setting for switching to HTTPS and sign-in.
 - [ ] U02 Uploads, shared collections and per-player libraries.
 - [x] U03a Local watch roster accepts public finals.id player and club links.

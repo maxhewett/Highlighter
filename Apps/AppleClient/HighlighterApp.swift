@@ -40,14 +40,16 @@ private struct ServerMenu: View {
         Menu("Network Access") {
             Button("Open Network Settings") { controller.openNetworkSettings() }
                 .disabled(!controller.isReady)
+            Button("Manage Passkey Accounts…") { controller.openPasskeyAccounts() }
+            .disabled(!controller.isReady)
+            if controller.phoneSettings?.trustProfilePath != nil {
+                Button("Show iPhone Setup Profile") { controller.revealPhoneProfile() }
+            }
             if let address = controller.phoneAddress {
                 Text(address)
                 Button("Copy Network Link") { controller.copyPhoneLink() }
                 if address.hasPrefix("https://"), controller.phoneSettings?.passwordPath != nil {
                     Button("Copy Access Code") { controller.copyPhoneCode() }
-                    if controller.phoneSettings?.trustProfilePath != nil {
-                        Button("Show iPhone Setup Profile") { controller.revealPhoneProfile() }
-                    }
                 }
             }
         }
@@ -100,6 +102,7 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
     @Published private var child: Process?
     private var monitor: Task<Void, Never>?
     private var quitting = false
+    private var accountWindow: NSWindow?
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 2
@@ -261,6 +264,25 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
         guard isReady, let address, var target = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return }
         target.fragment = "settings?section=network"
         if let url = target.url { NSWorkspace.shared.open(url) }
+    }
+
+    func openPasskeyAccounts() {
+        guard isReady, let address else { return }
+        let view = PasskeyAccountsView(address: address) { [weak self] in self?.openNetworkSettings() }
+        let window: NSWindow
+        if let accountWindow {
+            window = accountWindow
+        } else {
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.title = "Passkey Accounts"
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.accountWindow = window
+        }
+        window.contentViewController = NSHostingController(rootView: view)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func copyPhoneCode() {

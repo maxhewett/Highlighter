@@ -4,6 +4,8 @@ API data is JSON with ISO-8601 dates, string UUIDs and camelCase keys matching S
 
 With access-code mode on, the phone listener serves a sign-in form at `GET /` for guests. `POST /phone/sign-in` takes an HTML form with a `password` field and issues a Secure, HttpOnly, SameSite=Strict `__Host-highlighter` cookie. `POST /phone/sign-out` invalidates that session. Both redirect to `/` on success. Loopback status includes `phoneURL` with the appropriate scheme when the phone listener is available.
 
+A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enroll}/{options,finish}` JSON routes on HTTPS. Each options response contains a ceremony ID and WebAuthn options. Each finish consumes that ceremony and sets the session cookie on success. `GET /api/v1/access/accounts`, `POST /api/v1/access/accounts`, `POST /api/v1/access/accounts/{id}/invite`, and `DELETE /api/v1/access/accounts/{id}` are loopback-only. Invitations use a URL fragment and are returned only on issuance. `NetworkAccessStatus.passkeyURL` is present when the corresponding hostname listener is active.
+
 | Method | Route | Result |
 | --- | --- | --- |
 | GET | /api/v1/status | ServerStatus |

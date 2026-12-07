@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 13, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 14, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -148,7 +148,82 @@ public actor LibraryStore {
                 COMMIT;
                 """)
             }
+            if version < 14 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE access_accounts(id TEXT PRIMARY KEY, json BLOB NOT NULL);
+                CREATE TABLE access_passkeys(id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES access_accounts(id) ON DELETE CASCADE, json BLOB NOT NULL);
+                CREATE INDEX access_passkeys_account ON access_passkeys(account_id);
+                CREATE TABLE access_invites(digest TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES access_accounts(id) ON DELETE CASCADE, expires REAL NOT NULL);
+                PRAGMA user_version=14;
+                COMMIT;
+                """)
+            }
         } catch { throw error }
+    }
+
+    public func accessAccounts() throws -> [AccountSummary] {
+        try query("""
+            SELECT json_object('account', json(a.json), 'passkeyCount',
+                (SELECT count(*) FROM access_passkeys k WHERE k.account_id=a.id))
+            FROM access_accounts a ORDER BY json_extract(a.json,'$.name') COLLATE NOCASE, a.id
+            """).map { try decoder.decode(AccountSummary.self, from: $0) }
+    }
+
+    public func accessAccount(_ id: UUID) throws -> AccessAccount? {
+        try query("SELECT json FROM access_accounts WHERE id=?", [id.uuidString]).first.map {
+            try decoder.decode(AccessAccount.self, from: $0)
+        }
+    }
+
+    public func saveInvitation(account: AccessAccount, digest: String, expires: Date, newAccount: Bool) throws {
+        try transaction {
+            if newAccount {
+                try write("INSERT INTO access_accounts VALUES(?,?)", [account.id.uuidString, try json(account)])
+            }
+            try write("INSERT OR REPLACE INTO access_invites VALUES(?,?,?)",
+                      [digest, account.id.uuidString, String(expires.timeIntervalSince1970)])
+        }
+    }
+
+    public func invitedAccount(digest: String, now: Date) throws -> AccessAccount? {
+        try query("""
+            SELECT a.json FROM access_accounts a JOIN access_invites i ON i.account_id=a.id
+            WHERE i.digest=? AND i.expires > CAST(? AS REAL)
+            """, [digest, String(now.timeIntervalSince1970)]).first.map {
+                try decoder.decode(AccessAccount.self, from: $0)
+            }
+    }
+
+    public func enrollPasskey(_ passkey: StoredPasskey, invitation: String, now: Date) throws {
+        try transaction {
+            guard try invitedAccount(digest: invitation, now: now)?.id == passkey.accountID,
+                  try storedPasskey(passkey.id) == nil else {
+                throw PlatformError.invalid("The invitation or passkey is no longer available.")
+            }
+            try write("INSERT INTO access_passkeys VALUES(?,?,?)",
+                      [passkey.id, passkey.accountID.uuidString, try json(passkey)])
+            try write("DELETE FROM access_invites WHERE digest=?", [invitation])
+        }
+    }
+
+    public func storedPasskey(_ id: String) throws -> StoredPasskey? {
+        try query("SELECT json FROM access_passkeys WHERE id=?", [id]).first.map {
+            try decoder.decode(StoredPasskey.self, from: $0)
+        }
+    }
+
+    public func completePasskeySignIn(_ id: String, oldCount: UInt32, newCount: UInt32) throws -> AccessAccount? {
+        guard var passkey = try storedPasskey(id), passkey.signCount == oldCount,
+              let account = try accessAccount(passkey.accountID) else { return nil }
+        passkey.signCount = max(oldCount, newCount)
+        try write("UPDATE access_passkeys SET json=? WHERE id=?", [try json(passkey), id])
+        return account
+    }
+
+    public func removeAccessAccount(_ id: UUID) throws {
+        guard try accessAccount(id) != nil else { throw PlatformError.missing("Account not found.") }
+        try transaction { try write("DELETE FROM access_accounts WHERE id=?", [id.uuidString]) }
     }
     private static func execute(_ db: OpaquePointer, _ sql: String) throws {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw PlatformError.database(String(cString: sqlite3_errmsg(db))) }

@@ -36,6 +36,8 @@ Restart after provisioning the certificate files. Then choose **HTTPS with acces
 
 For an IP change or certificate renewal, run the setup script with `--renew` and install the replacement profile. A phone-trusted server certificate and private key can also be configured. Run `python3 Scripts/check-phone-access.py` to check the running setup from the Mac.
 
+For passkeys, provision the certificate with `--hostname` and a DNS name the clients can resolve, such as `your-mac.local` on the same LAN. Keep using that hostname for passkeys. In the Mac menu under **Network Access**, use **Show iPhone Setup Profile** to locate the profile and transfer it to the devices you want to trust your private HTTPS certificate. Switch to **HTTPS with sign-in** in **Settings → Network access**. Use **Manage Passkey Accounts** in the menu bar to choose a role and copy a one-time invitation. Passkey enrollment happens in the browser on the recipient’s device. [WebAuthn relying-party identifiers](https://www.w3.org/TR/webauthn-3/)
+
 Originals are referenced in place. Configure the final reel folder in **Settings → Clip destination**. Saving retries use the retained MP4 in the app storage directory. Ensure the configured paths are readable/writable by the service account and SMB shares are mounted before ingestion. Missing roots appear as scan errors and are retried by reconciliation. MP4/MOV with native-compatible codecs play directly; unsupported containers can be indexed and thumbnailed by FFmpeg but may require a local player until proxy generation is implemented.
 
 ## Watching a gameplay share
