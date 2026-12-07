@@ -159,16 +159,24 @@ function NetworkSettings({canManage}: {canManage: boolean}) {
         <label>Access mode<select value={options.requireAuthentication ? 'https' : options.trustedAdministration === false ? 'playback' : 'trusted'}
           onChange={event => setDraft({...options, requireAuthentication: event.target.value === 'https',
             trustedAdministration: event.target.value !== 'playback',
+            proxyHostname: event.target.value === 'https' ? undefined : options.proxyHostname,
             address: options.requireAuthentication ? undefined : options.address})}>
           <option value="trusted">Trusted network · full access</option>
           <option value="playback">Trusted network · limited settings</option>
           <option value="https" disabled={!status?.httpsAvailable}>HTTPS with sign-in</option>
         </select></label>
-        <p>Full access lets devices that can reach this address manage Highlighter. Use it on a network you trust.</p>
-        <label>Server address<input placeholder={options.requireAuthentication ? 'Address in the TLS certificate' : 'Automatic'}
-          value={options.address ?? ''} onChange={event => setDraft({...options, address: event.target.value || undefined})}/></label>
+        <p>Choose how devices on your private network sign in. The optional HTTPS hostname below always requires sign-in.</p>
+        <label>Mac's local IPv4 address<input placeholder={options.requireAuthentication ? 'IP address in the TLS certificate' : 'Automatic'}
+          disabled={Boolean(options.proxyHostname)} value={options.address ?? ''}
+          onChange={event => setDraft({...options, address: event.target.value || undefined})}/></label>
         <label>Network port<input type="number" min={1024} max={65535} required value={options.port || ''}
           onChange={event => setDraft({...options, port: Number(event.target.value)})}/></label>
+        {!options.requireAuthentication && <label>HTTPS hostname <small>Optional · for Cloudflare Tunnel or a local reverse proxy</small>
+          <input placeholder="highlighter.example.com" inputMode="url" autoCapitalize="none" spellCheck={false}
+            value={options.proxyHostname ?? ''} onChange={event => setDraft({...options,
+              proxyHostname: event.target.value || undefined, address: event.target.value ? undefined : options.address})}/>
+          <small>Point your proxy to http://127.0.0.1:{options.port || 8798} on this Mac and keep the original hostname.</small>
+        </label>}
       </>}
       <button className="primary-button" disabled={saving || status?.applying}>Save network settings</button>
     </form>}

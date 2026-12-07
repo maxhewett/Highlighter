@@ -121,7 +121,6 @@
 .reel-tools[open] > :not(summary) { animation: page-in var(--durations-normal) ease; }
 .reel-tools-body > .reel-hint { margin: 9px 0; overflow-wrap: anywhere; }
 .reel-tools-body > .reel-form { padding-top: 12px; margin-top: 12px; }
-.play-list .play-links { display: flex; flex: 0 1 auto; align-items: center; gap: 10px; }
 .reel-source-picker select {
   min-width: 0; min-height: 42px;
   padding: 8px 10px; color: var(--colors-text); background: var(--colors-secondary-background);
@@ -140,7 +139,7 @@
 }
 
 
-.reel-delete-button { color: #ffacb6; }
+.reel-delete-button { color: #ffacb6; margin-block-start: 8px; }
 .reel-skip-status {
   display: flex;
   align-items: center;

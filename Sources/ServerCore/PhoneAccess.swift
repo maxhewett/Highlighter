@@ -10,27 +10,30 @@ public struct PhoneAccess: Sendable {
     let addresses: [String]
     let tls: TLSConfiguration?
     let sessions: PhoneSessions?
+    let hasAccessCode: Bool
+    var passkeyHostname: String? { settings.proxyHostname ?? settings.passkeyHost }
     var passkeyAuthority: String? {
         guard sessions != nil else { return nil }
+        if let proxyHostname = settings.proxyHostname { return proxyHostname }
         return settings.passkeyHost.map { "\($0):\(settings.port)" }
     }
     var allowedHosts: [String] {
         addresses.map { "\($0):\(settings.port)" } + [passkeyAuthority].compactMap { $0 }
     }
+    func sessions(for host: String) -> PhoneSessions? {
+        settings.authenticationRequired || host == settings.proxyHostname ? sessions : nil
+    }
 
     public init(settings: PhoneAccessConfiguration, webRoot: String, addresses: [String]? = nil) throws {
         self.settings = settings
         self.addresses = addresses ?? [settings.address]
-        guard settings.authenticationRequired else {
+        guard settings.authenticationRequired || settings.proxyHostname != nil else {
             tls = nil
             sessions = nil
+            hasAccessCode = false
             return
         }
-        guard let certificate = settings.certificatePath, let keyPath = settings.privateKeyPath,
-              let passwordPath = settings.passwordPath else {
-            throw PlatformError.invalid("Phone access-code mode requires HTTPS credentials.")
-        }
-        let files = [certificate, keyPath, passwordPath]
+        let files = [settings.certificatePath, settings.privateKeyPath, settings.passwordPath].compactMap { $0 }
         let publicRoot = URL(fileURLWithPath: webRoot).resolvingSymlinksInPath().standardizedFileURL.path
         for path in files {
             let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
@@ -38,18 +41,23 @@ public struct PhoneAccess: Sendable {
                 throw PlatformError.invalid("Phone access credentials must be outside the public WebUI.")
             }
         }
-        let password = try String(decoding: Self.privateFile(passwordPath), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (22...128).contains(password.utf8.count),
-              password.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw PlatformError.invalid("Generate a phone password using the setup script.")
+        let password = try settings.passwordPath.map {
+            try String(decoding: Self.privateFile($0), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let password, !(22...128).contains(password.utf8.count) || !password.utf8.allSatisfy({ (33...126).contains($0) }) {
+            throw PlatformError.invalid("Generate an access code using the setup script.")
+        }
+        hasAccessCode = password != nil
+        sessions = PhoneSessions(password: password)
+        guard settings.authenticationRequired else { tls = nil; return }
+        guard let certificate = settings.certificatePath, let keyPath = settings.privateKeyPath, password != nil else {
+            throw PlatformError.invalid("Direct HTTPS requires a certificate, private key, and access code.")
         }
         let chain = try NIOSSLCertificate.fromPEMFile(certificate)
         let key = try NIOSSLPrivateKey(bytes: Array(Self.privateFile(keyPath)), format: .pem)
         var tls = TLSConfiguration.makeServerConfiguration(certificateChain: chain.map { .certificate($0) }, privateKey: .privateKey(key))
         tls.minimumTLSVersion = .tlsv12
         self.tls = tls
-        sessions = PhoneSessions(password: password)
     }
 
     private static func privateFile(_ path: String) throws -> Data {
@@ -70,7 +78,7 @@ public struct PhoneAccess: Sendable {
 
     func registerAuthentication(on app: Application) {
         guard let sessions else { return }
-        app.on(.POST, "phone", "sign-in", body: .collect(maxSize: "1kb")) { req async throws -> Response in
+        if hasAccessCode { app.on(.POST, "phone", "sign-in", body: .collect(maxSize: "1kb")) { req async throws -> Response in
             let input = try req.content.decode(PhoneSignIn.self)
             switch await sessions.signIn(password: input.password, replacing: Self.token(req)) {
             case .limited:
@@ -86,7 +94,7 @@ public struct PhoneAccess: Sendable {
                 response.cookies[Self.cookieName] = Self.cookie(token, maxAge: PhoneSessions.lifetime)
                 return response
             }
-        }
+        } }
         app.post("phone", "sign-out") { req async -> Response in
             if let token = Self.token(req) { await sessions.signOut(token) }
             let response = req.redirect(to: "/")
@@ -110,7 +118,8 @@ public struct PhoneAccess: Sendable {
         .init(string: value, maxAge: maxAge, path: "/", isSecure: true, isHTTPOnly: true, sameSite: .strict)
     }
 
-    static func signInPage(status: HTTPResponseStatus = .ok, message: String = "", passkeys: Bool = false) -> Response {
+    static func signInPage(status: HTTPResponseStatus = .ok, message: String = "", passkeys: Bool = false,
+                           accessCode: Bool = true) -> Response {
         Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .init(string: """
         <!doctype html>
         <html lang="en">
@@ -140,14 +149,17 @@ public struct PhoneAccess: Sendable {
         <script type="module" src="/auth/passkeys.js"></script>
         """ : "<p>Get the access code from Network Access in the Highlighter menu on your Mac.</p>")
         \(message.isEmpty ? "" : "<p role=\"alert\">\(message)</p>")
-        \(passkeys ? "<details><summary>Use the Mac access code</summary>" : "")
+        \(passkeys && !accessCode ? "<p>For a new account, ask the host for an invitation.</p>" : "")
+        \(passkeys && accessCode ? "<details><summary>Use the Mac access code</summary>" : "")
+        \(accessCode ? """
         <form action="/phone/sign-in" method="post" id="access-code-form">
         <label>Access code
           <input name="password" type="password" autocomplete="current-password" maxlength="128" required>
         </label>
         <button type="submit">Sign in</button>
         </form>
-        \(passkeys ? "</details>" : "")
+        """ : "")
+        \(passkeys && accessCode ? "</details>" : "")
         </main></body>
         </html>
         """))
@@ -166,20 +178,21 @@ actor PhoneSessions {
     }
     static let lifetime = 12 * 60 * 60
     private let key = CryptoKit.SymmetricKey(size: .bits256)
-    private let passwordCode: PasswordMAC.MAC
+    private let passwordCode: PasswordMAC.MAC?
     private var tokens: [String: Session] = [:]
     private var failedAttempts: [ContinuousClock.Instant] = []
     private let clock = ContinuousClock()
 
-    init(password: String) {
-        passwordCode = PasswordMAC.authenticationCode(for: Data(password.utf8), using: key)
+    init(password: String?) {
+        let key = self.key
+        passwordCode = password.map { PasswordMAC.authenticationCode(for: Data($0.utf8), using: key) }
     }
 
     func signIn(password: String, replacing previous: String?) -> SignInResult {
         let now = clock.now
         failedAttempts.removeAll { $0 <= now - .seconds(60) }
         guard failedAttempts.count < 10 else { return .limited }
-        guard PasswordMAC.isValidAuthenticationCode(passwordCode, authenticating: Data(password.utf8), using: key) else {
+        guard let passwordCode, PasswordMAC.isValidAuthenticationCode(passwordCode, authenticating: Data(password.utf8), using: key) else {
             failedAttempts.append(now)
             return .denied
         }

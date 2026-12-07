@@ -84,6 +84,7 @@ private func providerFailure(_ error: any Error, service: ArenyzeMatches.Service
 }
 
 private struct PlaybackAccount: StorageKey { typealias Value = Bool }
+private struct SignedInRemotely: StorageKey { typealias Value = Bool }
 
 private struct AccessMiddleware: AsyncMiddleware {
     let phone: PhoneAccess?
@@ -96,25 +97,40 @@ private struct AccessMiddleware: AsyncMiddleware {
             guard phone.allowedHosts.contains(host) else {
                 throw Abort(.forbidden, reason: "Use one of the Highlighter addresses shown in Network access.")
             }
+            let proxyHost = phone.settings.proxyHostname
+            let peer = request.remoteAddress?.ipAddress
+            if host == proxyHost {
+                guard peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1",
+                      request.headers["X-Forwarded-Proto"] == ["https"] else {
+                    throw Abort(.forbidden, reason: "The HTTPS hostname requires a reverse proxy on this Mac that preserves Host and forwards HTTPS.")
+                }
+            } else if proxyHost != nil, peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1" {
+                // A loopback proxy must never fall back to the anonymous LAN entry point.
+                throw Abort(.forbidden, reason: "Open the HTTPS hostname through the local proxy.")
+            }
             let isRead = [.GET, .HEAD].contains(request.method)
-            let expectedOrigin = (phone.sessions == nil ? "http://" : "https://") + host
+            let sessions = phone.sessions(for: host)
+            let expectedOrigin = (sessions == nil ? "http://" : "https://") + host
             guard origin == expectedOrigin || (origin == nil && isRead) else {
                 throw Abort(.forbidden, reason: "Same-origin access required.")
             }
-            if let sessions = phone.sessions {
+            if let sessions {
                 let path = request.url.path
                 let supportsPasskeys = PhoneAccess.hasPasskeys(request, authority: phone.passkeyAuthority)
                 let passkeyRoutes = ["/phone/passkeys/sign-in/options", "/phone/passkeys/sign-in/finish",
                                      "/phone/passkeys/enroll/options", "/phone/passkeys/enroll/finish"]
                 let passkeyPage = path == "/phone/enroll" || path == "/auth/passkeys.js"
                 if !supportsPasskeys, passkeyPage || passkeyRoutes.contains(path) { throw Abort(.notFound) }
-                let publicRoute = request.method == .POST && (path == "/phone/sign-in" || passkeyRoutes.contains(path)) ||
+                let publicRoute = request.method == .POST && ((phone.hasAccessCode && path == "/phone/sign-in") || passkeyRoutes.contains(path)) ||
                     isRead && (passkeyPage || ["/brand/wordmark.png", "/brand/icon.png"].contains(path))
                 if !publicRoute, let identity = await sessions.identity(PhoneAccess.token(request)) {
+                    request.storage[SignedInRemotely.self] = true
                     if case .account(let id) = identity {
                         guard let account = try await store.accessAccount(id) else {
                             if let token = PhoneAccess.token(request) { await sessions.signOut(token) }
-                            if request.method == .GET, path == "/" { return headers(PhoneAccess.signInPage(passkeys: supportsPasskeys)) }
+                            if request.method == .GET, path == "/" {
+                                return headers(PhoneAccess.signInPage(passkeys: supportsPasskeys, accessCode: phone.hasAccessCode))
+                            }
                             throw Abort(.unauthorized, reason: "Sign in to Highlighter.")
                         }
                         let playbackOnly = account.role == .viewer
@@ -125,11 +141,13 @@ private struct AccessMiddleware: AsyncMiddleware {
                     }
                 } else if !publicRoute {
                     if request.method == .GET, request.url.path == "/" {
-                        return headers(PhoneAccess.signInPage(passkeys: supportsPasskeys))
+                        return headers(PhoneAccess.signInPage(passkeys: supportsPasskeys, accessCode: phone.hasAccessCode))
                     }
                     throw Abort(.unauthorized, reason: "Sign in to Highlighter.")
                 }
-            } else if request.remoteAddress?.ipAddress.map(PhoneAccessConfiguration.isTrustedPeer) != true,
+            } else if request.url.path.hasPrefix("/phone/") {
+                throw Abort(.notFound)
+            } else if peer.map(PhoneAccessConfiguration.isTrustedPeer) != true,
                       request.application.environment.name != "testing" {
                 throw Abort(.forbidden, reason: "Trusted network access requires a private network or VPN connection.")
             }
@@ -150,7 +168,7 @@ private struct AccessMiddleware: AsyncMiddleware {
 
     private func headers(_ response: Response) -> Response {
         let socket = phone.map { entry in
-            entry.allowedHosts.map { "\(entry.sessions == nil ? "ws" : "wss")://\($0)" }.joined(separator: " ")
+            entry.allowedHosts.map { "\(entry.sessions(for: $0) == nil ? "ws" : "wss")://\($0)" }.joined(separator: " ")
         }
             ?? "ws://localhost:* ws://127.0.0.1:*"
         response.headers.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
@@ -299,7 +317,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     if let phone { registerPasskeys(on: app, phone: phone, store: store) }
     else { registerAccountManagement(on: api, store: store, network: network) }
     @Sendable func canManage(_ req: Request) -> Bool {
-        req.storage[PlaybackAccount.self] != true && (phone?.settings.allowsAdministration ?? true)
+        req.storage[PlaybackAccount.self] != true &&
+            (req.storage[SignedInRemotely.self] == true || phone?.settings.allowsAdministration != false)
     }
     @Sendable func requireManagementAccess(_ req: Request) throws {
         guard canManage(req) else { throw Abort(.forbidden, reason: "This session has playback access.") }
@@ -712,8 +731,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.webSocket("changes") { request, socket in
         let token = PhoneAccess.token(request)
+        let sessions = request.headers.first(name: .host).flatMap { phone?.sessions(for: $0.lowercased()) }
         Task { await changes.add(socket) {
-            guard let sessions = phone?.sessions else { return true }
+            guard let sessions else { return true }
             switch await sessions.identity(token) {
             case .owner: return true
             case let .account(id): return (try? await store.accessAccount(id)) != nil

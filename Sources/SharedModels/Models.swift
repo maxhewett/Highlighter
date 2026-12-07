@@ -75,6 +75,7 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
     public let passwordPath: String?
     public let trustProfilePath: String?
     public let passkeyHost: String?
+    public let proxyHostname: String?
     public var automaticAddress: Bool?
     public var trustedAdministration: Bool?
 
@@ -101,18 +102,21 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
     public init(address: String, port: Int, enabled: Bool? = nil, requireAuthentication: Bool? = nil,
                 certificatePath: String? = nil, privateKeyPath: String? = nil, passwordPath: String? = nil,
                 trustProfilePath: String? = nil, automaticAddress: Bool? = nil, trustedAdministration: Bool? = nil,
-                passkeyHost: String? = nil) {
+                passkeyHost: String? = nil, proxyHostname: String? = nil) {
         self.address = address; self.port = port; self.enabled = enabled
         self.requireAuthentication = requireAuthentication; self.certificatePath = certificatePath
         self.privateKeyPath = privateKeyPath; self.passwordPath = passwordPath; self.trustProfilePath = trustProfilePath
         self.automaticAddress = automaticAddress; self.trustedAdministration = trustedAdministration
         self.passkeyHost = passkeyHost?.lowercased()
+        self.proxyHostname = proxyHostname?.lowercased()
     }
 
     public func validate(localPort: Int) throws {
-        guard (Self.isPrivateIPv4(address) || (address == "auto" && !authenticationRequired)),
-              (1024...65535).contains(port), port != localPort else {
-            throw PlatformError.invalid("Phone access needs a private LAN IPv4 address and a separate port.")
+        guard (Self.isPrivateIPv4(address) || (address == "auto" && !authenticationRequired)) else {
+            throw PlatformError.invalid("Enter a private IPv4 address for the Mac, or leave it blank for Automatic. Use HTTPS hostname for a domain.")
+        }
+        guard (1024...65535).contains(port), port != localPort else {
+            throw PlatformError.invalid("Choose a network port from 1024 to 65535 that differs from the Mac’s local port.")
         }
         let paths = [certificatePath, privateKeyPath, passwordPath, trustProfilePath].compactMap { $0 }
         guard paths.allSatisfy({
@@ -123,6 +127,14 @@ public struct PhoneAccessConfiguration: Codable, Sendable {
         }
         if let passkeyHost, !Self.isPasskeyHostname(passkeyHost) {
             throw PlatformError.invalid("Use a DNS hostname in the HTTPS certificate for passkeys.")
+        }
+        if let proxyHostname {
+            guard Self.isPasskeyHostname(proxyHostname) else {
+                throw PlatformError.invalid("Enter a DNS hostname, such as highlighter.example.com.")
+            }
+            guard address == "auto", !authenticationRequired else {
+                throw PlatformError.invalid("Use Automatic IP and a trusted network mode to add an HTTPS proxy on this Mac. The hostname itself will require sign-in.")
+            }
         }
     }
 
@@ -142,11 +154,13 @@ public struct NetworkAccessOptions: Codable, Sendable, Equatable {
     public var address: String?
     public var requireAuthentication: Bool
     public var trustedAdministration: Bool?
+    public var proxyHostname: String?
 
     public init(enabled: Bool, port: Int = 8798, address: String? = nil, requireAuthentication: Bool = false,
-                trustedAdministration: Bool? = nil) {
+                trustedAdministration: Bool? = nil, proxyHostname: String? = nil) {
         self.enabled = enabled; self.port = port; self.address = address
         self.requireAuthentication = requireAuthentication; self.trustedAdministration = trustedAdministration
+        self.proxyHostname = proxyHostname
     }
 }
 
@@ -257,7 +271,7 @@ public struct LibrarySnapshot: Codable, Sendable {
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
 public enum HighlighterVersion {
-    public static let current = "1.0.7"
+    public static let current = "1.0.8"
 }
 
 public struct ServerStatus: Codable, Sendable {

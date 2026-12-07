@@ -1,0 +1,90 @@
+.playback-details {
+  container: playback-details / inline-size;
+  margin-block-start: 16px;
+  min-width: 0;
+}
+.playback-details-grid, .playback-details-column {
+  display: grid;
+  align-items: start;
+  min-width: 0;
+  gap: 12px;
+}
+@container playback-details (min-width: 680px) {
+  .playback-details-grid { grid-template-columns: minmax(0, 1.65fr) minmax(265px, 1fr); }
+}
+.playback-panel, .playback-file {
+  min-width: 0;
+  background: var(--colors-background);
+  border: 1px solid var(--colors-border);
+  border-radius: var(--radii-medium);
+}
+.playback-panel-heading, .playback-file summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 13px;
+}
+.playback-panel-heading h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-size: .95rem;
+  line-height: 1.35;
+  text-transform: none;
+}
+.playback-panel-heading h3 svg, .playback-file summary svg:first-child { color: var(--colors-secondary-text); }
+.playback-panel-count { color: var(--colors-secondary-text); font-size: .78rem; }
+.playback-panel-body { padding: 0 13px 13px; min-width: 0; }
+.playback-panel-body > :first-child { margin-block-start: 0; }
+.playback-file summary { justify-content: flex-start; cursor: pointer; list-style: none; font-size: .88rem; font-weight: 650; }
+.playback-file summary::-webkit-details-marker { display: none; }
+.playback-file summary svg:last-child { margin-inline-start: auto; transition: transform var(--durations-fast) ease; }
+.playback-file[open] summary svg:last-child { transform: rotate(180deg); }
+.playback-file code { display: block; padding: 0 13px 13px; overflow-wrap: anywhere; color: var(--colors-secondary-text); }
+.playback-chapters { list-style: none; margin: 0; padding: 0; }
+.playback-chapters > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--colors-border);
+  padding: 10px 13px;
+  min-width: 0;
+}
+.playback-chapter-time {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 58px; padding-inline: 7px; min-height: 36px;
+  font-variant-numeric: tabular-nums;
+}
+.playback-chapter-heading { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.playback-chapter-heading strong { font-size: .88rem; line-height: 1.3; }
+.playback-chapter-heading small, .playback-spec dt { color: var(--colors-secondary-text); font-size: .76rem; }
+.playback-chapter-events { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.playback-chapter-events > span {
+  display: inline-flex; gap: 4px; align-items: center; padding: 2px 5px; border-radius: 4px;
+  background: var(--colors-surface); font-size: .73rem; color: var(--colors-secondary-text);
+}
+.playback-chapter-link { align-self: center; font-size: .78rem; white-space: nowrap; }
+.playback-spec {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 10px;
+  margin: 0;
+}
+.playback-spec > div { min-width: 0; padding-block: 6px; }
+.playback-spec dd { margin: 3px 0 0; font-size: .9rem; font-weight: 650; overflow-wrap: anywhere; }
+.playback-recording-file { overflow-wrap: anywhere; color: var(--colors-secondary-text); font-size: .78rem; margin: 10px 0 0; }
+.playback-details .playback-support :is(.match-review, .reel-evidence, .reel-tools, .daily-history) {
+  border: 0; border-radius: 0; margin: 0; padding: 10px 0; border-top: 1px solid var(--colors-border); background: transparent;
+}
+.playback-details .playback-support > :last-child { padding-bottom: 0; }
+.playback-details .playback-support select { max-width: 100%; }
+.playback-details .playback-support .reel-tools-body { padding-inline: 0; }
+.viewer .playback-details { padding: 0 14px 14px; }
+.viewer .video-player { margin-top: 0; }
+.viewer .playback-panel-heading .recording-actions { display: flex; align-items: center; gap: 5px; }
+@container playback-details (max-width: 300px) {
+  .playback-chapters > li { grid-template-columns: auto minmax(0, 1fr); gap: 6px 9px; }
+  .playback-chapter-link { grid-column: 2; justify-self: start; }
+}

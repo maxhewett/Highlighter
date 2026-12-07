@@ -190,7 +190,7 @@ private actor NetworkListener {
             port: previous?.port ?? (configuration.port == 8798 ? 8799 : 8798),
             address: fixedAddress ? previous?.address : nil,
             requireAuthentication: previous?.authenticationRequired ?? false,
-            trustedAdministration: previous?.trustedAdministration)
+            trustedAdministration: previous?.trustedAdministration, proxyHostname: previous?.proxyHostname)
     }
 
     nonisolated var control: NetworkAccessControl {
@@ -204,7 +204,7 @@ private actor NetworkListener {
 
     func status() -> NetworkAccessStatus {
         NetworkAccessStatus(settings: settings, urls: urls, httpsAvailable: httpsAvailable, problem: problem,
-                            applying: pending != nil, passkeyURL: passkeyURL(in: urls, port: settings.port))
+                            applying: pending != nil, passkeyURL: passkeyURL(in: urls))
     }
 
     func start() async {
@@ -221,18 +221,21 @@ private actor NetworkListener {
         }
     }
 
-    func update(_ input: NetworkAccessOptions) throws -> NetworkAccessStatus {
+    func update(_ proposed: NetworkAccessOptions) throws -> NetworkAccessStatus {
         guard pending == nil else { throw PlatformError.invalid("Network settings are already being applied.") }
+        var input = proposed
+        let hostname = proposed.proxyHostname?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        input.proxyHostname = hostname.flatMap { $0.isEmpty ? nil : $0 }
         let prepared = try access(for: input)
         let next = prepared?.urls ?? []
-        pending = Task {
+        pending = Task { [input] in
             // Let the active HTTP connection finish writing the response before rebinding its listener.
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             await apply(input, prepared: prepared)
         }
         return NetworkAccessStatus(settings: input, urls: next, httpsAvailable: httpsAvailable, applying: true,
-                                   passkeyURL: passkeyURL(in: next, port: input.port))
+                                   passkeyURL: passkeyURL(in: next))
     }
 
     private func apply(_ input: NetworkAccessOptions, prepared: (listener: PhoneAccess, urls: [String])?) async {
@@ -268,7 +271,7 @@ private actor NetworkListener {
             requireAuthentication: input.requireAuthentication, certificatePath: legacy?.certificatePath,
             privateKeyPath: legacy?.privateKeyPath, passwordPath: legacy?.passwordPath,
             trustProfilePath: legacy?.trustProfilePath, trustedAdministration: input.trustedAdministration,
-            passkeyHost: legacy?.passkeyHost)
+            passkeyHost: legacy?.passkeyHost, proxyHostname: input.proxyHostname)
         try settings.validate(localPort: configuration.port)
         let addresses = address == "auto" ? Self.networkAddresses() : [address]
         guard !addresses.isEmpty else {
@@ -276,14 +279,18 @@ private actor NetworkListener {
         }
         let scheme = input.requireAuthentication ? "https" : "http"
         let preferred = input.requireAuthentication ? [legacy?.passkeyHost].compactMap { $0 } : []
+        let directURLs = (preferred + addresses).map { "\(scheme)://\($0):\(input.port)" }
+        let proxyURL = settings.proxyHostname.map { "https://\($0)" }
         return (try PhoneAccess(settings: settings, webRoot: configuration.webRoot, addresses: addresses),
-                (preferred + addresses).map { "\(scheme)://\($0):\(input.port)" })
+                [proxyURL].compactMap { $0 } + directURLs)
     }
 
-    private func passkeyURL(in urls: [String], port: Int) -> String? {
-        guard let host = configuration.phoneAccess?.passkeyHost else { return nil }
-        let url = "https://\(host):\(port)"
-        return urls.contains(url) ? url : nil
+    private func passkeyURL(in urls: [String]) -> String? {
+        let direct = configuration.phoneAccess?.passkeyHost
+        return urls.first { url in
+            guard url.hasPrefix("https://"), let host = URL(string: url)?.host else { return false }
+            return URL(string: url)?.port == nil || host == direct
+        }
     }
 
     private static func networkAddresses() -> [String] {

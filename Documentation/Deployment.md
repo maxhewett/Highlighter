@@ -26,6 +26,8 @@ Open **Settings → Network access** and copy an address shown there. The menu b
 
 **Trusted network · full access** provides the same settings from any device that can reach the listener from a private network. Choose **Trusted network · limited settings** to restrict administration. Automatic address selection exposes the Mac's private IPv4 interfaces. Leave the main listener's `host` set to `127.0.0.1` and use a separate port for network access. Network changes apply from the WebUI.
 
+For a hostname served through Cloudflare Tunnel or a reverse proxy on the host Mac, keep the local IPv4 field on **Automatic** and enter the domain under **HTTPS hostname**. Configure the proxy to use `http://127.0.0.1:8798` (or the configured network port), preserve the public Host header, and set `X-Forwarded-Proto: https` when it terminates HTTPS. Use the proxy's trusted HTTPS certificate on that domain. The hostname requires a Highlighter session independently of the LAN access mode. Open **Network Access → Manage Passkey Accounts** on the Mac to create invitations for that hostname.
+
 For HTTPS with an access code, first prepare the certificate, private key and access code for the server's private IPv4 address:
 
 ```sh

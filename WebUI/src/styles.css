@@ -297,12 +297,7 @@ summary::-webkit-details-marker { display: none; }
 body:has(.viewer[open]) { overflow: hidden; }
 .viewer header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 15px; }
 .viewer h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
-.viewer-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 15px; color: var(--colors-secondary-text); }
-.viewer-meta > div { display: flex; align-items: center; gap: 6px; }
-.recording-details { padding: 12px 15px; border-top: 1px solid var(--colors-border); }
-.recording-details p, .compatibility { color: var(--colors-secondary-text); overflow-wrap: anywhere; }
-.recording-details summary + p { margin-top: 9px; }
-.compatibility { margin: 0; padding: 10px 15px; }
+.compatibility { margin: 0; padding: 10px 15px; color: var(--colors-secondary-text); }
 
 @media (max-width: 900px) {
   .header-inner { gap: 9px; }

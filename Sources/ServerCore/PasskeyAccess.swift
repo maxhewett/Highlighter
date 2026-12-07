@@ -56,14 +56,14 @@ private actor PasskeyChallenges {
 }
 
 func registerPasskeys(on app: Application, phone: PhoneAccess, store: LibraryStore) {
-    guard let host = phone.settings.passkeyHost, let authority = phone.passkeyAuthority,
+    guard let host = phone.passkeyHostname, let authority = phone.passkeyAuthority,
           let sessions = phone.sessions else { return }
     let origin = "https://" + authority
     let manager = WebAuthnManager(configuration: .init(relyingPartyID: host, relyingPartyName: "Highlighter",
                                                         relyingPartyOrigin: origin))
     let challenges = PasskeyChallenges()
     let passkeys = app.grouped("phone", "passkeys")
-    app.get("phone", "enroll") { _ in PhoneAccess.signInPage(passkeys: true) }
+    app.get("phone", "enroll") { _ in PhoneAccess.signInPage(passkeys: true, accessCode: phone.hasAccessCode) }
 
     passkeys.post("sign-in", "options") { _ async throws -> PasskeyOptions<PublicKeyCredentialRequestOptions> in
         let options = manager.beginAuthentication(timeout: .seconds(90), userVerification: .required)

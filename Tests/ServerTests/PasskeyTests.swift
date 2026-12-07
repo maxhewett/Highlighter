@@ -20,6 +20,72 @@ private struct SignedReply<Credential: Encodable>: Encodable {
     let credential: Credential
 }
 
+@Test func proxiedHostnameRequiresHttpsAndSignInWhileRoutedLANStillWorks() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let code = root.appendingPathComponent("recovery")
+    try Data("synthetic-test-owner-recovery-code".utf8).write(to: code)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: code.path)
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let host = "highlighter.example.test"
+    let settings = PhoneAccessConfiguration(address: "auto", port: 8798, passwordPath: code.path, proxyHostname: host)
+    try settings.validate(localPort: config.port)
+    let phone = try PhoneAccess(settings: settings, webRoot: config.webRoot, addresses: ["192.168.2.8"])
+    let app = try await Application.make(.testing)
+
+    func send(_ method: HTTPMethod, _ path: String, _ headers: HTTPHeaders, peer: String = "127.0.0.1",
+              body: String? = nil) async throws -> Response {
+        let request = Request(application: app, method: method, url: URI(string: path), headers: headers,
+            collectedBody: body.map { ByteBuffer(string: $0) },
+            remoteAddress: try .init(ipAddress: peer, port: 51900), on: app.eventLoopGroup.next())
+        return try await app.responder.respond(to: request).get()
+    }
+
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, phone: phone)
+        try await app.asyncBoot()
+        let origin = "https://\(host)"
+        var headers: HTTPHeaders = ["Host": host, "X-Forwarded-Proto": "https"]
+        let page = try await send(.GET, "/", headers)
+        #expect(page.status == .ok)
+        #expect(page.body.string?.contains("Sign in with a passkey") == true)
+        #expect(page.headers.first(name: .cacheControl) == "private, no-store")
+        #expect(try await send(.GET, "/api/v1/library", headers).status == .unauthorized)
+        #expect(try await send(.GET, "/api/v1/library", ["Host": host]).status == .forbidden)
+        #expect(try await send(.GET, "/", headers, peer: "192.168.1.50").status == .forbidden)
+        let lanHeaders: HTTPHeaders = ["Host": "192.168.2.8:8798"]
+        #expect(try await send(.GET, "/api/v1/library", lanHeaders).status == .forbidden)
+        #expect(try await send(.GET, "/api/v1/library", lanHeaders, peer: "10.1.2.3").status == .ok)
+
+        headers.replaceOrAdd(name: .origin, value: "https://other.example.test")
+        headers.replaceOrAdd(name: .contentType, value: "application/json")
+        let options = "/phone/passkeys/sign-in/options"
+        #expect(try await send(.POST, options, headers, body: "{}").status == .forbidden)
+        headers.replaceOrAdd(name: .origin, value: origin)
+        let challenge = try await send(.POST, options, headers, body: "{}")
+        #expect(challenge.status == .ok)
+        #expect(try challenge.content.decode(Ceremony<PublicKeyCredentialRequestOptions>.self).options.relyingPartyID == host)
+        let login = try await send(.POST, "/phone/sign-in", headers, body: #"{"password":"synthetic-test-owner-recovery-code"}"#)
+        #expect(login.status == .seeOther)
+        let cookie = try #require(login.cookies["__Host-highlighter"])
+        #expect(cookie.isSecure && cookie.isHTTPOnly)
+        headers.replaceOrAdd(name: .cookie, value: "__Host-highlighter=\(cookie.string)")
+        #expect(try await send(.GET, "/api/v1/library", headers).status == .ok)
+        #expect(try await send(.GET, "/api/v1/access/accounts", headers).status == .notFound)
+        let changes = #"{"stabilitySeconds":20,"scanIntervalSeconds":60,"automaticHighlights":false}"#
+        #expect(try await send(.PUT, "/api/v1/settings/folder-processing", headers, body: changes).status == .ok)
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
 @Test func passkeyInviteAndSignInVerifyTheHostRoleAndRevocation() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, Download, Film, Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Download, Film, ListVideo, Play, Plus } from 'lucide-react';
 import { ReelProcessing } from './ReelProcessing';
-import { VideoPlayer } from './VideoPlayer';
+import { PlaybackEventIcon, VideoPlayer } from './VideoPlayer';
+import { PlaybackDetails, PlaybackFile, PlaybackPanel } from './PlaybackDetails';
 import { playbackTimeline } from './playback-events';
 import { DiscordReelButton } from './Publishing';
 import { StreakBadges } from './HighlightBadges';
@@ -159,17 +160,12 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
         <div className="reels-preview-heading">
           <div><h2>{reelTitle(selected)}</h2>
             {savedSettings && <p>{reelTitle(selected) !== defaultTitle(savedSettings) && `${sessionLabel(savedSettings)} · `}
-              {savedSettings.dateBasis === 'recorded' ? 'Recorded dates' : 'Import dates'} · {savedSettings.timeZone}</p>}
-            {visibleReport && <p>{duration(visibleReport.artifact.duration)} · {visibleReport.artifact.height}p · {bytes(visibleReport.artifact.fileSize)} · {visibleReport.plan.clips.length} {visibleReport.plan.clips.length === 1 ? 'clip' : 'clips'}</p>}</div>
+              {savedSettings.dateBasis === 'recorded' ? 'Recorded dates' : 'Import dates'} · {savedSettings.timeZone}</p>}</div>
           <span className={`reels-state ${selected.state}`}>{stateNames[selected.state]}</span>
         </div>
         {reportError && <p className="error" role="alert">{reportError}</p>}
         <div className="reels-preview-actions">
-          {visibleReport && <>
-            <a className="primary-button" href={montageURL(visibleReport.jobID, true)}><Download size={16}/> Download MP4</a>
-            <DiscordReelButton key={visibleReport.jobID} reelID={visibleReport.jobID}/>
-          </>}
-          {savedSettings && <button type="button" className="secondary-button"
+          {!visibleReport && savedSettings && <button type="button" className="secondary-button"
             onClick={() => begin(savedSettings)}>Use these settings</button>}
           {(selected.state === 'queued' || selected.state === 'running') &&
             <button className="secondary-button" type="button" disabled={busy}
@@ -178,7 +174,7 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
             <button className="primary-button" type="button" disabled={busy}
               onClick={() => void invoke(`jobs/${selected.id}/retry`)}>{selected.renderReady ? 'Retry save' : 'Retry build'}</button>}
         </div>
-        {visibleReport ? <ReelPlayback report={visibleReport}/>
+        {visibleReport ? <ReelPlayback report={visibleReport} reuse={savedSettings ? () => begin(savedSettings) : undefined}/>
           : selected.state === 'completed' && !reportError ? <p role="status">Opening reel…</p>
           : selected.state === 'running' ? <ReelProcessing job={selected}/>
           : selected.state === 'queued' ? <p role="status">Waiting for the media worker.</p>
@@ -188,25 +184,70 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, refresh}: 
   </div>;
 }
 
-function ReelPlayback({report}: {report: MontageReport}) {
+function ReelPlayback({report, reuse}: {report: MontageReport; reuse?: () => void}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const pending = useRef<number | null>(null);
   const {request: options, clips} = report.plan;
-  const edited = playbackTimeline(clips, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
-  return <>
-    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)} markers={edited.markers}/>
-    {report.artifact.savedPath && <details className="clip-saved-path"><summary>Saved file</summary><code>{report.artifact.savedPath}</code></details>}
-    <details className="reel-evidence">
-      <summary>Source clips · {report.plan.clips.length}</summary>
-      <ul>{report.plan.clips.map((clip, index) => <li key={index}>
-        <div><a href={`#highlights?recording=${encodeURIComponent(clip.recordingID)}`}>
-          {clip.caption?.story?.title ?? clip.recordingTitle}</a>
-          <small>{duration(clip.start)}–{duration(clip.end)} in original{clip.caption?.story && ` · ${clip.recordingTitle}`}</small>
-          {clip.streak && <StreakBadges streak={clip.streak}/>}
-          {clip.caption?.cashoutSequence?.teamStealCall !== undefined && <small>Includes the earlier team steal</small>}</div>
-        {clip.caption && <span className="reel-cue-status">{cueNames[clip.caption.kind]}
-          {!clip.caption.story && clip.caption.player && ` · ${clip.caption.perspective === 'spectator' ? 'Spectating ' : ''}${clip.caption.player}`}</span>}
-      </li>)}</ul>
-    </details>
-  </>;
+  const withActivity = clips.map(clip => ({
+    ...clip,
+    activity: clip.activity ?? (clip.caption ? [{time: clip.caption.timestamp, kind: clip.caption.kind}] : []),
+  }));
+  const edited = playbackTimeline(withActivity, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
+  const {artifact} = report;
+
+  function jump(second: number) {
+    if (video.current && video.current.readyState >= 1) video.current.currentTime = second;
+    else pending.current = second;
+    video.current?.scrollIntoView({block: 'nearest'});
+  }
+
+  return <div className="reels-playback">
+    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)} videoRef={video}
+      markers={edited.markers} playStarts={edited.starts} onLoadedMetadata={event => {
+        if (pending.current === null) return;
+        event.currentTarget.currentTime = pending.current;
+        pending.current = null;
+      }}/>
+    <PlaybackDetails sidebar={<>
+      <PlaybackPanel title="Export" icon={<Download size={16}/>}>
+        <div className="playback-panel-body">
+          <dl className="playback-spec">
+            <div><dt>Length</dt><dd>{duration(artifact.duration)}</dd></div>
+            <div><dt>Video</dt><dd>{artifact.height}p</dd></div>
+            <div><dt>File size</dt><dd>{bytes(artifact.fileSize)}</dd></div>
+          </dl>
+          <div className="reels-export-actions">
+            <a className="primary-button" href={montageURL(report.jobID, true)}><Download size={16}/> Download MP4</a>
+            <DiscordReelButton reelID={report.jobID}/>
+            {reuse && <button type="button" className="text-button" onClick={reuse}>Use these settings</button>}
+          </div>
+        </div>
+      </PlaybackPanel>
+      {artifact.savedPath && <PlaybackFile path={artifact.savedPath}/>}
+    </>}>
+      <PlaybackPanel title="Plays in this reel" icon={<ListVideo size={17}/>}
+        aside={<span className="playback-panel-count">{clips.length} {clips.length === 1 ? 'clip' : 'clips'}</span>}>
+        <ol className="playback-chapters">{clips.map((clip, index) => {
+          const time = duration(edited.starts[index]);
+          const kinds = [...new Set(withActivity[index].activity.map(cue => cue.kind))];
+          return <li key={`${clip.recordingID}-${clip.start}-${index}`}>
+            <button type="button" className="secondary-button playback-chapter-time" onClick={() => jump(edited.starts[index])}
+              aria-label={`Jump to clip ${index + 1} at ${time}`}><Play size={13}/>{time}</button>
+            <div className="playback-chapter-heading">
+              <strong>{clip.caption?.story?.title ?? clip.recordingTitle}</strong>
+              {clip.caption?.story && <small>{clip.recordingTitle}</small>}
+              <div className="playback-chapter-events">
+                {kinds.map(kind => <span key={kind} title={cueNames[kind]} aria-label={cueNames[kind]} role="img">
+                  <PlaybackEventIcon kind={kind} size={14}/></span>)}
+                {clip.streak && <StreakBadges streak={clip.streak}/>}
+              </div>
+            </div>
+            <a className="text-button playback-chapter-link" href={`#highlights?recording=${encodeURIComponent(clip.recordingID)}`}>Source</a>
+          </li>;
+        })}</ol>
+      </PlaybackPanel>
+    </PlaybackDetails>
+  </div>;
 }
 
 function ReelBuilder({draft, change, recordings, available, busy, build}: {

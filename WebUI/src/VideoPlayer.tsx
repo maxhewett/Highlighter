@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactEventHandler, RefObject } from 'react';
-import { ChevronDown, CircleDollarSign, Crosshair, Flag, Handshake, HeartPulse, ListVideo, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, CircleDollarSign, Crosshair, Flag, Handshake, HeartPulse, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
 import { cueNames } from './api';
+import type { HUDCue } from './api';
 import type { PlaybackMarker } from './playback-events';
 import './video-player.css';
 
@@ -40,8 +41,13 @@ const markerIcons = {
   cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse,
 };
 
+export function PlaybackEventIcon({kind, size = 16}: {kind: HUDCue['kind']; size?: number}) {
+  const Icon = markerIcons[kind];
+  return <Icon className={`event-symbol ${kind}`} size={size} aria-hidden="true"/>;
+}
+
 export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts, markers,
-  showMarkersByDefault = false }: VideoPlayerProps) {
+  showMarkersByDefault = true }: VideoPlayerProps) {
   const root = useRef<HTMLDivElement>(null);
   const internalVideo = useRef<HTMLVideoElement>(null);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
@@ -250,11 +256,11 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
           {buffered.map(({start, end}) => <span className="video-player-buffer" key={start}
             style={{left: `${progress(start)}%`, width: `${progress(end) - progress(start)}%`}}/>)}
           <span className="video-player-played" style={{width: `${progress(position)}%`}}/>
-          {playStarts?.filter(second => second > 0 && second < duration).map(second =>
+          {(!showMarkers || !markers?.length) && playStarts?.filter(second => second > 0 && second < duration).map(second =>
             <span className="video-player-cut" key={second} style={{left: `${progress(second)}%`}}/>)}
         </div>
         <input type="range" aria-label="Playback position" aria-valuetext={`${timeLabel(position)} of ${timeLabel(duration)}`}
-          title={playStarts?.length ? 'Scrub video. Marks indicate play starts.' : 'Scrub video'}
+          title={showMarkers && markers?.length ? 'Scrub video or select an event above' : 'Scrub video'}
           min={0} max={duration || 1} step={0.1} value={Math.min(position, duration)} disabled={!duration}
           onChange={event => seek(event.currentTarget.valueAsNumber)}/>
       </div>
@@ -274,7 +280,7 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
         <div className="video-player-cluster video-player-tools">
           {!!markers?.length && <button className="video-player-events-toggle" type="button" aria-label="Event markers"
             aria-pressed={showMarkers} title={showMarkers ? 'Hide event markers' : 'Show event markers'}
-            onClick={() => setShowMarkers(value => !value)}><ListVideo size={19}/></button>}
+            onClick={() => setShowMarkers(value => !value)}><Crosshair size={19}/></button>}
           <button type="button" aria-label={silent ? 'Unmute' : 'Mute'} title={silent ? 'Unmute' : 'Mute'}
             onClick={toggleMute}>{silent ? <VolumeX size={19}/> : <Volume2 size={19}/>}</button>
           <input className="video-player-volume" type="range" aria-label="Volume" title="Volume"
@@ -311,7 +317,7 @@ function EventRail({markers, duration, onSeek}: {markers: PlaybackMarker[]; dura
   const [open, setOpen] = useState<string>();
   const groups = useMemo(() => {
     const buckets: PlaybackMarker[][] = [];
-    const minimum = 43 / Math.max(width, 1) * duration;
+    const minimum = 51 / Math.max(width, 1) * duration;
     for (const marker of markers.filter(item => item.time >= 0 && item.time <= duration).sort((a, b) => a.time - b.time)) {
       const last = buckets.at(-1);
       if (last && marker.time - last[0].time < minimum) last.push(marker);
@@ -355,26 +361,22 @@ function EventRail({markers, duration, onSeek}: {markers: PlaybackMarker[]; dura
       const position = `${marker.time / duration * 100}%`;
       const multiple = group.length > 1;
       const kinds = [...new Set(group.map(item => item.kind))];
+      const inset = kinds.length > 1 ? 23 : 14;
       const description = multiple ? `${group.length} events near ${timeLabel(marker.time)} · ${kinds.map(kind => cueNames[kind]).join(', ')}` : `${cueNames[marker.kind]} at ${timeLabel(marker.time)}`;
       return <div key={marker.id}>
         <button type="button" className={`video-player-event-mark ${multiple ? 'cluster' : marker.kind}`}
           aria-label={description} title={description} aria-expanded={multiple ? open === marker.id : undefined}
-          style={{left: `clamp(0px, ${position}, 100%)`}} onClick={event => {
+          style={{left: `clamp(${inset}px, ${position}, 100% - ${inset}px)`}} onClick={event => {
             if (!multiple) { choose(marker); return; }
             if (open === marker.id) setOpen(undefined);
             else { trigger.current = event.currentTarget; setOpen(marker.id); }
-          }}>{kinds.slice(0, 2).map(kind => {
-            const Icon = markerIcons[kind];
-            return <Icon key={kind} className={`event-symbol ${kind}`} size={14} aria-hidden="true"/>;
-          })}{multiple && <span className="event-marker-count" aria-hidden="true">{group.length}</span>}</button>
+          }}>{kinds.slice(0, 2).map(kind => <PlaybackEventIcon key={kind} kind={kind}/>)}
+          {multiple && <span className="event-marker-count" aria-hidden="true">{group.length}</span>}</button>
         {open === marker.id && multiple && <div ref={menu} className="video-player-event-list" role="group"
           aria-label={description} style={{left: `clamp(0px, ${position} - 90px, 100% - min(220px, 100%))`}}>
-          {group.map(item => {
-            const EventIcon = markerIcons[item.kind];
-            return <button key={item.id} type="button" onClick={() => choose(item)}>
-              <EventIcon size={15} aria-hidden="true"/>{cueNames[item.kind]}<time>{timeLabel(item.time)}</time>
-            </button>;
-          })}
+          {group.map(item => <button key={item.id} type="button" onClick={() => choose(item)}>
+            <PlaybackEventIcon kind={item.kind}/>{cueNames[item.kind]}<time>{timeLabel(item.time)}</time>
+          </button>)}
         </div>}
       </div>;
     })}
