@@ -29,12 +29,11 @@ public struct ClipOutputs: Sendable {
                 throw PlatformError.invalid("Choose a folder outside the public WebUI and the app's storage.")
             }
             try Self.requireDirectory(folder)
-            checked = ClipExportSettings(destination: .custom, customPath: folder.path)
+            checked = ClipExportSettings(destination: .custom, customPath: folder.path, presentation: settings.presentation)
         } else {
-            checked = ClipExportSettings(destination: settings.destination)
+            checked = ClipExportSettings(destination: settings.destination, presentation: settings.presentation)
         }
-        try await store.saveClipExportSettings(checked)
-        return checked
+        return try await store.saveClipExportSettings(checked)
     }
 
     private var renderCache: URL { storage.appendingPathComponent("reel-renders", isDirectory: true) }

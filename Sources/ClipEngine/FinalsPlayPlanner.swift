@@ -55,13 +55,20 @@ public enum FinalsPlayPlanner {
     public static func plan(cues: [HUDCue], in range: ScanRange, selection: HighlightSelection = .init()) -> [PlannedPlay] {
         guard range.start.isFinite, range.end.isFinite, range.end > range.start else { return [] }
         var seen = Set<UUID>()
-        let candidates = HighlightScoring.mergingRepeatedEliminationBanners(cues.filter {
+        let candidates = HighlightScoring.mergingRepeatedCombatBanners(cues.filter {
             $0.suitableForReel && $0.ocrConfidence.isFinite && (0.3...1).contains($0.ocrConfidence) &&
                 $0.firstSeen >= range.start && $0.firstSeen < range.end && seen.insert($0.id).inserted
         })
         let deaths = deathOnsets(cues, in: range)
-        let anchors = candidates.filter { wipe in
-            guard selection.events.contains(wipe.kind) else { return false }
+        let enabled = candidates.filter { selection.events.contains($0.kind) }
+        let kills = enabled.filter { $0.kind == .elimination }
+        let anchors = enabled.filter { wipe in
+            if wipe.kind == .cashoutComplete {
+                return selection.includeRoutineCashouts == true || !HighlightScoring.cashoutDefenders(near: wipe, in: kills).isEmpty
+            }
+            if wipe.kind == .cashoutSteal || wipe.kind == .stealStopped {
+                return HighlightScoring.isPersonalObjective(wipe) || !HighlightScoring.objectiveFight(near: wipe, in: kills).isEmpty
+            }
             guard wipe.kind == .teamWipe else { return true }
             return HighlightScoring.wipeEliminations(near: wipe, in: candidates).contains { elimination in
                 let start = min(elimination.firstSeen, wipe.firstSeen)
@@ -125,35 +132,28 @@ public enum FinalsPlayPlanner {
         }
         if let current { groups.append(current) }
 
-        let planned = groups.compactMap { group -> (PlannedPlay, Double)? in
+        let planned = groups.compactMap { group -> (PlannedPlay, HighlightScoring.Moment)? in
             let kills = group.cues.compactMap { cue in lifeKills[cue.id].map { (cue, $0) } }
             let streak = kills.first.map { first in
                 pace(kills.filter { $0.1.start == first.1.start }, around: cues, threshold: selection.windowSeconds)
             }
-            guard streak != nil || qualifies(group.cues, selection: selection),
-                  let play = plan(group, deaths: deaths, range: range, participation: candidates, streak: streak) else { return nil }
-            let eliminations = group.cues.filter { $0.kind == .elimination }.count
-            let rank = group.cues.reduce(0.0) { $0 + HighlightScoring.cueScore($1) } + Double(max(0, eliminations - 1)) * 1.5
-            return rank >= 0.45 ? (play, rank) : nil
+            return plan(group, deaths: deaths, range: range, participation: candidates, enabled: enabled,
+                        selection: selection, streak: streak)
         }
-        return planned.sorted {
-            if $0.1 != $1.1 { return $0.1 > $1.1 }
+        let ranked = planned.sorted {
+            if $0.1.score != $1.1.score { return $0.1.score > $1.1.score }
             return $0.0.segment.start < $1.0.segment.start
-        }.prefix(14).map(\.0).sorted { $0.segment.start < $1.segment.start }
-    }
-
-    private static func qualifies(_ cues: [HUDCue], selection: HighlightSelection) -> Bool {
-        guard selection.minimumEvents > 0 else { return false }
-        if selection.minimumEvents == 2, cues.contains(where: { cue in
-            cue.kind == .cashoutComplete && cue.cashoutSequence.map {
-                (0...selection.windowSeconds).contains(cue.firstSeen - $0.contest.end)
-            } == true
-        }) { return true }
-        guard cues.count >= selection.minimumEvents else { return false }
-        let separation = selection.minimumEvents - 1
-        return cues.indices.dropFirst(separation).contains { last in
-            cues[last].firstSeen - cues[last - separation].firstSeen <= selection.windowSeconds
         }
+        var selected = Array(ranked.filter { !$0.1.isStreakSetup }.prefix(14).map(\.0))
+        let payoffs = Set(selected.compactMap { play -> Double? in
+            guard let streak = play.segment.streak, streak.count >= max(minimumStreak, selection.minimumEvents) else { return nil }
+            return streak.lifeStart
+        })
+        let setups = ranked.filter { play, moment in
+            moment.isStreakSetup && play.segment.streak?.lifeStart.map(payoffs.contains) == true
+        }
+        selected.append(contentsOf: setups.prefix(14 - selected.count).map(\.0))
+        return selected.sorted { $0.segment.start < $1.segment.start }
     }
 
     private static func qualifyingLifeKills(in cues: [HUDCue], deaths: [Double], minimum: Int) -> [UUID: LifeKill] {
@@ -208,8 +208,8 @@ public enum FinalsPlayPlanner {
                           killNumbers: kills.map { $0.1.number }, lifeStart: kills.first?.1.start)
     }
 
-    private static func plan(_ group: Group, deaths: [Double], range: ScanRange, participation: [HUDCue],
-                             streak: ReelStreak?) -> PlannedPlay? {
+    private static func plan(_ group: Group, deaths: [Double], range: ScanRange, participation: [HUDCue], enabled: [HUDCue],
+                             selection: HighlightSelection, streak: ReelStreak?) -> (PlannedPlay, HighlightScoring.Moment)? {
         guard let first = group.cues.first, let last = group.cues.last else { return nil }
         let objective = group.cues.contains { $0.kind.isObjective }
         let lead = objective ? 12.0 : 7.0
@@ -233,17 +233,29 @@ public enum FinalsPlayPlanner {
 
         let end = min(cap.time, max(minimumEnd, terminalDeath.map { $0 + 1.1 } ?? naturalEnd))
         guard end - start >= min(0.25, range.duration), last.firstSeen < end else { return nil }
+        let anchors = Set(group.cues.map(\.id))
+        let activity = enabled.filter { cue in
+            cue.firstSeen >= start && cue.firstSeen < end && (anchors.contains(cue.id) || (
+                cue.kind == .cashoutComplete && group.cues.contains {
+                    $0.kind == .stealStopped && (0...2).contains(cue.firstSeen - $0.firstSeen)
+                }
+            ))
+        }
+        let visible = participation.filter { $0.firstSeen >= start && $0.firstSeen < end }
+        guard let moment = HighlightScoring.moment(in: activity, selection: selection, streak: streak, participation: visible),
+              moment.story.requiredWindow.map({ $0.start >= start && $0.end <= end }) ?? true else { return nil }
         let reason = cap.time <= end ? cap.reason : .activityGap
-        let segment = ReelSegment(start: start, end: end, cues: group.cues.map(\.id),
-                                  caption: HighlightScoring.caption(for: group.cues, from: start, to: end, participation: participation),
-                                  endReason: reason, activity: group.cues.map(ReelActivityCue.init), streak: streak)
+        let segment = ReelSegment(start: start, end: end, cues: activity.map(\.id),
+                                  caption: HighlightScoring.caption(for: activity, from: start, to: end,
+                                                                   participation: visible, moment: moment),
+                                  endReason: reason, activity: activity.map(ReelActivityCue.init), streak: streak)
         let windowStart = max(minimumEnd, endOfAction + (objective ? 5.0 : 3.0))
         let windowEnd = min(cap.time, endOfAction + (objective ? 10.0 : 8.0))
         let window = reason == .activityGap && windowEnd - windowStart >= 0.8
             ? ScanRange(start: windowStart, end: windowEnd) : nil
         let earliestLead = max(range.start, group.left?.time ?? range.start, start - 4, (window?.end ?? end) - maximumPlayDuration)
         let leadWindow = start - earliestLead >= 0.8 ? ScanRange(start: earliestLead, end: min(first.firstSeen, start + 1.25)) : nil
-        return PlannedPlay(segment: segment, audioLeadWindow: leadWindow, audioCutWindow: window)
+        return (PlannedPlay(segment: segment, audioLeadWindow: leadWindow, audioCutWindow: window), moment)
     }
 
     private static func visibleEnd(_ cue: HUDCue) -> Double {

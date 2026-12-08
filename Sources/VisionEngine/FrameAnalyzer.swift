@@ -151,7 +151,8 @@ public enum FrameAnalyzer {
                         if gameplay {
                             if region.id == TheFinalsHUDTracker.spectatedPlayer,
                                !TheFinalsHUDTracker.isSpectatorFooter(reading[TheFinalsHUDTracker.spectator]) { continue }
-                            if region.id == TheFinalsHUDTracker.activePlayer, sampled.isMultiple(of: 2) { continue }
+                            if region.id == TheFinalsHUDTracker.activePlayer, sampled.isMultiple(of: 2),
+                               timestamp - lastElimination > 0.7 { continue }
                             if region.id == TheFinalsHUDTracker.scoreboard, sampled.isMultiple(of: 2), !followBanner {
                                 let banner = reading[TheFinalsHUDTracker.center].flatMap { TheFinalsHUDTracker.centerKind($0.text) }
                                 if banner?.isObjective != true { continue }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, ClipboardList, Link2, Play, Search } from 'lucide-react';
-import { cueNames, duration, request } from './api';
+import { cueNames, duration, request, signedRankScore } from './api';
 import type { HUDCue, MatchSource, Recording, ReelReport } from './api';
 import { lookupChoices, PlayerLookupField } from './PlayerLookupField';
 import './match-review.css';
@@ -13,7 +13,7 @@ type MatchStats = {
 type Match = {
   source: MatchSource; providerID?: string; providerMatchID?: string; url?: string; embarkID: string;
   map?: string; mode?: string; startedAt?: string; endedAt?: string; placement?: number;
-  stats: MatchStats; recordedByPlayer?: boolean;
+  stats: MatchStats; recordedByPlayer?: boolean; rankedScoreDelta?: number;
 };
 type Timing = {overlapSeconds: number; assumedCaptureEdge: 'start' | 'end'};
 type Candidate = {match: Match; timing?: Timing};
@@ -122,6 +122,7 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
         </div>
         <dl className="match-stat-list">
           {linked.placement !== undefined && <div><dt>Placement</dt><dd>{linked.placement}</dd></div>}
+          {linked.rankedScoreDelta !== undefined && <div><dt>Match RS change</dt><dd>{signedRankScore(linked.rankedScoreDelta)}</dd></div>}
           {statsFields.map(([key, name]) => linked.stats[key] !== undefined &&
             <div key={key}><dt>{name}</dt><dd>{linked.stats[key]}</dd></div>)}
         </dl>
@@ -160,6 +161,7 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
           {candidates.length ? <ul>{candidates.map(({match, timing}) => <li key={match.providerMatchID ?? match.providerID}>
             <div><strong>{[match.map, match.mode].filter(Boolean).join(' · ') || 'Match'}</strong>
               <small>{match.embarkID} · {localTime(match.startedAt)}</small>
+              {match.rankedScoreDelta !== undefined && <small>{signedRankScore(match.rankedScoreDelta)} this match</small>}
               {timing && timing.overlapSeconds > 0 && <small>{duration(timing.overlapSeconds)} overlap if file date is the capture {timing.assumedCaptureEdge}</small>}</div>
             <button type="button" className="secondary-button" disabled={busy} onClick={() => void change(() => link(match))}>Link match</button>
           </li>)}</ul> : <p>No recent matches were available for this player.</p>}

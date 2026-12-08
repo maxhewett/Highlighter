@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { request } from './api';
-import type { ArenyzeSettings, FinalsRoster } from './api';
+import type { ArenyzeSettings, FinalsContextSettings, FinalsRoster } from './api';
 
 export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
   return <section className="settings-panel finals-integrations">
@@ -12,9 +12,56 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
     </div>
     {canManage && <RosterSettings/>}
     <ProviderKeySettings name="finals.id" route="settings/finals-id" keyURL="https://finals.id/account/api" canManage={canManage} check/>
+    {canManage && <AutomaticFinalsContext/>}
     <ProviderKeySettings name="Arenyze" route="settings/arenyze" keyURL="https://docs.arenyze.com/authentication" canManage={canManage}/>
     {!canManage && <p>Use a full-access Highlighter address to manage players and API keys.</p>}
   </section>;
+}
+
+function AutomaticFinalsContext() {
+  const route = 'settings/finals-id/automatic-context';
+  const [automatic, setAutomatic] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
+
+  useEffect(() => {
+    const abort = new AbortController();
+    request<FinalsContextSettings>(route, 'GET', undefined, abort.signal)
+      .then(settings => setAutomatic(settings.automatic))
+      .catch(reason => { if (!abort.signal.aborted) setFeedback({message: String(reason), error: true}); });
+    return () => abort.abort();
+  }, []);
+
+  async function save() {
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const saved = await request<FinalsContextSettings>(route, 'PUT', {automatic});
+      setAutomatic(saved.automatic);
+      setFeedback({message: 'Saved for new highlights and re-edits.'});
+    } catch (reason) {
+      setFeedback({message: String(reason), error: true});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <h3>Ranked context in highlights</h3>
+    <p>Use your finals.id key and saved Embark IDs to look up the player’s rank. Highlighter adds match RS changes and opponent comparisons when it can verify the match and the opponent.</p>
+    {automatic !== undefined && <form className="clip-destination-form" onSubmit={event => {
+      event.preventDefault(); void save();
+    }}>
+      <label className="highlight-event-option">
+        <input type="checkbox" checked={automatic} disabled={busy} onChange={event => {
+          setAutomatic(event.target.checked);
+          setFeedback(undefined);
+        }}/>Look up ranked context automatically
+      </label>
+      <div><button className="primary-button" type="submit" disabled={busy}>Save ranked context settings</button></div>
+    </form>}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'media-error' : undefined}>{feedback.message}</p>}
+  </>;
 }
 
 function ProviderKeySettings({name, route, keyURL, canManage, check = false}: {

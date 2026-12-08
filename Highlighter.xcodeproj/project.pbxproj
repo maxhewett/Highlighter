@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		086ED58265167B8E5797897B /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = C888F09CAEC5FA341DFEB3D7 /* Sparkle */; };
 		023F8F99CF3BA6004EEEAF14 /* Sources/StorageEngine/LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D81134F4224A28D69E51BC0 /* Sources/StorageEngine/LibraryStore.swift */; };
 		0523CE7C2FBDBF686C102842 /* Sources/VideoEngine/VideoProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210CC4283E8EAEC5784E3702 /* Sources/VideoEngine/VideoProcessor.swift */; };
 		073F2C4D8533C3234C06A8E7 /* MediaEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767120AEAC9081E9ED17253B /* MediaEngine.framework */; };
@@ -648,6 +649,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DC4AC2108AC9EE255D0BE2D9 /* SharedModels.framework in Frameworks */,
+				086ED58265167B8E5797897B /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1072,6 +1074,7 @@
 			buildPhases = (
 				444F0BFB2FF7AF1FFCC20BF0 /* Sources */,
 				7308F9A4A215FF6D0060AEFF /* Frameworks */,
+				1670D03149D357405412E6C7 /* Build WebUI for Archive */,
 				CBFD25C895325A23EA903750 /* Resources */,
 				3A044DD93814029CBCE9C648 /* Embed Server */,
 			);
@@ -1083,6 +1086,7 @@
 			);
 			name = Highlighter;
 			packageProductDependencies = (
+				C888F09CAEC5FA341DFEB3D7 /* Sparkle */,
 			);
 			productName = Highlighter;
 			productReference = B6DABE8A60136DDEF5634983 /* Highlighter.app */;
@@ -1370,6 +1374,7 @@
 				BCA0B3A33541CF0426216DAA /* XCRemoteSwiftPackageReference "swift-nio-ssl" */,
 				B502049CB25DA2B49D392F5D,
 				F9C62A19E3EE390418B5E16F,
+				C6DA1B2433073F83FF5C5BF4 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			productRefGroup = 1E78B559816E575FC0BDB29C /* Products */;
 			projectDirPath = "";
@@ -1408,6 +1413,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		1670D03149D357405412E6C7 /* Build WebUI for Archive */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Build WebUI for Archive";
+			outputPaths = ("$(SRCROOT)/WebUI/dist");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nif [ \"$ACTION\" = install ]; then\n  export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\n  cd \"$SRCROOT/WebUI\"\n  pnpm --store-dir \"$SRCROOT/.build/pnpm-store\" --config.update-check=false install --frozen-lockfile\n  pnpm build\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		0F08E9A4239810717FB30F34 /* Sources */ = {
@@ -2091,13 +2110,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = FHXMYC956U;
-				MARKETING_VERSION = 1.0.9;
+				MARKETING_VERSION = 1.0.10;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = com.maxhewett.highlighter;
 				PRODUCT_NAME = Highlighter;
 				SDKROOT = macosx;
@@ -2225,13 +2245,16 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = FHXMYC956U;
-				MARKETING_VERSION = 1.0.9;
+				MARKETING_VERSION = 1.0.10;
 				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = com.maxhewett.highlighter;
 				PRODUCT_NAME = Highlighter;
 				SDKROOT = macosx;
@@ -2598,9 +2621,19 @@
 		};
 		B502049CB25DA2B49D392F5D /* swift-webauthn */ = { isa = "XCRemoteSwiftPackageReference"; repositoryURL = "https://github.com/swift-server/swift-webauthn.git"; requirement = { kind = "exactVersion"; version = "1.0.0-beta.4"; }; };
 		F9C62A19E3EE390418B5E16F /* swift-cbor */ = { isa = "XCRemoteSwiftPackageReference"; repositoryURL = "https://github.com/brokenhandsio/swift-cbor.git"; requirement = { kind = "upToNextMajorVersion"; minimumVersion = "1.0.0-rc.1"; }; };
+		C6DA1B2433073F83FF5C5BF4 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {kind = exactVersion; version = 2.10.1; };
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		C888F09CAEC5FA341DFEB3D7 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C6DA1B2433073F83FF5C5BF4 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
 		066E5831FBAAA7825BEA78A4 /* VaporTesting */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 50C373F058013DA9B2AE702A /* XCRemoteSwiftPackageReference "vapor" */;

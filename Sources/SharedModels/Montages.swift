@@ -156,10 +156,12 @@ public struct MontageClip: Codable, Sendable, Equatable {
 public struct DailyMontagePlan: Codable, Sendable, Equatable {
     public let request: DailyMontageRequest
     public let clips: [MontageClip]
+    public let presentation: ReelPresentation?
 
-    public init(request: DailyMontageRequest, clips: [MontageClip]) {
+    public init(request: DailyMontageRequest, clips: [MontageClip], presentation: ReelPresentation? = nil) {
         self.request = request
         self.clips = clips
+        self.presentation = presentation
     }
 }
 

@@ -20,6 +20,31 @@ Edit the full configuration before starting. Use absolute storage, WebUI and wat
 
 The server defaults to http://127.0.0.1:8797. A storage lock gives each library directory a single running server.
 
+## ShipHook and Sparkle updates
+
+Install the first Sparkle-enabled Highlighter release from GitHub. The **Check for Updates…** menu item uses the same HTTPS feed as the background checks. Installing an update restarts the menu bar app and the server it owns. For a headless launchd installation, continue replacing the server executable and WebUI together.
+
+Set up an Xcode Archive project in ShipHook with the following values. Node and pnpm must be on the build Mac's path. The Highlighter archive phase installs the locked WebUI dependencies and builds the assets.
+
+| ShipHook field | Value |
+|---|---|
+| Repository branch and feed branch | `maxhewett/Highlighter`, with both branches set to `main` |
+| Release mode | Automated, with release version checks enabled |
+| Build | `Highlighter.xcodeproj`, scheme `Highlighter`, configuration `Release` |
+| Archive path | `<checkout>/.shiphook/Highlighter.xcarchive` |
+| Artifact path | `<checkout>/.shiphook/Highlighter.xcarchive/Products/Applications/Highlighter.app` |
+| Appcast | `https://maxhewett.github.io/Highlighter/appcast.xml` |
+| Publish command | `/bin/bash Scripts/shiphook-publish.sh` from the checkout root |
+| Signing and notarization | Manual signing with a Developer ID Application identity for `com.maxhewett.highlighter` and a notarization profile in the build user's Keychain |
+
+Leave the optional bundle ID override empty. Use ShipHook's Sparkle publishing mode with an authenticated GitHub CLI on the build Mac.
+
+The production Highlighter app embeds the same Sparkle public key as ShipHook and AirPrint Relay. The publish command uses the build user's `ed25519` Keychain account and checks that Sparkle can sign the update ZIP. ShipHook can set `SPARKLE_GENERATE_APPCAST` to the runner's trusted appcast generator. If you move the runner to another Mac, provision the same key using Sparkle's key transfer workflow. [Sparkle signing and key management](https://sparkle-project.org/documentation/#3-securing-updates)
+
+ShipHook publishes the ZIP to GitHub Releases and commits `docs/appcast.xml` and the release notes to the repository. Enable GitHub Pages from `main` and `/docs` to serve the feed. Advance `MARKETING_VERSION` and the numeric `CURRENT_PROJECT_VERSION` before each stable release. Use the same marketing version for `HighlighterVersion.current` in `Sources/SharedModels/Models.swift`.
+
+To inspect an archive locally, run `python3 Scripts/xcode.py Highlighter archive --sign`. The app is in `.build/xcode/Highlighter.xcarchive/Products/Applications/Highlighter.app`. ShipHook's release sequence supplies the Developer ID signature, notarization and publication.
+
 ## Access from another device
 
 Open **Settings → Network access** and copy an address shown there. The menu bar app enables private network access unless you turn it off. Headless deployments can enable access from the local WebUI. Networks only need a route to the selected address; devices can be on different subnets. If the link works on the server but fails on another device, check routing and the Mac firewall.

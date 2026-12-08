@@ -7,11 +7,11 @@ const eventTypes: HighlightEvent[] = [
 ];
 
 export function HighlightSelectionSettings() {
-  const [draft, setDraft] = useState<{minimumEvents: string; windowSeconds: string; events: HighlightEvent[]}>();
+  const [draft, setDraft] = useState<{minimumEvents: string; windowSeconds: string; events: HighlightEvent[]; includeRoutineCashouts: boolean}>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
-  const apply = ({minimumEvents, windowSeconds, events}: HighlightSelection) =>
-    setDraft({minimumEvents: String(minimumEvents), windowSeconds: String(windowSeconds), events});
+  const apply = ({minimumEvents, windowSeconds, events, includeRoutineCashouts}: HighlightSelection) =>
+    setDraft({minimumEvents: String(minimumEvents), windowSeconds: String(windowSeconds), events, includeRoutineCashouts: includeRoutineCashouts ?? false});
 
   useEffect(() => {
     const abort = new AbortController();
@@ -36,11 +36,11 @@ export function HighlightSelectionSettings() {
 
   return <section className="settings-panel" aria-labelledby="highlight-selection">
     <h2 id="highlight-selection">Highlight selection</h2>
-    <p>Choose how many events make a play. Streaks of three or more eliminations from the same player can qualify across longer gaps. A streak still needs to meet your minimum event count.</p>
+    <p>Set the threshold for nearby eliminations and mixed combat plays. Same-life streaks can qualify across longer gaps. Assist bursts need at least three assists, and verified low-health eliminations and cashout defenses can qualify on their own.</p>
     {!draft && !feedback && <p role="status">Loading highlight settings…</p>}
     {draft && <form className="clip-destination-form highlight-selection-form" onSubmit={event => {
       event.preventDefault();
-      void save({minimumEvents: Number(draft.minimumEvents), windowSeconds: Number(draft.windowSeconds), events: draft.events});
+      void save({...draft, minimumEvents: Number(draft.minimumEvents), windowSeconds: Number(draft.windowSeconds)});
     }}>
       <div className="highlight-thresholds">
         <label>Minimum events<input type="number" min={1} max={8} step={1} required value={draft.minimumEvents}
@@ -55,6 +55,12 @@ export function HighlightSelectionSettings() {
             setDraft({...draft, events: event.target.checked ? [...draft.events, kind] : draft.events.filter(item => item !== kind)});
           }}/>{cueNames[kind]}</label>)}
       </fieldset>
+      {draft.events.includes('cashoutComplete') && <label className="highlight-event-option">
+        <input type="checkbox" checked={draft.includeRoutineCashouts} onChange={event => {
+          setFeedback(undefined);
+          setDraft({...draft, includeRoutineCashouts: event.target.checked});
+        }}/>Include routine cashout payouts
+      </label>}
       {draft.events.length === 0 && <p>Select at least one event type.</p>}
       <div><button className="primary-button" type="submit" disabled={busy || draft.events.length === 0}>Save highlight settings</button></div>
     </form>}

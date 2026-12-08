@@ -6,11 +6,13 @@ export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
 export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
-export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string }
+export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string; presentation?:'framed'|'fullFrame' }
 export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
 export interface NetworkAccessOptions { enabled:boolean; port:number; address?:string; requireAuthentication:boolean; trustedAdministration?:boolean; proxyHostname?:string }
 export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean; passkeyURL?:string }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
+export interface FinalsContextSettings { automatic:boolean }
+export type FinalsContextState = 'needsPlayer'|'needsKey'|'profileOnly'|'ambiguousMatch'|'matched'|'unavailable';
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
 export type MatchSource = 'manual' | 'arenyze' | 'finalsID';
 export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string; source?:MatchSource }
@@ -31,7 +33,7 @@ export interface HUDCue {
  cashGainObservedAt?:number; roundSecondsRemaining?:number;
 }
 export type HighlightEvent = Exclude<HUDCue['kind'], 'death' | 'revivePrompt'>;
-export interface HighlightSelection { minimumEvents:number; windowSeconds:number; events:HighlightEvent[] }
+export interface HighlightSelection { minimumEvents:number; windowSeconds:number; events:HighlightEvent[]; includeRoutineCashouts?:boolean }
 export interface ReelProgressMarker { id:string; kind:HUDCue['kind']; time:number }
 export interface RecordingTimeline { range:ScanRange; markers:ReelProgressMarker[] }
 export interface ReelActivityCue { time:number; kind:HUDCue['kind'] }
@@ -43,9 +45,13 @@ export const jobPreviewURL = (job:Job) => job.state === 'running' && job.reelPro
   ? `/api/v1/jobs/${job.id}/preview?frame=${job.retryCount}-${job.reelProgress.previewTime}` : undefined;
 export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string; source?:MatchSource }
 export interface ReelIdentity { headline:string; mode:string; date:string }
-export interface ReelPlayStats { firstAction:number; eliminations:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }
+export interface ReelPlayStats { firstAction:number; eliminations:number; assists?:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }
+export interface ReelMatchRank { embarkID:string; scoreAtStart?:number; delta?:number }
+export const signedRankScore = (score: number) => `${score > 0 ? '+' : ''}${score.toLocaleString('en-NZ')} RS`;
 export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cashGain'> & {
  timestamp:number; rankedPlayer?:RankedPlayerSnapshot; play?:ReelPlayStats; story?:{title:string};
+ matchRank?:ReelMatchRank; lowHealth?:{current:number; maximum:number};
+ rankedElimination?:{opponent:string; playerScore:number; opponentScore:number};
  cashoutSequence?:{projectionStart:number; contest:ScanRange; teamStealCall?:number};
 };
 export const cueNames: Record<HUDCue['kind'], string> = {
@@ -63,7 +69,7 @@ export interface ReelReport {
  decodedFrames:number; sampledFrames:number; scanSeconds:number; cues:HUDCue[];
  segments:{start:number; end:number; cues:string[]; caption?:ReelCaption; endReason?:ReelEndReason; streak?:ReelStreak; activity?:ReelActivityCue[]}[];
  artifact?:{duration:number; width:number; height:number; videoCodec:string; audioTracks:number; fileSize:number; savedPath?:string};
- posterTime?:number; identity?:ReelIdentity; graphicsVersion?:number;
+ posterTime?:number; identity?:ReelIdentity; graphicsVersion?:number; finalsContext?:FinalsContextState;
 }
 export async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal):Promise<T> {
  const response=await fetch('/api/v1/'+path,{method, signal,

@@ -23,6 +23,8 @@
 - [x] F12 Persist per-folder controls for including subfolders and skip Highlighter exports during discovery.
 - [x] F13 Enable, disable, and discover local network access in the WebUI, with a shortcut and link in the Highlighter menu.
 - [x] F14 Configure scan frequency, file stability and automatic highlights in the WebUI.
+- [x] F15 Add Sparkle update checks to the menu bar app and prepare an archive and publishing workflow for ShipHook.
+- [ ] F16 Publish the first Developer ID–notarized ShipHook release and verify an update using the production feed.
 
 ## M2 — Calibrated detection proof of concept
 - [x] D01 Standalone sequential frame sampler with configurable OCR regions and JSON metrics.
@@ -35,6 +37,7 @@
 - [x] D08 Detect the contested projected payout on the supplied cyan-team Cashout sample and corroborate its earlier team steal with subtitles.
 - [x] D09 Compare the contested-payout rule against ordinary payouts and successful ownership transfers in other recordings.
 - [ ] D10 Validate projected payouts from a zero balance and short contest flashes against additional reviewed matches.
+- [ ] D11 Validate low-health reads and assist-target splitting on more annotated recordings, including other HUD scales and views.
 
 ## M3 — Highlights
 - [x] H01 Deterministic tested scoring/grouping/boundary primitives.
@@ -66,6 +69,8 @@
 - [x] H27 Add clickable gameplay markers to playback and descriptive default recording titles.
 - [x] H28 Show event symbols by default and give recordings, highlights, and reels consistent playback details and chapter navigation.
 - [x] H29 Keep the area below playback to timestamped plays and a single disclosure for technical details and management.
+- [x] H30 Prioritize close combat, support bursts, corroborated low-health eliminations and same-life streaks, with routine payouts excluded by default in highlights and daily reels.
+- [x] H31 Write action-led play titles with a named actor when the retained cues support it.
 
 ## M4 — Exports and montages
 - [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.
@@ -82,7 +87,7 @@
 - [x] E12 Choose a dedicated subfolder, the original recording's folder, or a custom clip destination. Keep existing exports playable from their recorded locations.
 - [x] E12 Animated openers and between-play wipes on individual reels.
 - [x] E13 Add dated ranked score and league snapshots to named player and spectator overlays.
-- [ ] E14 Verify finals.id account API access and its player-profile contract for automatic ranked overlays.
+- [ ] E14 Verify automatic ranked context on a real recording with a live finals.id account and a settled ranked bracket.
 - [x] E15 Animate play introductions at the beginning of the cut, with grouped eliminations, team wipes, team cash gain, and confirmed round clocks.
 - [ ] E16 Validate cashout progress-to-time and steal detection on annotated objective footage.
 - [x] E17 Show AVFoundation render progress and retry a failed save from a retained MP4.
@@ -100,6 +105,9 @@
 - [x] E26 Add separate full-screen daily title and closing cards, locally drawn motion textures, and a shared list of scheduled and manual reel versions.
 - [x] E27 Recount overlay events after trims and transition overlaps. Merge repeated sightings of the same named elimination banner when rebuilding from a saved scan.
 - [x] E28 Give saved reels and new builds separate views. Keep a reel’s preview independent of date filters and show its queue, progress, and recovery actions in context.
+- [x] E29 Frame gameplay so play titles, activity counters and ranked context can sit outside the HUD, with a full-screen layout option.
+- [x] E30 Style the frame with textured angled panels and animate its edges at play starts.
+- [x] E31 Post the MP4 to Discord with a short recording date or session date range.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
@@ -115,6 +123,7 @@
 - [x] U03d Configure an owner-only, write-only Arenyze key in the WebUI and look up current ranked scores for an overlay draft.
 - [x] U03e Reuse the saved player roster for match and rank lookups and reel filters.
 - [x] U03f Save and check an owner-managed finals.id API key and use the documented match and rank endpoints.
+- [x] U03g Optionally enrich highlights with a confirmed finals.id match delta, profile or bracket rank score, and evidence of a higher-RS opponent.
 - [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
 - [x] U01e Offer full WebUI settings on trusted routed private networks and apply network listener changes from the WebUI.
 - [ ] U04 Investigate synchronized multi-perspective edits.

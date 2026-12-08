@@ -197,6 +197,8 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
   const edited = playbackTimeline(withActivity, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
   const {artifact} = report;
   const sources = new Map(clips.map(clip => [clip.recordingID, clip.recordingTitle]));
+  const finalsCredit = options.cueOverlays !== false && clips.some(({caption}) =>
+    caption?.rankedPlayer?.source === 'finalsID' || caption?.matchRank || caption?.rankedElimination);
 
   function jump(second: number) {
     if (video.current && video.current.readyState >= 1) video.current.currentTime = second;
@@ -220,6 +222,7 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
         <div><dt>Export</dt><dd>{artifact.height}p · {bytes(artifact.fileSize)}</dd></div>
         {canManage && artifact.savedPath && <div><dt>Saved file</dt><dd><code>{artifact.savedPath}</code></dd></div>}
       </dl>
+      {finalsCredit && <p>Rank data from <a href="https://finals.id/" target="_blank" rel="noreferrer">Finals.ID</a>.</p>}
       {sources.size > 0 && <div className="playback-sources">
         <strong>{sources.size === 1 ? 'Source recording' : 'Source recordings'}</strong>
         <ul>{Array.from(sources, ([id, title]) => <li key={id}><a href={`#highlights?recording=${encodeURIComponent(id)}`}>{title}</a></li>)}</ul>

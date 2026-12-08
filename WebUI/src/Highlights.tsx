@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Crop, Download, Film, LoaderCircle, Play, RotateCcw, Scissors, SkipForward, Trash2 } from 'lucide-react';
-import { bytes, calibrationURL, cueNames, duration, featuredReels, jobPreviewURL, mediaURL, recordingTitle, reelPosterURL, reelURL, request, thumbURL } from './api';
-import type { ArenyzeSettings, FinalsRoster, HighlightRemovalAction, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
+import { bytes, calibrationURL, cueNames, duration, featuredReels, jobPreviewURL, mediaURL, recordingTitle, reelPosterURL, reelURL, request, signedRankScore, thumbURL } from './api';
+import type { ArenyzeSettings, FinalsContextState, FinalsRoster, HighlightRemovalAction, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
 import { VideoPlayer } from './VideoPlayer';
@@ -526,10 +526,22 @@ const endLabels: Record<ReelEndReason, string> = {
   editorLimit: 'Play length limit', scanEnd: 'End of scan', quietAudio: 'Audio lull',
 };
 
+const finalsContextLabels: Record<FinalsContextState, string> = {
+  needsPlayer: 'Save the recording player’s full Embark ID in Integrations to look up their rank.',
+  needsKey: 'A finals.id API key is needed for automatic ranked context.',
+  profileOnly: 'Player profile found. Match RS was unavailable for this recording.',
+  ambiguousMatch: 'The recording time did not identify a single match.',
+  matched: 'Match verified.',
+  unavailable: 'finals.id lookup failed during this edit.',
+};
+
 function PlayContext({report}: {report: ReelReport}) {
-  if (!report.segments.length) return null;
+  if (!report.segments.length && !report.finalsContext) return null;
+  const hasFinalsData = report.segments.some(({caption}) => caption?.rankedPlayer?.source === 'finalsID' || caption?.matchRank || caption?.rankedElimination);
   return <details className="reel-evidence">
     <summary>Play context</summary>
+    {report.finalsContext && <p>{finalsContextLabels[report.finalsContext]}</p>}
+    {hasFinalsData && <p>Rank data from <a href="https://finals.id/" target="_blank" rel="noreferrer">Finals.ID</a>.</p>}
     <ul>{report.segments.map((segment, index) => {
       const {caption, streak} = segment;
       const context = [];
@@ -541,6 +553,17 @@ function PlayContext({report}: {report: ReelReport}) {
       }
       if (caption?.play?.teamCashGain !== undefined) context.push(`Team gained +${caption.play.teamCashGain.toLocaleString('en-NZ')}`);
       if (caption?.play?.roundSecondsRemaining !== undefined) context.push(`Round clock ${duration(caption.play.roundSecondsRemaining)}`);
+      if (caption?.lowHealth) context.push(`${caption.lowHealth.current} HP at elimination`);
+      if (caption?.matchRank?.scoreAtStart !== undefined) context.push(`${caption.matchRank.scoreAtStart.toLocaleString('en-NZ')} RS at start`);
+      if (caption?.matchRank?.delta !== undefined) context.push(`${signedRankScore(caption.matchRank.delta)} this match`);
+      if (caption?.rankedPlayer && caption.matchRank?.scoreAtStart === undefined) {
+        const rank = caption.rankedPlayer;
+        context.push([rank.league, `${rank.score.toLocaleString('en-NZ')} RS profile snapshot`].filter(Boolean).join(' · '));
+      }
+      if (caption?.rankedElimination) {
+        const opponent = caption.rankedElimination;
+        context.push(`${opponent.opponent} · ${opponent.opponentScore.toLocaleString('en-NZ')} RS`);
+      }
       if (segment.endReason) context.push(endLabels[segment.endReason]);
       const kills = streak?.killNumbers?.at(-1) ?? streak?.eliminations.length ?? 0;
       if (kills >= 3) context.push(`${kills}-kill streak`);

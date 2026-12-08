@@ -25,7 +25,9 @@ public struct DailyMontagePipeline: Sendable {
     public static func plan(_ input: DailyMontageRequest, in store: LibraryStore) async throws -> DailyMontagePlan {
         let (request, window) = try input.validated()
         let sources = try await store.montageSources(in: window, dateBasis: request.dateBasis)
-        return DailyMontagePlanner.plan(request: request, sources: sources)
+        let selection = try await store.highlightSelection()
+        let presentation = try await store.clipExportSettings().presentation ?? .framed
+        return DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
     }
 
     public func process(_ job: PersistentJob) async throws {
@@ -52,7 +54,7 @@ public struct DailyMontagePipeline: Sendable {
             if paths[recording.id] == nil { paths[recording.id] = try await validateSource(recording) }
             guard let url = paths[recording.id] else { throw PlatformError.media("A montage source path is unavailable.") }
             let range = try ScanRange(start: clip.start, end: clip.end).validated(for: metadata.duration)
-            inputs.append(MontageInput(source: url, range: range, caption: clip.caption,
+            inputs.append(MontageInput(source: url, range: range, caption: plan.request.cueOverlays == false ? nil : clip.caption,
                                        activity: plan.request.cueOverlays == false ? nil : clip.activity,
                                        streak: clip.streak))
         }
@@ -62,7 +64,8 @@ public struct DailyMontagePipeline: Sendable {
         defer { if !retained { outputs.discardRender(job.id) } }
         try await store.setReelProgress(job.id, phase: .rendering)
         let rendered = try await MontageExporter.render(inputs: inputs, options: plan.request,
-                                                        destination: local, theme: theme) { fraction in
+                                                        destination: local, theme: theme,
+                                                        presentation: plan.presentation ?? .fullFrame) { fraction in
             try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
         }
         for recording in recordings.values { _ = try await validateSource(recording) }

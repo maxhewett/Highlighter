@@ -62,14 +62,17 @@ public enum MontageExporter {
     }
 
     public static func render(inputs: [MontageInput], options: DailyMontageRequest, destination: URL,
-                              theme: ReelTheme = .init(), progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
+                              theme: ReelTheme = .init(), presentation: ReelPresentation = .framed,
+                              progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         try await render(inputs: inputs, transition: options.transition,
                          transitionSeconds: options.transition == .cut ? 0 : options.transitionSeconds,
-                         title: options.title, destination: destination, theme: theme, frameRate: 30, progress: progress)
+                         title: options.title, destination: destination, theme: theme, presentation: presentation,
+                         frameRate: 30, progress: progress)
     }
 
     public static func renderHighlight(source: URL, segments: [ReelSegment], identity: ReelIdentity, destination: URL,
-                                       theme: ReelTheme = .init(), progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
+                                       theme: ReelTheme = .init(), presentation: ReelPresentation = .framed,
+                                       progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         let inputs = segments.map {
             MontageInput(source: source, range: ScanRange(start: $0.start, end: $0.end),
                          caption: $0.caption, activity: $0.activity ?? [], streak: $0.streak)
@@ -78,12 +81,14 @@ public enum MontageExporter {
         let nominalRate = try await track?.load(.nominalFrameRate) ?? 0
         let frameRate: CMTimeScale = nominalRate >= 50 ? 60 : 30
         return try await render(inputs: inputs, transition: .cut, transitionSeconds: 0, title: nil, openingIdentity: identity,
-                                destination: destination, theme: theme, frameRate: frameRate, progress: progress)
+                                destination: destination, theme: theme, presentation: presentation,
+                                frameRate: frameRate, progress: progress)
     }
 
     private static func render(inputs: [MontageInput], transition: MontageTransition, transitionSeconds: Double,
                                title: String?, openingIdentity: ReelIdentity? = nil, destination: URL,
-                               theme: ReelTheme, frameRate: CMTimeScale, progress: (@Sendable (Double) async -> Void)?) async throws -> ReelArtifact {
+                               theme: ReelTheme, presentation: ReelPresentation, frameRate: CMTimeScale,
+                               progress: (@Sendable (Double) async -> Void)?) async throws -> ReelArtifact {
         guard !inputs.isEmpty else { throw PlatformError.invalid("A daily reel requires at least one source clip.") }
         var sources: [URL: Source] = [:]
         for input in inputs where sources[input.source] == nil {
@@ -95,6 +100,10 @@ public enum MontageExporter {
             return bounds.width > 1280 || bounds.height > 720
         }
         let canvas = isHD ? CGSize(width: 1920, height: 1080) : CGSize(width: 1280, height: 720)
+        let fullFrame = CGRect(origin: .zero, size: canvas)
+        let frame = ReelGraphics.gameplayFrame(canvas)
+        let viewport = presentation == .framed
+            ? CGRect(x: frame.minX, y: canvas.height - frame.maxY, width: frame.width, height: frame.height) : fullFrame
         let ranges = try inputs.map { input -> CMTimeRange in
             let proposed = CMTimeRange(start: time(input.range.start), end: time(input.range.end))
             guard let source = sources[input.source] else { throw PlatformError.media("A montage source is unavailable.") }
@@ -131,7 +140,7 @@ public enum MontageExporter {
                 hasSelectedAudio = true
             }
             pieces.append(Piece(track: videoTracks[lane], start: start, length: durations[index], fadeIn: fadeIn,
-                                transform: fit(source, to: canvas), caption: input.caption, activity: input.activity,
+                                transform: fit(source, in: viewport), caption: input.caption, activity: input.activity,
                                 sourceStart: ranges[index].start.seconds, streak: streak))
         }
 
@@ -141,13 +150,13 @@ public enum MontageExporter {
         var timeline = instructions(for: pieces, width: canvas.width, transition: transition)
         let actionEnd = pieces.last?.end ?? .zero
         let closing = time(title == nil ? 0 : DailyMontageRequest.closingSeconds)
-        if title != nil, let first = pieces.first, let last = pieces.last,
+        if title != nil,
            let firstSource = sources[inputs[0].source], let lastSource = sources[inputs[inputs.count - 1].source] {
             let cards = try makeTrack(.video, in: composition)
             let openingCard = try card(on: cards, source: firstSource, from: ranges[0], at: .zero, length: opening,
-                                       transform: first.transform)
+                                       transform: fit(firstSource, in: fullFrame))
             let closingCard = try card(on: cards, source: lastSource, from: ranges[ranges.count - 1], at: actionEnd,
-                                       length: closing, transform: last.transform)
+                                       length: closing, transform: fit(lastSource, in: fullFrame))
             timeline.insert(openingCard, at: 0)
             timeline.append(closingCard)
         }
@@ -155,12 +164,13 @@ public enum MontageExporter {
         let duration = (actionEnd + closing).seconds
         let boundaries = pieces.dropFirst().map { CMTimeRange(start: $0.start, duration: $0.fadeIn) }
         let glyph = ReelGraphics.cornerGlyph(theme)
-        if openingIdentity != nil || glyph != nil || title != nil ||
+        if presentation == .framed || openingIdentity != nil || glyph != nil || title != nil ||
             pieces.contains(where: { $0.caption != nil || $0.activity?.isEmpty == false || $0.streak != nil }) ||
             (!boundaries.isEmpty && (transition == .slide || transition == .stinger)) {
             videoComposition.animationTool = overlay(title: title, openingIdentity: openingIdentity, pieces: pieces,
                                                      boundaries: boundaries, transition: transition,
-                                                     theme: theme, glyph: glyph, size: canvas, duration: duration)
+                                                     theme: theme, glyph: glyph, size: canvas, duration: duration,
+                                                     framed: presentation == .framed)
         }
 
         let preset = isHD ? AVAssetExportPreset1920x1080 : AVAssetExportPreset1280x720
@@ -249,17 +259,17 @@ public enum MontageExporter {
         return time(min(seconds, durations[index - 1].seconds / 3, durations[index].seconds / 3))
     }
 
-    private static func fit(_ source: Source, to canvas: CGSize) -> CGAffineTransform {
+    private static func fit(_ source: Source, in frame: CGRect) -> CGAffineTransform {
         let bounds = CGRect(origin: .zero, size: source.size).applying(source.transform).standardized
         // Keep native-sized clips in the compositor as well, so they use the same
         // rendering path as resized clips and frames with two source tracks.
-        let scale = min((canvas.width - 2) / bounds.width, (canvas.height - 2) / bounds.height)
+        let scale = min((frame.width - 2) / bounds.width, (frame.height - 2) / bounds.height)
         return source.transform
             .concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
             .concatenating(CGAffineTransform(
-                translationX: (canvas.width - bounds.width * scale) / 2,
-                y: (canvas.height - bounds.height * scale) / 2
+                translationX: frame.midX - bounds.width * scale / 2,
+                y: frame.midY - bounds.height * scale / 2
             ))
     }
 
@@ -327,14 +337,21 @@ public enum MontageExporter {
     private static func overlay(title: String?, openingIdentity: ReelIdentity?, pieces: [Piece],
                                 boundaries: [CMTimeRange], transition: MontageTransition,
                                 theme: ReelTheme, glyph: CGImage?, size: CGSize,
-                                duration: Double) -> AVVideoCompositionCoreAnimationTool {
+                                duration: Double, framed: Bool) -> AVVideoCompositionCoreAnimationTool {
         let (parent, video) = ReelGraphics.animationLayers(canvas: size)
+        let transitions: CALayer
+        if framed {
+            ReelGraphics.addFrame(to: parent, canvas: size, theme: theme)
+            transitions = ReelGraphics.frameTransitionLayer(in: parent, canvas: size)
+        } else {
+            transitions = parent
+        }
         if transition == .slide {
-            for slide in boundaries { addSlideAccent(to: parent, canvas: size, range: slide) }
+            for slide in boundaries { addSlideAccent(to: transitions, canvas: size, range: slide) }
         } else if transition == .stinger {
-            ReelGraphics.addStingers(to: parent, canvas: size, ranges: boundaries, theme: theme)
+            ReelGraphics.addStingers(to: transitions, canvas: size, ranges: boundaries, theme: theme)
         } else if openingIdentity != nil {
-            ReelGraphics.addPlayCuts(to: parent, canvas: size, times: boundaries.map { $0.start.seconds })
+            ReelGraphics.addPlayCuts(to: transitions, canvas: size, times: boundaries.map { $0.start.seconds })
         }
         var openingStory: String?
         for (index, piece) in pieces.enumerated() {
@@ -346,18 +363,29 @@ public enum MontageExporter {
             if let streak = piece.streak {
                 let numbers = streak.killNumbers ?? Array(1...streak.eliminations.count)
                 let steps = zip(streak.eliminations.map(piece.editTime), numbers).filter { (first..<last).contains($0.0) }
-                if piece.activity != nil { ReelGraphics.addKillStreak(steps, to: parent, canvas: size, until: last) }
+                if piece.activity != nil { ReelGraphics.addKillStreak(steps, to: parent, canvas: size, until: last, framed: framed) }
                 for gap in streak.fastForwards {
                     let begin = max(first, piece.editTime(gap.start))
                     let end = min(last, piece.editTime(gap.end))
-                    if end > begin { ReelGraphics.addFastForward(to: parent, canvas: size, begin: begin, duration: end - begin) }
+                    if end > begin {
+                        ReelGraphics.addFastForward(to: parent, canvas: size, begin: begin, duration: end - begin, framed: framed)
+                    }
                 }
             }
             if piece.activity != nil {
                 let edited = visible.activity.map {
                     ReelActivityCue(time: piece.editTime($0.time), kind: $0.kind)
                 }
-                ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last)
+                ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last, framed: framed)
+            }
+            if framed {
+                let panelEnd = index + 1 < pieces.count ? (pieces[index + 1].start + pieces[index + 1].fadeIn).seconds : last
+                ReelGraphics.addFrameEntry(to: transitions, canvas: size, kind: visible.caption?.kind, begin: first, duration: last - first)
+                if piece.activity != nil || piece.caption != nil {
+                    ReelGraphics.addFramedCaption(visible.caption, activity: visible.activity, to: parent, canvas: size,
+                                                  begin: first, duration: panelEnd - first)
+                }
+                continue
             }
             guard let caption = visible.caption else { continue }
             let pacedStreak = piece.streak?.fastForwards.isEmpty == false
@@ -391,7 +419,7 @@ public enum MontageExporter {
                                        begin: duration - DailyMontageRequest.closingSeconds,
                                        duration: DailyMontageRequest.closingSeconds, role: .closing, theme: theme)
         }
-        if let openingIdentity, let first = pieces.first {
+        if !framed, let openingIdentity, let first = pieces.first {
             let firstCue = first.activity?.map(\.time).min() ?? (first.sourceStart + openingLength)
             let lead = first.editTime(firstCue) - first.start.seconds
             if lead >= 1.4, openingLength >= 1.4, first.caption?.cashoutSequence == nil {
@@ -402,7 +430,7 @@ public enum MontageExporter {
                                            duration: min(openingLength, 1.15), theme: theme)
             }
         }
-        if let glyph { ReelGraphics.addCornerMark(glyph, to: parent, canvas: size) }
+        if !framed, let glyph { ReelGraphics.addCornerMark(glyph, to: parent, canvas: size) }
         return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: parent)
     }
 
@@ -429,13 +457,13 @@ public enum MontageExporter {
 
     private static var accentColor: CGColor { CGColor(red: 0.95, green: 0.12, blue: 0.31, alpha: 1) }
 
-    static func titleImage(_ title: String, font: CTFont, size: CGSize, centered: Bool = false) -> CGImage? {
+    static func titleImage(_ title: String, font: CTFont, size: CGSize, centered: Bool = false, color: CGColor? = nil) -> CGImage? {
         guard let context = CGContext(data: nil, width: Int(ceil(size.width)), height: Int(ceil(size.height)),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let label = NSAttributedString(string: title, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color ?? CGColor(gray: 1, alpha: 1),
         ])
         let line = CTLineCreateWithAttributedString(label)
         var ascent: CGFloat = 0

@@ -25,6 +25,7 @@ package=add('VaporPackage',isa='XCRemoteSwiftPackageReference',repositoryURL='ht
 tls_package=add('NIOSSLPackage',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/apple/swift-nio-ssl.git',requirement={'kind':'upToNextMajorVersion','minimumVersion':'2.37.8'})
 passkeys_package=add('WebAuthnPackage',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/swift-server/swift-webauthn.git',requirement={'kind':'exactVersion','version':'1.0.0-beta.4'})
 cbor_package=add('CBORPackage',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/brokenhandsio/swift-cbor.git',requirement={'kind':'upToNextMajorVersion','minimumVersion':'1.0.0-rc.1'})
+sparkle_package=add('SparklePackage',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/sparkle-project/Sparkle',requirement={'kind':'exactVersion','version':'2.10.1'})
 products=[]; groups=[]; target_ids=[]
 def closure(name):
  out=[]
@@ -50,12 +51,23 @@ for name,deps in targets.items():
  linked=[]
  for dep in closure(name): linked.append(add(name+dep+'Link',isa='PBXBuildFile',fileRef=uid(dep+'Product')))
  packages=[]
- for package_product in (['Vapor','VaporTesting','WebAuthn','CBOR'] if name=='ServerTests' else ['Vapor','NIOSSL','WebAuthn','CBOR'] if name=='ServerCore' else ['Vapor'] if name=='Server' else []):
-  pd=add(name+package_product+'Pkg',isa='XCSwiftPackageProductDependency',package={'NIOSSL':tls_package,'WebAuthn':passkeys_package,'CBOR':cbor_package}.get(package_product,package),productName=package_product); packages.append(pd)
+ for package_product in (['Vapor','VaporTesting','WebAuthn','CBOR'] if name=='ServerTests' else ['Vapor','NIOSSL','WebAuthn','CBOR'] if name=='ServerCore' else ['Vapor'] if name=='Server' else ['Sparkle'] if isapp else []):
+  pd=add(name+package_product+'Pkg',isa='XCSwiftPackageProductDependency',package={'NIOSSL':tls_package,'WebAuthn':passkeys_package,'CBOR':cbor_package,'Sparkle':sparkle_package}.get(package_product,package),productName=package_product); packages.append(pd)
   linked.append(add(name+package_product+'PkgLink',isa='PBXBuildFile',productRef=pd))
  frameworks=add(name+'Frameworks',isa='PBXFrameworksBuildPhase',buildActionMask='2147483647',files=linked,runOnlyForDeploymentPostprocessing='0')
  phases=[sources,frameworks]
  if isapp:
+  archive_webui = '''set -eu
+if [ "$ACTION" = install ]; then
+  export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+  cd "$SRCROOT/WebUI"
+  pnpm --store-dir "$SRCROOT/.build/pnpm-store" --config.update-check=false install --frozen-lockfile
+  pnpm build
+fi
+'''
+  phases.append(add('ArchiveWebUI',isa='PBXShellScriptBuildPhase',name='Build WebUI for Archive',buildActionMask='2147483647',
+                    alwaysOutOfDate='1',files=[],outputPaths=['$(SRCROOT)/WebUI/dist'],runOnlyForDeploymentPostprocessing='0',
+                    shellPath='/bin/sh',shellScript=archive_webui))
   webui=add('WebUIBundle',isa='PBXFileReference',lastKnownFileType='folder',path='WebUI/dist',sourceTree='SOURCE_ROOT')
   objects[uid(name+'Group')]['children'].append(webui)
   webui_resource=add('WebUIResource',isa='PBXBuildFile',fileRef=webui)
@@ -80,14 +92,16 @@ for name,deps in targets.items():
                    INFOPLIST_FILE='Apps/AppleClient/Info.plist', ENABLE_APP_SANDBOX='NO',
                    ASSETCATALOG_COMPILER_APPICON_NAME='Highlighter', PRODUCT_BUNDLE_IDENTIFIER='com.maxhewett.highlighter',
                    CODE_SIGNING_ALLOWED='YES', CODE_SIGN_STYLE='Automatic', DEVELOPMENT_TEAM='FHXMYC956U',
-                   MARKETING_VERSION='1.0.9', CURRENT_PROJECT_VERSION='10')
+                   LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks',
+                   MARKETING_VERSION='1.0.10', CURRENT_PROJECT_VERSION='11')
+   if mode=='Release': settings.update(ENABLE_HARDENED_RUNTIME='YES',ENABLE_USER_SCRIPT_SANDBOXING='NO')
   configs.append(add(name+mode,isa='XCBuildConfiguration',name=mode,buildSettings=settings))
  cl=add(name+'Configs',isa='XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Debug')
  pt='com.apple.product-type.framework' if islib else 'com.apple.product-type.bundle.unit-test' if istest else 'com.apple.product-type.application' if isapp else 'com.apple.product-type.tool'
  target_ids.append(add(name+'Target',isa='PBXNativeTarget',name=name,productName=product,productReference=ref,productType=pt,buildConfigurationList=cl,buildPhases=phases,buildRules=[],dependencies=dependencies,packageProductDependencies=packages))
 product_group=add('ProductsGroup',isa='PBXGroup',name='Products',children=products,sourceTree='<group>')
 main=add('MainGroup',isa='PBXGroup',children=groups+[product_group],sourceTree='<group>')
-add('Project',isa='PBXProject',attributes={'BuildIndependentTargetsInParallel':'NO','LastUpgradeCheck':'2630'},buildConfigurationList=project_list,compatibilityVersion='Xcode 14.0',developmentRegion='en',knownRegions=['en','Base'],mainGroup=main,productRefGroup=product_group,projectDirPath='',projectRoot='',targets=target_ids,packageReferences=[package,tls_package,passkeys_package,cbor_package])
+add('Project',isa='PBXProject',attributes={'BuildIndependentTargetsInParallel':'NO','LastUpgradeCheck':'2630'},buildConfigurationList=project_list,compatibilityVersion='Xcode 14.0',developmentRegion='en',knownRegions=['en','Base'],mainGroup=main,productRefGroup=product_group,projectDirPath='',projectRoot='',targets=target_ids,packageReferences=[package,tls_package,passkeys_package,cbor_package,sparkle_package])
 def serialize(v,depth=0):
  if isinstance(v,dict): return '{\n'+''.join('\t'*(depth+1)+json.dumps(str(k))+' = '+serialize(val,depth+1)+';\n' for k,val in v.items())+'\t'*depth+'}'
  if isinstance(v,list): return '('+', '.join(serialize(x,depth) for x in v)+')'

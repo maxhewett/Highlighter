@@ -31,9 +31,9 @@ export function ClipDestinationSettings({ canManage }: {canManage: boolean}) {
   }
 
   return <section className="settings-panel" aria-labelledby="clip-export-settings">
-    <h2 id="clip-export-settings">Clip destination</h2>
+    <h2 id="clip-export-settings">Clip exports</h2>
     {error && <p className="media-error" role="alert">{error}</p>}
-    {!draft && !error && <p role="status">Loading clip destination…</p>}
+    {!draft && !error && <p role="status">Loading export settings…</p>}
     {draft && <form className="clip-destination-form" onSubmit={event => { event.preventDefault(); void save(draft); }}>
       <label>Save new clips
         <select value={draft.destination} onChange={event => {
@@ -51,7 +51,16 @@ export function ClipDestinationSettings({ canManage }: {canManage: boolean}) {
       </label>}
       {!canManage && <p>Use a full-access Highlighter address to set a custom folder.</p>}
       <p>Highlighter skips its own exported videos. Daily reels with sources in different folders use the app’s export folder unless a custom destination is set.</p>
-      <div><button className="primary-button" type="submit" disabled={busy || (!canManage && draft.destination === 'custom')}>Save destination</button>
+      <label>Video layout
+        <select value={draft.presentation ?? 'framed'} onChange={event => {
+          setSaved(false);
+          setDraft({...draft, presentation: event.target.value as ClipExportSettings['presentation']});
+        }}>
+          <option value="framed">Highlighter frame · details below gameplay</option>
+          <option value="fullFrame">Full-screen gameplay</option>
+        </select>
+      </label>
+      <div><button className="primary-button" type="submit" disabled={busy || (!canManage && draft.destination === 'custom')}>Save export settings</button>
         {saved && <span role="status"> Saved for future exports.</span>}
       </div>
     </form>}

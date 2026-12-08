@@ -19,18 +19,45 @@ public struct RankedPlayerLookup: Codable, Sendable {
     public let league: String?
     public let clubTag: String?
     public let source: MatchSource?
+    public let capturedAt: Date?
+    public let scoreHidden: Bool?
 
-    public init(embarkID: String, score: Int?, league: String?, clubTag: String?, source: MatchSource? = nil) {
+    public init(embarkID: String, score: Int?, league: String?, clubTag: String?, source: MatchSource? = nil,
+                capturedAt: Date? = nil, scoreHidden: Bool? = nil) {
         self.embarkID = embarkID
         self.score = score
         self.league = league
         self.clubTag = clubTag
         self.source = source
+        self.capturedAt = capturedAt
+        self.scoreHidden = scoreHidden
     }
 }
 
 public enum MatchSource: String, Codable, Sendable {
     case manual, arenyze, finalsID
+}
+
+public struct FinalsContextSettings: Codable, Sendable {
+    public let automatic: Bool
+
+    public init(automatic: Bool = false) { self.automatic = automatic }
+}
+
+public enum FinalsContextState: String, Codable, Sendable {
+    case needsPlayer, needsKey, profileOnly, ambiguousMatch, matched, unavailable
+}
+
+public struct ReelMatchRank: Codable, Sendable, Equatable {
+    public let embarkID: String
+    public let scoreAtStart: Int?
+    public let delta: Int?
+
+    public init(embarkID: String, scoreAtStart: Int?, delta: Int?) {
+        self.embarkID = embarkID
+        self.scoreAtStart = scoreAtStart
+        self.delta = delta
+    }
 }
 
 public struct MatchStats: Codable, Sendable, Equatable {
@@ -74,11 +101,14 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
     public var placement: Int?
     public var stats: MatchStats
     public var recordedByPlayer: Bool?
+    public var rankedScoreDelta: Int?
+    public var rankBracketAvailable: Bool?
+    public var isRanked: Bool { mode?.caseInsensitiveCompare("ranked") == .orderedSame }
 
     public init(source: MatchSource = .manual, providerID: UUID? = nil, url: URL? = nil, embarkID: String,
                 map: String? = nil, mode: String? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
                 placement: Int? = nil, stats: MatchStats = .init(), recordedByPlayer: Bool? = nil,
-                providerMatchID: String? = nil) {
+                providerMatchID: String? = nil, rankedScoreDelta: Int? = nil, rankBracketAvailable: Bool? = nil) {
         self.source = source
         self.providerID = providerID
         self.providerMatchID = providerMatchID
@@ -91,6 +121,8 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
         self.placement = placement
         self.stats = stats
         self.recordedByPlayer = recordedByPlayer
+        self.rankedScoreDelta = rankedScoreDelta
+        self.rankBracketAvailable = rankBracketAvailable
     }
 
     public static func validatedEmbarkID(_ value: String) throws -> String {
@@ -134,6 +166,11 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
             guard let providerMatchID, (1...160).contains(providerMatchID.utf8.count),
                   !providerMatchID.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
                 throw PlatformError.invalid("finals.id matches require an ID.")
+            }
+        }
+        if let rankedScoreDelta {
+            guard source == .finalsID, isRanked, (-999_999_999...999_999_999).contains(rankedScoreDelta) else {
+                throw PlatformError.invalid("Ranked score changes require a ranked finals.id match.")
             }
         }
         try stats.validate()
@@ -189,6 +226,20 @@ public struct MatchCandidate: Codable, Sendable {
             if left != right { return left > right }
             return ($0.match.startedAt ?? .distantPast) > ($1.match.startedAt ?? .distantPast)
         }
+    }
+
+    /// A strong match must explain most of the shorter interval and have one unambiguous capture edge.
+    public static func automatic(_ matches: [MatchSnapshot], using clock: RecordingMatchClock) -> Self? {
+        let plausible = ranked(matches, using: clock).filter { row in
+            guard let start = row.match.startedAt, let end = row.match.endedAt, let timing = row.timing else { return false }
+            let interval = min(clock.duration, end.timeIntervalSince(start))
+            let alternateEdge = timing.assumedCaptureEdge == .start ? clock.timestamp.addingTimeInterval(-clock.duration) : clock.timestamp
+            let alternateOverlap = min(end, alternateEdge.addingTimeInterval(clock.duration)).timeIntervalSince(max(start, alternateEdge))
+            return timing.overlapSeconds >= max(45, interval * 0.8) &&
+                alternateOverlap < timing.overlapSeconds * 0.35
+        }
+        guard plausible.count == 1 else { return nil }
+        return plausible[0]
     }
 }
 

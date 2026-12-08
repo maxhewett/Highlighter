@@ -61,13 +61,14 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | PUT | /api/v1/settings/finals-id | Save a finals.id `ftk_` key with owner access |
 | DELETE | /api/v1/settings/finals-id | Remove the saved finals.id key with owner access |
 | POST | /api/v1/settings/finals-id/check | Verify the saved key using the account endpoint and return the Embark ID if available, with owner access |
+| GET, PUT | /api/v1/settings/finals-id/automatic-context | Read or save `{"automatic":true}` with owner access. Defaults to false. |
 | GET | /api/v1/settings/arenyze | Key source and setup or lookup availability. The key is never returned. |
 | PUT | /api/v1/settings/arenyze | Save `{"apiKey":"…"}` with owner access |
 | DELETE | /api/v1/settings/arenyze | Remove the saved key with owner access |
-| GET | /api/v1/settings/clip-exports | Current clip destination. Only owner sessions receive a custom path. |
-| PUT | /api/v1/settings/clip-exports | Save `destination` as `subfolder`, `alongside`, or `custom`. The custom option requires an absolute `customPath` to an existing writable directory. |
+| GET | /api/v1/settings/clip-exports | Current clip destination and optional `presentation`. Only owner sessions receive a custom path. |
+| PUT | /api/v1/settings/clip-exports | Save `destination` as `subfolder`, `alongside`, or `custom`. The custom option requires an absolute `customPath` to an existing writable directory. Optional `presentation` is `framed` (default for new builds) or `fullFrame`. Omit it to keep the saved layout. |
 | GET | /api/v1/settings/highlights | Current highlight selection rules |
-| PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), and enabled `events` |
+| PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), enabled `events`, and optional `includeRoutineCashouts` (false by default) |
 | POST | /api/v1/scan | Status after reconciliation |
 | GET | /api/v1/capabilities | VideoToolbox availability report |
 | WS | /api/v1/changes | `{type:"library.updated",timestamp:ISO8601}` invalidations |
@@ -93,6 +94,10 @@ HUD cues can include `player`, `cashGain`, and `perspective: "firstPerson"`. `ca
 New cue reports can include `cashGainObservedAt` in source seconds and `roundSecondsRemaining` for a corroborated round-clock reading on an objective cue. The optional `caption.play` object contains the first retained cue time, distinct elimination and team wipe counts, any corroborated team cash gain, and the round clock for the featured objective. Graphics versions 5 and later use optional segment `activity` entries with a cue `kind` and its source-relative `time` in seconds. Version 6 adds the reel opener and larger, colour-coded counters. Version 7 adds the newer motion cards and locally drawn textures. Version 8 recounts the overlay using the cues visible after trims and transitions. Version 9 adds optional `caption.story` with the title and the timed cues that support it.
 
 Graphics version 10 can include `cashoutSequence` on a payout cue and its play caption. It has the observed projected payout start, the `contest` interval, and an optional `teamStealCall` timestamp. Values are in source seconds. A corresponding story can also require the full contest interval.
+
+Detector v6 cues can include `assistTarget` and `lowHealth: {current, maximum}`. Graphics version 13 can include `caption.play.assists`, `caption.lowHealth`, `caption.matchRank` with the verified `embarkID`, optional `scoreAtStart` and signed `delta`, and `caption.rankedElimination` with the bracket `opponent`, `playerScore` and `opponentScore`. `finalsContext` reports `needsPlayer`, `needsKey`, `profileOnly`, `ambiguousMatch`, `matched`, or `unavailable` after an automatic lookup. The saved ranked context is distinct from an owner-confirmed match link. The settled provider match can include `rankedScoreDelta`, and current profile lookups can include `capturedAt`.
+
+Graphics version 14 adds the textured gameplay frame and action-led play titles. The stored cue times and counts continue to supply chapters and event badges.
 
 Reel reports with a generated JPEG include its source-relative `posterTime` in seconds. The completed job mirrors this as `reelPosterTime`. A paused folder remains in the folder list so recordings it previously imported can still reference that root.
 

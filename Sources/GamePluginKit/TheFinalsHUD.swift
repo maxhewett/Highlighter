@@ -91,7 +91,7 @@ public struct TheFinalsHUDTracker: Sendable {
     /// Bounds measured against the 720p and 1080p user's recordings. This English HUD preset is experimental.
     public static let profile = HUDProfile(
         id: "the-finals-english-hud",
-        version: 5,
+        version: 6,
         gameVersion: "2025–2026 sample recordings",
         regions: [
             HUDRegion(id: center, x: 0.32, y: 0.628, width: 0.37, height: 0.081),
@@ -111,13 +111,14 @@ public struct TheFinalsHUDTracker: Sendable {
     }
     private var active: [HUDCueKind: HUDCue] = [:]
     private var completed: [HUDCue] = []
-    private var pendingTarget: TargetReading?
+    private var pendingTargets: [HUDCueKind: TargetReading] = [:]
     private var lastSpectator = -Double.infinity
     private var lastDeath = -Double.infinity
     private var lastUnalive = -Double.infinity
     private var life = 0
     private var activeName = RepeatedReading<String>()
     private var spectatorName = RepeatedReading<String>()
+    private var recentHealth: [(time: Double, health: HUDHealth)] = []
     private var teamCash = RepeatedReading<Int>()
     private var balance: (amount: Int, timestamp: Double)?
     private var cashChange: (amount: Int, timestamp: Double)?
@@ -133,6 +134,7 @@ public struct TheFinalsHUDTracker: Sendable {
         if hasSpectator { lastSpectator = timestamp }
         if hasDeath { lastDeath = timestamp }
         if hasDeath || hasSpectator {
+            recentHealth.removeAll(keepingCapacity: true)
             if timestamp - lastUnalive > Self.bridge {
                 life += 1
                 activeName = RepeatedReading()
@@ -143,10 +145,16 @@ public struct TheFinalsHUDTracker: Sendable {
         if hasSpectator, let reading = readings[Self.spectatedPlayer], let name = Self.spectatorPlayer(reading) {
             spectatorName.observe(name, at: timestamp)
         }
-        if !isSpectator, timestamp - lastDeath > Self.bridge,
-           let reading = readings[Self.activePlayer], let name = Self.firstPersonPlayer(reading) {
-            activeName.observe(name, at: timestamp)
+        if !isSpectator, timestamp - lastDeath > Self.bridge, let reading = readings[Self.activePlayer] {
+            if let name = Self.firstPersonPlayer(reading) { activeName.observe(name, at: timestamp) }
+            if let line = Self.healthLine(reading), line.confidence >= 0.8 {
+                let values = line.text.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                if values.count == 2, values[0] <= values[1] {
+                    recentHealth.append((timestamp, HUDHealth(current: values[0], maximum: values[1])))
+                }
+            }
         }
+        recentHealth.removeAll { timestamp - $0.time > 1.4 }
         if let reading = readings[Self.scoreboard], let amount = Int(reading.text) {
             observeCash(amount, at: timestamp)
         }
@@ -169,6 +177,7 @@ public struct TheFinalsHUDTracker: Sendable {
                         cue.life = life
                     }
                     if hasDeath { cue.deathOverlay = true; cue.life = nil }
+                    if cue.perspective == .spectator || cue.deathOverlay { cue.lowHealth = nil }
                 }
                 if kind != .death, cue.perspective == .spectator, isSpectator, cue.player == nil, timestamp - cue.firstSeen <= 1.2 {
                     cue.player = player
@@ -181,7 +190,7 @@ public struct TheFinalsHUDTracker: Sendable {
             } else {
                 completed.append(cue)
                 active[kind] = nil
-                if kind == .elimination { pendingTarget = nil }
+                pendingTargets[kind] = nil
             }
         }
 
@@ -190,6 +199,16 @@ public struct TheFinalsHUDTracker: Sendable {
         }
         if let center = readings[Self.center], let kind = Self.centerKind(center.text) {
             record(kind, at: timestamp, reading: center, player: player)
+        }
+        if var kill = active[.elimination], kill.lowHealth == nil, kill.perspective == .firstPerson, !kill.deathOverlay,
+           timestamp - kill.firstSeen <= 0.55 {
+            let samples = recentHealth.filter { (-0.85...0.45).contains($0.time - kill.firstSeen) }
+            if let last = samples.last, let previous = samples.dropLast().last,
+               last.health.isLow, previous.health.isLow, last.health.maximum == previous.health.maximum,
+               last.time - previous.time >= 0.1, previous.time <= kill.firstSeen {
+                kill.lowHealth = last.time <= kill.firstSeen ? last.health : previous.health
+                active[.elimination] = kill
+            }
         }
     }
 
@@ -211,15 +230,17 @@ public struct TheFinalsHUDTracker: Sendable {
             (spectator && knownPlayer != nil && cue.player != nil && knownPlayer != cue.player)) {
             completed.append(cue)
             active[kind] = nil
-            if kind == .elimination { pendingTarget = nil }
+            pendingTargets[kind] = nil
         }
+        let target = Self.combatTarget(reading, kind: kind)
         if var cue = active[kind] {
-            if kind == .elimination, let target = Self.eliminationTarget(reading) {
-                if let previous = cue.eliminationTarget, Self.sameTarget(previous, target) {
-                    if target.hasPrefix(previous) { cue.eliminationTarget = target }
-                    pendingTarget = nil
-                } else if let pending = pendingTarget, time - pending.start <= 0.65, Self.sameTarget(target, pending.name) {
-                    if cue.eliminationTarget != nil {
+            if let target {
+                let previous = kind == .elimination ? cue.eliminationTarget : cue.assistTarget
+                if let previous, Self.sameTarget(previous, target) {
+                    if target.hasPrefix(previous) { Self.setTarget(target, on: &cue) }
+                    pendingTargets[kind] = nil
+                } else if let pending = pendingTargets[kind], time - pending.start <= 0.65, Self.sameTarget(target, pending.name) {
+                    if previous != nil {
                         // Keep the first sighting of the new name, even when the banner never disappeared.
                         cue.lastSeen = min(cue.lastSeen, pending.start)
                         completed.append(cue)
@@ -228,11 +249,11 @@ public struct TheFinalsHUDTracker: Sendable {
                                      deathOverlay: overlay, player: knownPlayer)
                         cue.life = perspective == .firstPerson ? life : nil
                     }
-                    cue.eliminationTarget = pending.name.hasPrefix(target) ? pending.name : target
-                    pendingTarget = nil
+                    Self.setTarget(pending.name.hasPrefix(target) ? pending.name : target, on: &cue)
+                    pendingTargets[kind] = nil
                 } else {
-                    pendingTarget = TargetReading(name: target, start: time, reading: reading)
-                    if cue.eliminationTarget != nil { return }
+                    pendingTargets[kind] = TargetReading(name: target, start: time, reading: reading)
+                    if previous != nil { return }
                 }
             }
             cue.lastSeen = time
@@ -242,7 +263,7 @@ public struct TheFinalsHUDTracker: Sendable {
                 cue.evidence = reading.text
             }
             cue.deathOverlay = cue.deathOverlay || overlay
-            if cue.deathOverlay { cue.life = nil }
+            if cue.deathOverlay { cue.life = nil; cue.lowHealth = nil }
             active[kind] = cue
         } else {
             let change = kind.isObjective ? cashNear(time) : nil
@@ -253,16 +274,20 @@ public struct TheFinalsHUDTracker: Sendable {
             )
             cue.cashGainObservedAt = change?.timestamp
             cue.life = perspective == .firstPerson ? life : nil
-            if kind == .elimination {
-                pendingTarget = Self.eliminationTarget(reading).map { TargetReading(name: $0, start: time, reading: reading) }
-            }
+            if let target { pendingTargets[kind] = TargetReading(name: target, start: time, reading: reading) }
             active[kind] = cue
         }
     }
 
-    private static func eliminationTarget(_ reading: HUDReading) -> String? {
+    private static func setTarget(_ target: String, on cue: inout HUDCue) {
+        if cue.kind == .elimination { cue.eliminationTarget = target }
+        else { cue.assistTarget = target }
+    }
+
+    private static func combatTarget(_ reading: HUDReading, kind: HUDCueKind) -> String? {
+        guard kind == .elimination || kind == .assist else { return nil }
         for line in reading.lines where line.confidence >= 0.75 && (0.18...0.55).contains(line.y) {
-            guard centerKind(line.text) == .elimination else { continue }
+            guard centerKind(line.text) == kind else { continue }
             let suffix = line.text.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init)
             let adjacent = reading.lines.filter {
                 $0.confidence >= 0.75 && $0.x >= line.x + 0.13 && abs($0.y - line.y) < 0.09
@@ -330,14 +355,18 @@ public struct TheFinalsHUDTracker: Sendable {
     }
 
     private static func firstPersonPlayer(_ reading: HUDReading) -> String? {
-        guard let health = reading.lines.filter({
-            $0.confidence >= 0.65 && $0.x < 0.35 &&
-                $0.text.range(of: #"^\s*[0-9]{1,3}\s*/\s*[0-9]{2,3}\s*$"#, options: .regularExpression) != nil
-        }).max(by: { $0.y < $1.y }) else { return nil }
+        guard let health = healthLine(reading) else { return nil }
         let names = reading.lines.filter {
             $0.confidence >= 0.65 && $0.x < 0.55 && (0.21...0.54).contains($0.y - health.y)
         }
         return names.max { $0.x < $1.x }.flatMap { handle(in: $0.text) }
+    }
+
+    private static func healthLine(_ reading: HUDReading) -> HUDTextLine? {
+        reading.lines.filter {
+            $0.confidence >= 0.65 && $0.x < 0.35 &&
+                $0.text.range(of: #"^\s*[0-9]{1,3}\s*/\s*[0-9]{2,3}\s*$"#, options: .regularExpression) != nil
+        }.max { $0.y < $1.y }
     }
 
     private static func handle(in text: String) -> String? {

@@ -52,14 +52,18 @@ import GamePluginKit
 @Test func namedDailyRosterKeepsOnlyMatchingCues() throws {
     let folder = WatchedFolder(id: "capture", path: "/tmp")
     let recording = Recording(path: "/tmp/fixture.mp4", folder: folder, fingerprint: "fixture", fileSize: 1, modified: 1)
-    var teammate = HUDCue(kind: .elimination, timestamp: 4, evidence: "Fixture", ocrConfidence: 1, player: "ONE")
-    teammate.samples = 2
+    let teammate = [4.0, 7].map { time in
+        var cue = HUDCue(kind: .elimination, timestamp: time, evidence: "Fixture", ocrConfidence: 1,
+                         perspective: .firstPerson, player: "ONE")
+        cue.samples = 2
+        return cue
+    }
     var other = HUDCue(kind: .cashoutComplete, timestamp: 16, evidence: "Fixture", ocrConfidence: 1, player: "TWO")
     other.samples = 2
     let reel = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
                           detector: "synthetic", detectorVersion: 1, range: ScanRange(start: 0, end: 25),
-                          decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [teammate, other],
-                          segments: [ReelSegment(start: 0, end: 22, cues: [teammate.id, other.id])], artifact: nil)
+                          decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: teammate + [other],
+                          segments: [ReelSegment(start: 0, end: 22, cues: (teammate + [other]).map(\.id))], artifact: nil)
     let request = try DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
                                          transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 30,
                                          players: ["ONE#1234"]).validated().request
@@ -67,7 +71,27 @@ import GamePluginKit
     let clip = try #require(plan.clips.first)
     #expect(plan.clips.count == 1)
     #expect(clip.caption?.player == "ONE")
+    #expect(clip.activity == teammate.map(ReelActivityCue.init))
     #expect(clip.end < other.firstSeen)
+}
+
+@Test func automaticMatchContextRequiresOneStrongCapturePlacement() {
+    let stamp = Date(timeIntervalSince1970: 1_800_000_000)
+    var item = Recording(path: "/tmp/fixture.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                         fingerprint: "fixture", fileSize: 1, modified: stamp.timeIntervalSince1970)
+    item.metadata = MediaMetadata(duration: 600, width: 1920, height: 1080, frameRate: 60, codec: "avc1", creationDate: stamp)
+    let clock = RecordingMatchClock(recording: item)
+    func match(_ name: String, start: Double, end: Double) -> MatchSnapshot {
+        MatchSnapshot(source: .finalsID, embarkID: "Fixture#0001", mode: "Ranked",
+                      startedAt: stamp.addingTimeInterval(start), endedAt: stamp.addingTimeInterval(end), providerMatchID: name)
+    }
+    let ending = match("ending", start: -590, end: -12)
+    let starting = match("starting", start: 9, end: 590)
+    let straddling = match("straddling", start: -259, end: 291)
+    #expect(MatchCandidate.automatic([ending], using: clock)?.timing?.assumedCaptureEdge == .end)
+    #expect(MatchCandidate.automatic([starting], using: clock)?.timing?.assumedCaptureEdge == .start)
+    #expect(MatchCandidate.automatic([ending, starting], using: clock) == nil)
+    #expect(MatchCandidate.automatic([straddling], using: clock) == nil)
 }
 
 private func temporary() throws -> URL { let url = FileManager.default.temporaryDirectory.appendingPathComponent("HighlighterTests-" + UUID().uuidString); try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true); return url }
@@ -103,6 +127,13 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
         let green = try centerPixel(second)
         #expect(red[0] > 160 && red[1] < 80 && red[2] < 80, "\(transition): first clip should still be red")
         #expect(green[0] < 80 && green[1] > 160 && green[2] < 80, "\(transition): second clip should still be green")
+        // The synthetic colors must also reach the four inside corners of the gameplay area.
+        for point in [CGPoint(x: 7, y: 3), CGPoint(x: 56, y: 3), CGPoint(x: 7, y: 29), CGPoint(x: 56, y: 29)] {
+            let firstCorner = try pixel(first, at: point)
+            let secondCorner = try pixel(second, at: point)
+            #expect(firstCorner[0] > 160 && firstCorner[1] < 80 && firstCorner[2] < 80)
+            #expect(secondCorner[0] < 80 && secondCorner[1] > 160 && secondCorner[2] < 80)
+        }
         if options.title != nil {
             let opening = try await generator.image(at: CMTime(value: 15, timescale: 30)).image
             let closing = try await generator.image(at: CMTime(seconds: artifact.duration - 0.3, preferredTimescale: 600)).image
@@ -554,6 +585,11 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let persisted = try LibraryStore(path: database)
     #expect(try await persisted.highlightSelection() == newSelection)
     #expect(try await persisted.enqueueReel(recordingID: imported.id, range: nil).id == edit.id)
+    // Enabling optional ranked review reopens an empty offline result without running OCR again.
+    try await persisted.saveFinalsContextSettings(.init(automatic: true))
+    let withRank = try await persisted.enqueueReel(recordingID: imported.id, range: nil)
+    #expect(withRank.id != edit.id && withRank.analysisSourceID == edit.id)
+    try await persisted.cancelQueuedJob(withRank.id)
     try await persisted.removeReel(edit.id)
     #expect(try await persisted.visibleReel(edit.id) == nil)
     #expect(try await persisted.reel(edit.id)?.sourceFingerprint == imported.fingerprint)
@@ -734,10 +770,16 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
         try await store.finishImport(item, jobID: job.id, automaticHighlights: false)
         _ = try await store.enqueueReel(recordingID: item.id, range: nil)
         let reel = try #require(await store.claimNext())
+        let cues = [26.0, 29, 55, 58].map { time in
+            var event = HUDCue(kind: .elimination, timestamp: time, evidence: "Synthetic edit fixture", ocrConfidence: 0.95)
+            event.samples = 3
+            return event
+        }
         let report = ReelReport(
             jobID: reel.id, recordingID: item.id, sourceFingerprint: item.fingerprint, detector: "fixture", detectorVersion: 1,
-            range: ScanRange(start: 0, end: 120), decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [],
-            segments: [ReelSegment(start: 10, end: 35, cues: []), ReelSegment(start: 50, end: 65, cues: [])], artifact: nil
+            range: ScanRange(start: 0, end: 120), decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: cues,
+            segments: [ReelSegment(start: 10, end: 35, cues: cues.prefix(2).map(\.id)),
+                       ReelSegment(start: 50, end: 65, cues: cues.suffix(2).map(\.id))], artifact: nil
         )
         try await store.completeReel(report)
     }

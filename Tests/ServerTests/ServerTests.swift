@@ -403,19 +403,31 @@ import JobEngine
         let result: String
         if url.path == "/v1/me" {
             result = #"{"username":"Fixture#0042"}"#
+        } else if url.path.hasSuffix("/bracket") {
+            #expect(url.absoluteString.hasSuffix("/Fixture%230042/matches/opaque-fixture-id/bracket"))
+            // Synthetic finals.id bracket with same-team, duplicate-handle and redacted rows.
+            result = """
+            {"teams":[{"teamIndex":0,"players":[{"name":"Fixture#0042","rankScore":18500},
+              {"name":"Teammate#0001","rankScore":30000}]},
+              {"teamIndex":1,"players":[{"name":"Opponent#1234","rankScore":21400},
+              {"name":"Private#0001","rankScore":null},{"name":"Duplicate#0001","rankScore":29000}]},
+              {"teamIndex":2,"players":[{"name":"Duplicate#0002","rankScore":28000}]}]}
+            """
         } else if url.path.hasSuffix("/matches") {
             #expect(url.absoluteString.hasSuffix("/Fixture%230042/matches?limit=12"))
             result = """
             {"results":[{"matchId":"opaque-fixture-id","mode":"ranked","kills":6,"deaths":3,
               "startedAt":"2026-12-01T09:10:00Z","endedAt":"2026-12-01T09:20:00Z",
-              "rounds":[{"map":"Fixture map"}]},
+              "rounds":[{"map":"Fixture map"}],"tournament":{"id":"fixture","live":false,"rsDelta":-460,"bracketAvailable":true}},
+              {"matchId":"live-fixture-id","mode":"ranked",
+              "tournament":{"id":"live","live":true,"rsDelta":500,"bracketAvailable":true}},
               {"matchId":"redacted-fixture-id","mode":"ranked","private":true}]}
             """
         } else {
             let hidden = url.absoluteString.hasSuffix("/Hidden%230042")
             result = """
             {"username":"\(hidden ? "Hidden" : "Fixture")#0042","rankScoreHidden":\(hidden),
-              "ranked":{"score":19000,"leagueName":"Fixture league"}}
+              "ranked":{"score":19000,"leagueName":"Fixture league","capturedAt":"2026-12-01T09:22:00Z"}}
             """
         }
         return (Data(result.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
@@ -446,15 +458,27 @@ import JobEngine
         try await app.testing().test(.POST, recordingPath + "/match/lookup", headers: headers,
                                      body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: {
             let rows = try $0.content.decode([MatchCandidate].self)
-            let match = try #require(rows.first?.match)
-            #expect(rows.count == 1 && match.source == .finalsID && match.providerMatchID == "opaque-fixture-id")
+            let match = try #require(rows.first(where: { $0.match.providerMatchID == "opaque-fixture-id" })?.match)
+            #expect(rows.count == 2 && match.source == .finalsID)
             #expect(match.stats.eliminations == 6 && match.map == "Fixture map")
+            #expect(match.rankedScoreDelta == -460 && match.rankBracketAvailable == true)
+            #expect(rows.first(where: { $0.match.providerMatchID == "live-fixture-id" })?.match.rankedScoreDelta == nil)
         })
+        let matches = try await client.recent(for: "Fixture#0042")
+        let match = try #require(matches.first { $0.providerMatchID == "opaque-fixture-id" })
+        let bracket = try #require(try await client.bracket(for: match))
+        #expect(bracket.startScore(for: "Fixture#0042") == 18_500)
+        #expect(bracket.elimination(by: "Fixture#0042", target: "OPPONENT") ==
+                RankedElimination(opponent: "Opponent#1234", playerScore: 18_500, opponentScore: 21_400))
+        for target in ["PRIVATE", "DUPLICATE", "TEAMMATE", "OPPONEN"] {
+            #expect(bracket.elimination(by: "Fixture#0042", target: target) == nil)
+        }
         for (name, score) in [("Fixture#0042", 19_000), ("Hidden#0042", nil)] as [(String, Int?)] {
             try await app.testing().test(.POST, recordingPath + "/ranked-players/lookup", headers: headers,
                 body: ByteBuffer(bytes: try JSONCoding.encoder().encode(["embarkID": name])), afterResponse: {
                     let rank = try $0.content.decode(RankedPlayerLookup.self)
                     #expect(rank.score == score && rank.source == .finalsID)
+                    if score != nil { #expect(rank.capturedAt != nil) }
                 })
         }
         try await app.asyncShutdown()
@@ -678,6 +702,10 @@ import JobEngine
         try await app.testing().test(.GET, "/api/v1/settings/finals-roster", headers: host, afterResponse: {
             #expect($0.status == .forbidden)
         })
+        try await app.testing().test(.PUT, "/api/v1/settings/finals-id/automatic-context", headers: localWrite,
+                                     body: ByteBuffer(string: #"{"automatic":true}"#), afterResponse: {
+            #expect($0.status == .forbidden)
+        })
         try await app.testing().test(.GET, settingsPath, headers: host, afterResponse: {
             let status = try $0.content.decode(ArenyzeSettingsStatus.self)
             #expect(status.keySource == .environment)
@@ -734,6 +762,26 @@ import JobEngine
             #expect(monitor.scanIntervalSeconds == 60 && !monitor.automaticHighlights)
         })
         try await app.testing().test(.GET, "/api/v1/publishing/discord", headers: headers, afterResponse: { #expect($0.status == .ok) })
+        let context = "/api/v1/settings/finals-id/automatic-context"
+        try await app.testing().test(.GET, context, headers: headers, afterResponse: {
+            let saved = try $0.content.decode(FinalsContextSettings.self)
+            #expect(!saved.automatic)
+        })
+        try await app.testing().test(.PUT, context, headers: headers, body: ByteBuffer(string: #"{"automatic":true}"#),
+                                     afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.GET, context, headers: ["Host": "192.168.2.8:8798"], afterResponse: {
+            let saved = try $0.content.decode(FinalsContextSettings.self)
+            #expect(saved.automatic)
+        })
+        let exports = "/api/v1/settings/clip-exports"
+        try await app.testing().test(.PUT, exports, headers: headers,
+                                     body: ByteBuffer(string: #"{"destination":"subfolder","presentation":"fullFrame"}"#),
+                                     afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.PUT, exports, headers: headers,
+                                     body: ByteBuffer(string: #"{"destination":"alongside"}"#), afterResponse: {
+            let saved = try $0.content.decode(ClipExportSettings.self)
+            #expect(saved.presentation == .fullFrame)
+        })
         let crossOrigin: HTTPHeaders = ["Host": "10.36.4.8:8798", "Origin": "http://192.168.2.8:8798"]
         try await app.testing().test(.PUT, "/api/v1/settings/folder-processing", headers: crossOrigin, body: body,
                                      afterResponse: { #expect($0.status == .forbidden) })
@@ -745,6 +793,12 @@ import JobEngine
         try await app.asyncShutdown()
         throw error
     }
+}
+
+private func discordPayload(from body: Data) throws -> [String: Any] {
+    let separator = try #require(body.range(of: Data("\r\n\r\n".utf8)))
+    let end = try #require(body.range(of: Data("\r\n--highlighter-".utf8), in: separator.upperBound..<body.endIndex))
+    return try #require(JSONSerialization.jsonObject(with: body[separator.upperBound..<end.lowerBound]) as? [String: Any])
 }
 
 private actor CapturedDiscordPosts {
@@ -768,9 +822,12 @@ private actor CapturedDiscordPosts {
         #expect(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
         let prefix = count == 1 ? "daily-highlights" : "highlighter"
         #expect(body.range(of: Data("name=\"files[0]\"; filename=\"\(prefix)-2026-12-04.mp4\"".utf8)) != nil)
-        #expect(body.range(of: Data("\"allowed_mentions\"".utf8)) != nil)
+        let payload = try discordPayload(from: body)
+        #expect(payload["content"] as? String == (count == 1 ? "Highlights from 4 December 2026" : "Recorded 4 December 2026"))
+        #expect(payload["embeds"] == nil)
+        #expect((payload["allowed_mentions"] as? [String: [String]])?["parse"] == [])
+        #expect((payload["attachments"] as? [[String: Any]])?.first?["filename"] as? String == "\(prefix)-2026-12-04.mp4")
         #expect(body.range(of: Data("SYNTHETIC_DISCORD_ATTACHMENT".utf8)) != nil)
-        if count == 2 { #expect(body.range(of: Data("Team wipes".utf8)) != nil) }
         let result = Data(#"{"id":"123456789012345679","guild_id":"123456789012345680","channel_id":"123456789012345681"}"#.utf8)
         return (result, response)
     }
@@ -779,6 +836,7 @@ private actor CapturedDiscordPosts {
 private actor ScheduledUploadFixture {
     private(set) var count = 0
     private(set) var receivedBytes: [Int] = []
+    private(set) var captions: [String] = []
     let acceptedBytes: Int?
 
     init(acceptedBytes: Int? = nil) { self.acceptedBytes = acceptedBytes }
@@ -788,6 +846,9 @@ private actor ScheduledUploadFixture {
         let url = try #require(request.url)
         #expect(request.httpMethod == "POST" && url.host == "discord.com")
         #expect(body.range(of: Data("ftyp".utf8)) != nil)
+        let payload = try discordPayload(from: body)
+        captions.append(try #require(payload["content"] as? String))
+        #expect(payload["embeds"] == nil)
         receivedBytes.append(body.count)
         if let acceptedBytes, body.count > acceptedBytes {
             let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil))
@@ -937,12 +998,15 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     #expect(try await publisher.status(now: post).waiting?.contains("finish analysis") == true)
 
     let analysis = try #require(await store.claimNext())
-    var cue = HUDCue(kind: .elimination, timestamp: 0.5, evidence: "Synthetic cue", ocrConfidence: 1)
-    cue.samples = 2
-    let segment = ReelSegment(start: 0, end: 1.9, cues: [cue.id])
+    let cues = [0.5, 0.9].map { time in
+        var cue = HUDCue(kind: .elimination, timestamp: time, evidence: "Synthetic cue", ocrConfidence: 1)
+        cue.samples = 2
+        return cue
+    }
+    let segment = ReelSegment(start: 0, end: 1.9, cues: cues.map(\.id))
     try await store.completeReel(ReelReport(jobID: analysis.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
         detector: "synthetic-fixture", detectorVersion: 1, range: ScanRange(start: 0, end: 2),
-        decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [cue], segments: [segment], artifact: nil))
+        decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: cues, segments: [segment], artifact: nil))
     let analyzed = post.addingTimeInterval(20)
     try await publisher.tick(now: analyzed)
     #expect(try await publisher.status(now: analyzed).waiting?.contains("saved players") == true)
@@ -967,6 +1031,8 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     #expect(try await publisher.runLatestSession(now: analyzed.addingTimeInterval(10)).id == queued.id)
     try await publisher.tick(now: analyzed.addingTimeInterval(30))
     #expect(await fixture.count == 1)
+    let captions = await fixture.captions.map { $0.replacingOccurrences(of: #"\s*–\s*"#, with: "–", options: .regularExpression) }
+    #expect(captions == ["Highlights from 4–5 December 2026"])
 }
 
 @Test func discordDeliveryIsPrivateDurableAndDoesNotPostTwice() async throws {

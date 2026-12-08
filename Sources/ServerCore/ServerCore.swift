@@ -37,6 +37,7 @@ extension RankedPlayerSnapshot: @retroactive Content {}
 extension RankedPlayerLookup: @retroactive Content {}
 extension ArenyzeSettingsStatus: @retroactive Content {}
 extension FinalsRoster: @retroactive Content {}
+extension FinalsContextSettings: @retroactive Content {}
 extension NetworkAccessOptions: @retroactive Content {}
 extension NetworkAccessStatus: @retroactive Content {}
 
@@ -379,7 +380,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.get("settings", "clip-exports") { req async throws -> ClipExportSettings in
         let saved = try await store.clipExportSettings()
-        return canManage(req) ? saved : ClipExportSettings(destination: saved.destination)
+        return canManage(req) ? saved : ClipExportSettings(destination: saved.destination, presentation: saved.presentation)
     }
     api.put("settings", "clip-exports") { req async throws -> ClipExportSettings in
         let input = try req.content.decode(ClipExportSettings.self)
@@ -457,6 +458,16 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let finalsLookup else { throw Abort(.serviceUnavailable) }
         do { return try await FinalsAccountStatus(embarkID: finalsLookup.accountUsername()) }
         catch { throw providerFailure(error, service: .finalsID) }
+    }
+    finalsAPI.get("automatic-context") { req async throws -> FinalsContextSettings in
+        try requireManagementAccess(req)
+        return try await store.finalsContextSettings()
+    }
+    finalsAPI.put("automatic-context") { req async throws -> FinalsContextSettings in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(FinalsContextSettings.self)
+        try await store.saveFinalsContextSettings(input)
+        return input
     }
     @Sendable func configuredLookup(_ req: Request) async throws -> ArenyzeMatches? {
         guard canManage(req) else { return nil }

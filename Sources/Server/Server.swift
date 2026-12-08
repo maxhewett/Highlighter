@@ -59,9 +59,12 @@ import ServerCore
             wordmark: webRoot.appendingPathComponent("brand/wordmark.png"),
             glyph: webRoot.appendingPathComponent("brand/glyph.png")
         )
+        let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
+            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
         let highlights = HighlightPipeline(store: store, outputs: outputs,
                                           posters: storage.appendingPathComponent("reel-posters"),
                                           previews: storage.appendingPathComponent("reel-scan-previews"), theme: theme,
+                                          finalsLookup: finalsLookup, finalsRoster: { try await discord.finalsRoster() },
                                           validateSource: validateSource)
         let montages = DailyMontagePipeline(store: store, outputs: outputs,
                                             theme: theme, validateSource: validateSource)
@@ -87,8 +90,6 @@ import ServerCore
         let inspector = HUDInspector()
         let matchLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
                                          environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_ARENYZE_API_KEY"])
-        let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
-            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
         let serverEnvironment = environment
         let network = NetworkListener(configuration: c, file: storage.appendingPathComponent(".network-access.json"),
                                       logger: app.logger) { access, control in

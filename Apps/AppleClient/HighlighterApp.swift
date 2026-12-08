@@ -1,6 +1,8 @@
 import AppKit
+import Combine
 import Darwin
 import SharedModels
+import Sparkle
 import SwiftUI
 
 @main
@@ -9,7 +11,7 @@ struct HighlighterApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            ServerMenu(controller: controller)
+            ServerMenu(controller: controller, updates: controller.updates)
         } label: {
             Image(nsImage: Self.menuGlyph)
                 .accessibilityLabel("Highlighter")
@@ -29,6 +31,7 @@ struct HighlighterApp: App {
 
 private struct ServerMenu: View {
     @ObservedObject var controller: ServerController
+    @ObservedObject var updates: UpdateController
 
     var body: some View {
         Text(controller.state.title)
@@ -68,8 +71,33 @@ private struct ServerMenu: View {
         Button("Open Server Log") { controller.openLog() }
             .disabled(controller.logURL == nil)
         Divider()
+        Button("Check for Updates…") { updates.checkForUpdates() }
+            .disabled(!updates.canCheckForUpdates)
         Button("Quit Highlighter") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+}
+
+@MainActor
+private final class UpdateController: ObservableObject {
+    @Published private(set) var canCheckForUpdates = false
+    private let sparkle: SPUStandardUpdaterController
+    private var observation: AnyCancellable?
+
+    init() {
+        sparkle = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+        observation = sparkle.updater.publisher(for: \.canCheckForUpdates).sink { [weak self] available in
+            Task { @MainActor [weak self] in self?.canCheckForUpdates = available }
+        }
+    }
+
+    func start() {
+        sparkle.startUpdater()
+    }
+
+    func checkForUpdates() {
+        NSApp.activate()
+        sparkle.checkForUpdates(nil)
     }
 }
 
@@ -98,6 +126,7 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
     @Published private(set) var logURL: URL?
     @Published private(set) var phoneAddress: String?
     @Published private(set) var phoneSettings: PhoneAccessConfiguration?
+    let updates = UpdateController()
 
     @Published private var child: Process?
     private var monitor: Task<Void, Never>?
@@ -120,6 +149,7 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        updates.start()
         monitor = Task {
             await startServer()
             while !Task.isCancelled {

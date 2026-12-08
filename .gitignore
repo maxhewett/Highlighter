@@ -1,4 +1,6 @@
 .build/
+.shiphook/
+release-artifacts/
 .swiftpm/
 .DS_Store
 WebUI/node_modules/

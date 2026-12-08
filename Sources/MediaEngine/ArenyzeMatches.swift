@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import SharedModels
 
-/// Provider clients use separate credentials and caches. Lookups are initiated by the owner.
+/// Provider clients use separate credentials and caches.
 public actor ArenyzeMatches {
     public enum Service: Sendable {
         case arenyze, finalsID
@@ -47,7 +47,7 @@ public actor ArenyzeMatches {
     }
 
     private struct FinalsCard: Decodable {
-        struct Rank: Decodable { let score: Int?; let leagueName: String? }
+        struct Rank: Decodable { let score: Int?; let leagueName: String?; let capturedAt: Date? }
         let username: String?
         let ranked: Rank?
         let rankScoreHidden: Bool
@@ -57,6 +57,7 @@ public actor ArenyzeMatches {
         struct Row: Decodable {
             struct Round: Decodable { let map: String? }
             struct Finish: Decodable { let place: Int; let exact: Bool }
+            struct Tournament: Decodable { let live: Bool; let bracketAvailable: Bool; let rsDelta: Int? }
             let matchId: String
             let mode: String
             let gameMode: String?
@@ -66,6 +67,7 @@ public actor ArenyzeMatches {
             let deaths: Int?
             let finish: Finish?
             let rounds: [Round]?
+            let tournament: Tournament?
             let `private`: Bool?
         }
         let results: [Row]
@@ -179,12 +181,7 @@ public actor ArenyzeMatches {
         loading = true
         defer { loading = false }
 
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let value = try decoder.singleValueContainer().decode(String.self)
-            if let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value) { return parsed }
-            return try Date.ISO8601FormatStyle().parse(value)
-        }
+        let decoder = Self.providerDecoder()
         let matches: [MatchSnapshot]
         switch service {
         case .arenyze:
@@ -199,17 +196,7 @@ public actor ArenyzeMatches {
             }
         case .finalsID:
             let page = try await decoder.decode(FinalsPage.self, from: fetchPlayer(name, suffix: "/matches?limit=12"))
-            let sourceURL = try URL(string: "https://finals.id/player/\(Self.encodedName(name))")
-            matches = page.results.prefix(12).compactMap { row in
-                guard row.private != true else { return nil }
-                let maps = Set((row.rounds ?? []).compactMap(\.map))
-                let dated = row.startedAt != nil && row.endedAt != nil
-                return try? MatchSnapshot(source: .finalsID, url: sourceURL, embarkID: name,
-                    map: maps.count == 1 ? maps.first : nil, mode: row.gameMode ?? row.mode,
-                    startedAt: dated ? row.startedAt : nil, endedAt: dated ? row.endedAt : nil,
-                    placement: row.finish?.exact == true ? row.finish?.place : nil,
-                    stats: MatchStats(eliminations: row.kills, deaths: row.deaths), providerMatchID: row.matchId).validated()
-            }
+            matches = page.results.prefix(12).compactMap { Self.finalsMatch($0, username: name) }
         }
         cache = cache.filter { clock.now - $0.value.storedAt < .seconds(90) }
         if cache.count >= 16, let oldest = cache.min(by: { $0.value.storedAt < $1.value.storedAt })?.key {
@@ -237,11 +224,12 @@ public actor ArenyzeMatches {
                                             score: ranked ? player.currentScore : nil,
                                             league: ranked ? player.currentLeague : nil, clubTag: player.clubTag, source: .arenyze)
         case .finalsID:
-            let card = try JSONDecoder().decode(FinalsCard.self, from: data)
+            let card = try Self.providerDecoder().decode(FinalsCard.self, from: data)
             let ranked = !card.rankScoreHidden && card.ranked?.score.map { (0...999_999_999).contains($0) } == true
             result = try RankedPlayerLookup(embarkID: MatchSnapshot.validatedEmbarkID(card.username ?? name),
                                             score: ranked ? card.ranked?.score : nil,
-                                            league: ranked ? card.ranked?.leagueName : nil, clubTag: nil, source: .finalsID)
+                                            league: ranked ? card.ranked?.leagueName : nil, clubTag: nil, source: .finalsID,
+                                            capturedAt: ranked ? card.ranked?.capturedAt : nil, scoreHidden: card.rankScoreHidden)
         }
         profiles = profiles.filter { clock.now - $0.value.storedAt < .seconds(90) }
         if profiles.count >= 16, let oldest = profiles.min(by: { $0.value.storedAt < $1.value.storedAt })?.key {
@@ -249,6 +237,53 @@ public actor ArenyzeMatches {
         }
         profiles[identifier] = (clock.now, result)
         return result
+    }
+
+    private static func providerDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let value = try decoder.singleValueContainer().decode(String.self)
+            if let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value) { return parsed }
+            return try Date.ISO8601FormatStyle().parse(value)
+        }
+        return decoder
+    }
+
+    private static func finalsMatch(_ row: FinalsPage.Row, username: String) -> MatchSnapshot? {
+        guard row.private != true, let encoded = try? encodedName(username) else { return nil }
+        let mode = row.gameMode ?? row.mode
+        let ranked = mode.caseInsensitiveCompare("ranked") == .orderedSame && row.tournament?.live == false
+        let maps = Set((row.rounds ?? []).compactMap(\.map))
+        let dated = row.startedAt != nil && row.endedAt != nil
+        return try? MatchSnapshot(source: .finalsID, url: URL(string: "https://finals.id/player/\(encoded)"), embarkID: username,
+            map: maps.count == 1 ? maps.first : nil, mode: mode, startedAt: dated ? row.startedAt : nil,
+            endedAt: dated ? row.endedAt : nil, placement: row.finish?.exact == true ? row.finish?.place : nil,
+            stats: MatchStats(eliminations: row.kills, deaths: row.deaths), providerMatchID: row.matchId,
+            rankedScoreDelta: ranked ? row.tournament?.rsDelta : nil,
+            rankBracketAvailable: ranked ? row.tournament?.bracketAvailable : nil).validated()
+    }
+
+    public func finalsMatch(confirmed match: MatchSnapshot) async throws -> MatchSnapshot? {
+        guard service == .finalsID, match.source == .finalsID, let matchID = match.providerMatchID else { return nil }
+        guard !loading else { throw LookupError.busy }
+        if let nextAllowed, clock.now < nextAllowed { throw LookupError.quota }
+        loading = true
+        defer { loading = false }
+        let row = try await Self.providerDecoder().decode(FinalsPage.Row.self,
+            from: fetchPlayer(match.embarkID, suffix: "/matches/" + Self.encodedName(matchID)))
+        guard row.matchId == matchID else { return nil }
+        return Self.finalsMatch(row, username: match.embarkID)
+    }
+
+    public func bracket(for match: MatchSnapshot) async throws -> FinalsRankedBracket? {
+        guard service == .finalsID, match.source == .finalsID, match.isRanked, match.rankBracketAvailable == true,
+              let matchID = match.providerMatchID else { return nil }
+        guard !loading else { throw LookupError.busy }
+        if let nextAllowed, clock.now < nextAllowed { throw LookupError.quota }
+        loading = true
+        defer { loading = false }
+        let data = try await fetchPlayer(match.embarkID, suffix: "/matches/" + Self.encodedName(matchID) + "/bracket")
+        return try JSONDecoder().decode(FinalsRankedBracket.self, from: data)
     }
 
     public func accountUsername() async throws -> String? {
@@ -314,6 +349,44 @@ public actor ArenyzeMatches {
             data.append(byte)
         }
         return (data, http)
+    }
+}
+
+public struct FinalsRankedBracket: Decodable, Sendable {
+    struct Team: Decodable, Sendable {
+        struct Player: Decodable, Sendable {
+            let name: String?
+            let rankScore: Int?
+
+            var score: Int? { rankScore.flatMap { (0...999_999_999).contains($0) ? $0 : nil } }
+        }
+        let teamIndex: Int
+        let players: [Player]
+    }
+    let teams: [Team]
+
+    private func owner(_ embarkID: String) -> (team: Int, score: Int)? {
+        let matches = teams.flatMap { team in
+            team.players.filter { $0.name?.caseInsensitiveCompare(embarkID) == .orderedSame }.map { (team.teamIndex, $0) }
+        }
+        guard matches.count == 1, let score = matches[0].1.score else { return nil }
+        return (matches[0].0, score)
+    }
+
+    public func startScore(for embarkID: String) -> Int? { owner(embarkID)?.score }
+
+    public func elimination(by embarkID: String, target: String) -> RankedElimination? {
+        guard let victor = owner(embarkID) else { return nil }
+        let matches = teams.flatMap { team in
+            team.players.filter {
+                // The v5+ banner tracker stores an uppercase ASCII handle without separators.
+                WatchRoster.handle($0.name ?? "")?.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) } == target
+            }.map { (team.teamIndex, $0) }
+        }
+        guard matches.count == 1, matches[0].0 != victor.team, let opponent = matches[0].1.name,
+              (try? MatchSnapshot.validatedEmbarkID(opponent)) != nil, let score = matches[0].1.score,
+              score > victor.score else { return nil }
+        return RankedElimination(opponent: opponent, playerScore: victor.score, opponentScore: score)
     }
 }
 

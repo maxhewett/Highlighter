@@ -51,13 +51,17 @@ New highlight and daily reels carry a small H in the corner. The individual reel
 ## Publish to Discord
 
 1. From a full-access WebUI session, open **Publishing**. Paste an incoming Discord channel webhook into the password field. **Check webhook** verifies the destination without sending a message. Save it when ready.
-2. Use **Post to Discord** on an individual highlight or daily reel to share its MP4. The delivery history records the result and links to the message when Discord returns its channel ID.
+2. Use **Post to Discord** on an individual highlight or daily reel to share its MP4 with a short date line above it. The delivery history records the result and links to the message when Discord returns its channel ID.
 3. Set the time, time zone and date basis, then save with **Automatically build and post** enabled. Highlighter builds the reel from analyzed recordings and posts it. **Use a session window** can gather an overnight session such as **21:00–02:00** for a **09:00** post. Use **Build and post latest session** to run the saved session on demand.
 4. Choose **Only include saved players** to filter by HUD tags. Manage the roster in **Settings → THE FINALS integrations**. The finals.id club link opens the club page.
 
 Publishing sends the original MP4 when it fits the selected **Discord upload limit**. A larger reel gets a separate compressed copy. If Discord refuses the size, Highlighter retries with a smaller copy from the same reel. See what happened on the reel or in **Delivery history** and download the full-quality MP4 from Highlighter.
 
 See [Discord setup and SwiftBot options](Documentation/Discord.md).
+
+## Update the Mac app
+
+Choose **Check for Updates…** in the Highlighter menu for Sparkle updates. ShipHook builds and notarizes the app and publishes its signed updates. [ShipHook setup](Documentation/Deployment.md#shiphook-and-sparkle-updates)
 
 ## Development
 
@@ -92,4 +96,4 @@ For bounded builds, use `python3 Scripts/xcode.py Server test`, `python3 Scripts
 
 Project maintenance: `python3 Scripts/generate-project.py` regenerates the deterministic native project and shared schemes when adding source targets/files. All project modules are native Xcode framework/tool/app/test targets. No root Package.swift is used. Token source: DesignSystem/tokens.json; generator produces Swift/CSS.
 
-See [architecture](Documentation/Architecture.md), [roadmap](Documentation/Roadmap.md), [API](Documentation/API.md), [deployment and backups](Documentation/Deployment.md), and [verification](Documentation/Verification.md). Font licences ship with WebUI/public/fonts. No proprietary game assets are redistributed.
+See [architecture](Documentation/Architecture.md), [roadmap](Documentation/Roadmap.md), [API](Documentation/API.md), [deployment and backups](Documentation/Deployment.md), and [verification](Documentation/Verification.md). The font and Sparkle licences ship with the bundled assets. No proprietary game assets are redistributed.

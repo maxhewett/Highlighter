@@ -14,14 +14,19 @@ public struct HighlightPipeline: Sendable {
     private let previews: URL?
     private let theme: ReelTheme
     private let validateSource: @Sendable (Recording) async throws -> URL
+    private let finalsLookup: ArenyzeMatches?
+    private let finalsRoster: @Sendable () async throws -> FinalsRoster
 
     public init(store: LibraryStore, outputs: ClipOutputs, posters: URL? = nil, previews: URL? = nil, theme: ReelTheme = .init(),
+                finalsLookup: ArenyzeMatches? = nil, finalsRoster: @escaping @Sendable () async throws -> FinalsRoster = { .init() },
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
         self.outputs = outputs
         self.posters = posters
         self.previews = previews
         self.theme = theme
+        self.finalsLookup = finalsLookup
+        self.finalsRoster = finalsRoster
         self.validateSource = validateSource
     }
 
@@ -55,6 +60,16 @@ public struct HighlightPipeline: Sendable {
                 reviewedCues[index].cashoutSequence = sequences[reviewedCues[index].id]
             }
         }
+        let linkedMatch = try await store.recordingMatch(recording.id)
+        let finals = try await store.finalsContextSettings().automatic
+            ? await resolveFinalsContext(recording, cues: reviewedCues, linkedMatch: linkedMatch, pointBreakHUD: pointBreakHUD) : nil
+        if let mode = finals?.mode, identifiedRecording.linkedGameMode == nil {
+            identifiedRecording.detectedGameMode = mode
+        }
+        for index in reviewedCues.indices {
+            let cue = reviewedCues[index]
+            reviewedCues[index].rankedElimination = finals?.rankedElimination(for: cue)
+        }
         let selection: HighlightSelection
         if let saved = job.highlightSelection { selection = saved }
         else { selection = try await store.highlightSelection() }
@@ -79,9 +94,20 @@ public struct HighlightPipeline: Sendable {
         let snapshots = recording.rankedPlayers ?? []
         let segments = cuts.map { cut in
             var segment = cut
-            segment.caption = HighlightScoring.caption(for: cut.cues.compactMap { cuesByID[$0] }, from: cut.start, to: cut.end,
-                                                       participation: cues)?
+            let activity = cut.cues.compactMap { cuesByID[$0] }
+            let visible = cues.filter { $0.firstSeen >= cut.start && $0.firstSeen < cut.end }
+            let moment = HighlightScoring.moment(in: activity, selection: selection, streak: cut.streak, participation: visible)
+            let caption = moment.flatMap {
+                HighlightScoring.caption(for: activity, from: cut.start, to: cut.end, participation: visible, moment: $0)
+            } ?? cut.caption
+            segment.caption = caption?
                 .withRankedPlayer(from: snapshots)
+            if var caption = segment.caption, caption.perspective == .firstPerson,
+               let player = caption.player, let finals, finals.matches(player) {
+                caption.rankedPlayer = finals.hidesRank ? nil : finals.profile ?? caption.rankedPlayer
+                if finals.contains(caption.timestamp) { caption.matchRank = finals.matchRank }
+                segment.caption = caption
+            }
             return segment
         }
         let identity = segments.isEmpty ? nil : ReelIdentity(recording: identifiedRecording, cues: cues, segments: segments)
@@ -94,12 +120,13 @@ public struct HighlightPipeline: Sendable {
             }
         }
 
+        let presentation = try await store.clipExportSettings().presentation ?? .framed
         let rendered: ReelArtifact?
         if let identity {
             try await store.setReelProgress(job.id, phase: .rendering)
             let local = try outputs.beginRender(job.id)
             rendered = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
-                destination: local, theme: theme) { fraction in
+                destination: local, theme: theme, presentation: presentation) { fraction in
                     try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
                 }
             _ = try await validateSource(recording)
@@ -117,8 +144,9 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 12,
-            cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 14,
+            cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
+            finalsContext: finals?.state
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,
@@ -128,6 +156,98 @@ public struct HighlightPipeline: Sendable {
         } else {
             try await store.completeReel(report)
         }
+    }
+
+    private struct FinalsContext {
+        var state: FinalsContextState
+        var embarkID: String?
+        var profile: RankedPlayerSnapshot?
+        var mode: String?
+        var recordingWindow: ScanRange?
+        var bracket: FinalsRankedBracket?
+        var matchRank: ReelMatchRank?
+        var hidesRank = false
+
+        func matches(_ player: String) -> Bool {
+            guard let embarkID, let name = WatchRoster.handle(embarkID) else { return false }
+            return name == WatchRoster.handle(player)
+        }
+
+        func contains(_ timestamp: Double) -> Bool {
+            recordingWindow.map { timestamp >= $0.start && timestamp <= $0.end } ?? true
+        }
+
+        func rankedElimination(for cue: HUDCue) -> RankedElimination? {
+            guard cue.kind == .elimination, cue.suitableForReel, cue.perspective == .firstPerson,
+                  let player = cue.player, matches(player), contains(cue.firstSeen), let embarkID,
+                  let target = cue.eliminationTarget else { return nil }
+            return bracket?.elimination(by: embarkID, target: target)
+        }
+    }
+
+    private func resolveFinalsContext(_ recording: Recording, cues: [HUDCue], linkedMatch: MatchSnapshot?,
+                                      pointBreakHUD: Bool) async -> FinalsContext {
+        guard let finalsLookup else { return FinalsContext(state: .needsKey) }
+        var context = FinalsContext(state: .needsPlayer)
+        do {
+            guard try await finalsLookup.settings().lookupAvailable else { return FinalsContext(state: .needsKey) }
+            let observed = Set(cues.filter {
+                $0.suitableForReel && $0.perspective == .firstPerson && ($0.kind == .elimination || $0.kind == .assist)
+            }.compactMap { $0.player.flatMap(WatchRoster.handle) })
+            guard !observed.isEmpty else { return context }
+            let roster = try await finalsRoster()
+            let known = [linkedMatch?.embarkID, WatchRoster.lookupIDs([recording.player]).first].compactMap { $0 }
+            let rosterMatches = roster.lookupIDs.filter { WatchRoster.handle($0).map(observed.contains) == true }
+            var player = known.first { WatchRoster.handle($0).map(observed.contains) == true }
+                ?? (rosterMatches.count == 1 ? rosterMatches.first : nil)
+            if player == nil, let owner = try await finalsLookup.accountUsername(),
+               WatchRoster.handle(owner).map(observed.contains) == true { player = owner }
+            guard let embarkID = player, let handle = WatchRoster.handle(embarkID) else { return context }
+            context.embarkID = embarkID
+            let lookup = try await finalsLookup.ranked(for: embarkID)
+            guard lookup.embarkID.caseInsensitiveCompare(embarkID) == .orderedSame else { return context }
+            context.hidesRank = lookup.scoreHidden == true
+            if let score = lookup.score {
+                var snapshot = RankedPlayerSnapshot(hudName: handle, embarkID: lookup.embarkID, score: score,
+                                                    league: lookup.league, source: .finalsID)
+                snapshot.capturedAt = lookup.capturedAt ?? Date()
+                context.profile = try? snapshot.validated()
+            }
+            context.state = .ambiguousMatch
+            let match: MatchSnapshot
+            if let linkedMatch, linkedMatch.embarkID.caseInsensitiveCompare(embarkID) == .orderedSame {
+                if linkedMatch.source == .finalsID {
+                    guard let refreshed = try await finalsLookup.finalsMatch(confirmed: linkedMatch) else { return context }
+                    match = refreshed
+                } else {
+                    context.state = .profileOnly
+                    return context
+                }
+            } else {
+                let recent = try await finalsLookup.recent(for: embarkID)
+                let clock = RecordingMatchClock(recording: recording)
+                guard let candidate = MatchCandidate.automatic(recent, using: clock),
+                      let start = candidate.match.startedAt, let end = candidate.match.endedAt, let timing = candidate.timing else {
+                    return context
+                }
+                match = candidate.match
+                let origin = clock.timestamp.addingTimeInterval(timing.assumedCaptureEdge == .end ? -clock.duration : 0)
+                context.recordingWindow = ScanRange(start: start.timeIntervalSince(origin), end: end.timeIntervalSince(origin))
+            }
+            if pointBreakHUD, match.mode?.lowercased().filter(\.isLetter) != "pointbreak" { return context }
+            context.state = .matched
+            context.mode = match.mode
+            if match.isRanked, lookup.scoreHidden != true {
+                context.bracket = try? await finalsLookup.bracket(for: match)
+                let starting = context.bracket?.startScore(for: embarkID)
+                if starting != nil || match.rankedScoreDelta != nil {
+                    context.matchRank = ReelMatchRank(embarkID: embarkID, scoreAtStart: starting, delta: match.rankedScoreDelta)
+                }
+            }
+        } catch {
+            context.state = .unavailable
+        }
+        return context
     }
 
     private func finish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID) async throws {

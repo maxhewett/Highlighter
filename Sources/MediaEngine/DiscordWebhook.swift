@@ -124,20 +124,9 @@ struct DiscordPost: Sendable {
             throw PlatformError.media("The reel attachment is unavailable or exceeds the upload budget.")
         }
         let boundary = "highlighter-\(UUID().uuidString)"
-        let filename = reel.kind == .daily ? "daily-highlights-\(reel.day).mp4" : "highlighter-\(reel.day).mp4"
-        var fields: [[String: Any]] = [
-            ["name": reel.kind == .daily ? "Clips" : "Plays", "value": String(reel.clipCount), "inline": true],
-            ["name": "Duration", "value": "\(Int(reel.artifact.duration.rounded())) sec", "inline": true],
-        ]
-        if let counts = reel.counts {
-            for (label, count) in [("Eliminations", counts.eliminations), ("Team wipes", counts.teamWipes),
-                                   ("Objective plays", counts.objectives)] where count > 0 {
-                fields.append(["name": label, "value": String(count), "inline": true])
-            }
-        }
+        let filename = reel.filename
         let payload: [String: Any] = [
-            "embeds": [["title": String(reel.title.prefix(180)), "description": reel.day,
-                        "color": 0xD21F3C, "fields": fields, "footer": ["text": "Highlighter"]]],
+            "content": reel.caption,
             "allowed_mentions": ["parse": [String]()],
             "attachments": [["id": 0, "filename": filename]],
         ]

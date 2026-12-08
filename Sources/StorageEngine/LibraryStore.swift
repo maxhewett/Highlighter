@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 14, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 15, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -156,6 +156,14 @@ public actor LibraryStore {
                 CREATE INDEX access_passkeys_account ON access_passkeys(account_id);
                 CREATE TABLE access_invites(digest TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES access_accounts(id) ON DELETE CASCADE, expires REAL NOT NULL);
                 PRAGMA user_version=14;
+                COMMIT;
+                """)
+            }
+            if version < 15 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE finals_context_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                PRAGMA user_version=15;
                 COMMIT;
                 """)
             }
@@ -385,6 +393,17 @@ public actor LibraryStore {
         } ?? HighlightSelection()
     }
 
+    public func finalsContextSettings() throws -> FinalsContextSettings {
+        try query("SELECT json FROM finals_context_settings WHERE id=1").first.map {
+            try decoder.decode(FinalsContextSettings.self, from: $0)
+        } ?? FinalsContextSettings()
+    }
+
+    public func saveFinalsContextSettings(_ settings: FinalsContextSettings) throws {
+        try write("INSERT OR REPLACE INTO finals_context_settings(id,json) VALUES(1,?)", [try json(settings)])
+        changeContinuation.yield(())
+    }
+
     public func updateHighlightSelection(_ input: HighlightSelection) throws -> HighlightSelection {
         let selection = try input.validated()
         try write("INSERT OR REPLACE INTO highlight_selection(id,json) VALUES(1,?)", [try json(selection)])
@@ -440,11 +459,13 @@ public actor LibraryStore {
             }
             return current
         }
+        let automaticFinals = try finalsContextSettings().automatic
         if let previous, previous.reelRemovedAt == nil, previous.reelOutcome == .noEligibleCues,
            previous.highlightSelection == selection,
            analysisSourceID == nil || analysisSourceID == previous.id || analysisSourceID == previous.analysisSourceID,
            let report = try reel(previous.id), report.sourceFingerprint == recording.fingerprint,
            report.editorVersion == ReelReport.currentEditorVersion,
+           !automaticFinals || report.finalsContext == .matched,
            !report.needsCashoutContextReview, !report.needsCashoutSequenceReview {
             return previous
         }
@@ -906,9 +927,14 @@ public actor LibraryStore {
         } ?? ClipExportSettings()
     }
 
-    public func saveClipExportSettings(_ settings: ClipExportSettings) throws {
+    @discardableResult
+    public func saveClipExportSettings(_ input: ClipExportSettings) throws -> ClipExportSettings {
+        let existing = try clipExportSettings()
+        let settings = ClipExportSettings(destination: input.destination, customPath: input.customPath,
+                                          presentation: input.presentation ?? existing.presentation)
         try write("INSERT OR REPLACE INTO clip_export_settings(id,json) VALUES(1,?)", [try json(settings)])
         changeContinuation.yield(())
+        return settings
     }
 
     public func publishedClip(_ id: UUID) throws -> PublishedClip? {

@@ -11,17 +11,20 @@ public struct ClippingPreferences: Codable, Sendable {
     }
 }
 public enum HighlightScoring {
-    private struct EliminationBanner: Hashable {
+    private struct CombatBanner: Hashable {
+        let kind: HUDCueKind
         let target: String
         let perspective: String
         let player: String?
         let deathOverlay: Bool
 
         init?(_ cue: HUDCue) {
-            guard cue.kind == .elimination else { return nil }
-            if let confirmedTarget = cue.eliminationTarget {
+            guard cue.kind == .elimination || cue.kind == .assist else { return nil }
+            kind = cue.kind
+            if let confirmedTarget = cue.kind == .elimination ? cue.eliminationTarget : cue.assistTarget {
                 target = confirmedTarget
             } else {
+                guard cue.kind == .elimination else { return nil }
                 let words = cue.evidence.uppercased().split { !$0.isLetter && !$0.isNumber }
                 guard words.first == "ELIMINATED", words.count > 1, words[1] != "BY" else { return nil }
                 target = words.dropFirst().joined(separator: " ")
@@ -33,14 +36,14 @@ public enum HighlightScoring {
         }
     }
 
-    public static func mergingRepeatedEliminationBanners(_ cues: [HUDCue]) -> [HUDCue] {
+    public static func mergingRepeatedCombatBanners(_ cues: [HUDCue]) -> [HUDCue] {
         var merged: [HUDCue] = []
-        var episodes: [EliminationBanner: Int] = [:]
+        var episodes: [CombatBanner: Int] = [:]
         for cue in cues.sorted(by: {
             if $0.firstSeen != $1.firstSeen { return $0.firstSeen < $1.firstSeen }
             return $0.id.uuidString < $1.id.uuidString
         }) {
-            guard let banner = EliminationBanner(cue) else {
+            guard let banner = CombatBanner(cue) else {
                 merged.append(cue)
                 continue
             }
@@ -49,6 +52,10 @@ public enum HighlightScoring {
                 merged[index].lastSeen = max(merged[index].lastSeen, cue.lastSeen)
                 merged[index].ocrConfidence = max(merged[index].ocrConfidence, cue.ocrConfidence)
                 merged[index].samples = max(merged[index].samples, cue.samples)
+                if cue.firstSeen - merged[index].firstSeen <= 0.55 {
+                    merged[index].lowHealth = merged[index].lowHealth ?? cue.lowHealth
+                }
+                merged[index].rankedElimination = merged[index].rankedElimination ?? cue.rankedElimination
             } else {
                 episodes[banner] = merged.count
                 merged.append(cue)
@@ -58,22 +65,22 @@ public enum HighlightScoring {
     }
 
     public static let finalsWeights: [String: Double] = [
-        "elimination": 2, "assist": 1, "teamWipe": 11, "cashoutComplete": 12,
-        "cashoutSteal": 13, "stealStopped": 12, "revive": 1,
+        "elimination": 2.5, "assist": 1.5, "teamWipe": 11, "cashoutComplete": 0.5,
+        "cashoutSteal": 3, "stealStopped": 5, "revive": 1.5,
     ]
 
     public static func cueScore(_ cue: HUDCue) -> Double {
         let weight = finalsWeights[cue.kind.rawValue] ?? 0
-        let scoreboardBonus = cue.cashGain == nil ? 0.0 : 2.0
-        return weight * cue.ocrConfidence + scoreboardBonus
+        return weight * cue.ocrConfidence
     }
 
     public static func sharesCombatView(_ lhs: HUDCue, _ rhs: HUDCue) -> Bool {
-        guard !lhs.deathOverlay, !rhs.deathOverlay else { return false }
         let first = lhs.player?.lowercased(), second = rhs.player?.lowercased()
         if lhs.perspective == .spectator || rhs.perspective == .spectator {
             return lhs.perspective == .spectator && rhs.perspective == .spectator && first != nil && first == second
         }
+        guard !lhs.deathOverlay, !rhs.deathOverlay else { return false }
+        if let leftLife = lhs.life, let rightLife = rhs.life, leftLife != rightLife { return false }
         return first == nil || second == nil || first == second
     }
 
@@ -84,10 +91,170 @@ public enum HighlightScoring {
         }
     }
 
+    public struct Moment: Sendable {
+        public let score: Double
+        public let primary: HUDCue
+        public let story: ReelStory
+        public let isStreakSetup: Bool
+    }
+
+    /// Qualify the play from the actions that will actually be visible in the edit.
+    public static func moment(in cues: [HUDCue], selection: HighlightSelection, streak: ReelStreak? = nil,
+                              participation: [HUDCue]? = nil) -> Moment? {
+        let enabled = mergingRepeatedCombatBanners(cues.filter {
+            $0.suitableForReel && selection.events.contains($0.kind)
+        })
+        let kills = enabled.filter { $0.kind == .elimination }
+        let acts = enabled.filter { $0.kind == .elimination || $0.kind == .assist || $0.kind == .revive }
+        var moments: [Moment] = []
+        func add(_ primary: HUDCue, _ text: String, score: Double, evidence: [HUDCue] = [], window: ScanRange? = nil,
+                 streakSetup: Bool = false) {
+            let ids = Set(evidence.map(\.id)).union([primary.id])
+            let required = enabled.filter { ids.contains($0.id) }.map(ReelActivityCue.init)
+            moments.append(Moment(score: score + primary.ocrConfidence * 0.1, primary: primary,
+                                  story: ReelStory(title: text, requiredActivity: required, requiredWindow: window),
+                                  isStreakSetup: streakSetup))
+        }
+        for kill in kills where kill.perspective == .firstPerson {
+            guard let player = namedActor(kill) else { continue }
+            if let health = kill.lowHealth, health.isLow {
+                add(kill, "\(player) takes one down on low health", score: 10)
+            }
+            if let rank = kill.rankedElimination, rank.opponentScore > rank.playerScore {
+                add(kill, "\(player) takes down a higher-RS opponent", score: 8.5)
+            }
+        }
+        if let streak, selection.events.contains(.elimination) {
+            let chain = kills.filter { streak.eliminations.contains($0.firstSeen) && $0.perspective == .firstPerson }
+            let ordinal = streak.count
+            if let last = chain.last, ordinal >= max(3, selection.minimumEvents) {
+                let count = countWord(ordinal)
+                let text = namedActor(last).map { player in
+                    chain.count == ordinal ? "\(player) strings together \(count) kills" : "\(player) brings the streak to \(count)"
+                } ?? "The streak reaches \(count)"
+                add(last, text, score: 10 + Double(min(ordinal, 12)) * 1.8 + Double(chain.count), evidence: chain)
+            } else if let last = chain.last, streak.lifeStart != nil {
+                let player = namedActor(last) ?? "The player"
+                let text = ordinal == 1 ? "\(player) starts a streak" : "\(player) adds to the streak"
+                add(last, text, score: 2.5 + Double(chain.count), evidence: chain, streakSetup: true)
+            }
+        }
+        for (index, first) in acts.enumerated() {
+            let window = acts.dropFirst(index).prefix { $0.firstSeen - first.firstSeen <= selection.windowSeconds }
+                .filter { $0.id == first.id || sharesCombatView(first, $0) }
+            let groupedKills = window.filter { $0.kind == .elimination }
+            let assists = window.filter { $0.kind == .assist }
+            guard window.count >= selection.minimumEvents else { continue }
+            if let kill = groupedKills.first {
+                if groupedKills.count >= 2 {
+                    let count = countWord(groupedKills.count)
+                    let text = sharedActor(in: groupedKills).map { "\($0) takes down \(count)" } ?? "\(count.capitalized) takedowns"
+                    add(kill, text, score: 5 + Double(groupedKills.count) * 2.2, evidence: groupedKills)
+                } else if !assists.isEmpty {
+                    let text = sharedActor(in: window).map { "\($0) takes one down and lends a hand" } ?? "A takedown and a helping hand"
+                    add(kill, text, score: 6.5 + Double(assists.count) * 1.2, evidence: window)
+                } else if window.count > 1 {
+                    let text = sharedActor(in: window).map { "\($0) takes one down and gets a teammate back up" } ?? "A takedown and a revival"
+                    add(kill, text, score: 6.5, evidence: window)
+                } else {
+                    add(kill, namedActor(kill).map { "\($0) takes one down" } ?? "Elimination", score: 2)
+                }
+            } else if let assist = assists.first, assists.count >= max(3, selection.minimumEvents) {
+                let count = countWord(assists.count)
+                let text = sharedActor(in: assists).map { "\($0) helps take down \(count)" } ?? "\(count.capitalized) assists"
+                add(assist, text, score: 5 + Double(assists.count) * 1.3, evidence: assists)
+            } else if first.kind == .revive {
+                let text = namedActor(first).map { "\($0) gets a teammate back up" } ?? "A teammate gets back up"
+                add(first, text, score: 2 + Double(window.count), evidence: window)
+            }
+        }
+        for cue in enabled where cue.kind.isObjective || cue.kind == .teamWipe {
+            switch cue.kind {
+            case .teamWipe:
+                let confirmed = wipeEliminations(near: cue, in: participation ?? kills)
+                if let first = confirmed.first {
+                    let window = ScanRange(start: min(first.firstSeen, cue.firstSeen), end: max(first.firstSeen, cue.firstSeen))
+                    let text = sharedActor(in: confirmed).map { "\($0) helps wipe the opposing team" } ?? "Team wipe"
+                    add(cue, text, score: 11 + Double(confirmed.count), evidence: confirmed, window: window)
+                }
+            case .cashoutSteal, .stealStopped:
+                let personal = isPersonalObjective(cue)
+                let fight = objectiveFight(near: cue, in: kills)
+                guard personal || !fight.isEmpty else { continue }
+                let player = personal ? namedActor(cue) : nil
+                if cue.kind == .stealStopped {
+                    let action = player.map { "\($0) stops the steal" } ?? "Steal stopped"
+                    if let seconds = cue.roundSecondsRemaining, (1...3).contains(seconds) {
+                        let time = seconds == 1 ? "one second" : "\(countWord(seconds)) seconds"
+                        add(cue, "\(action) with \(time) on the round clock", score: 14, evidence: fight)
+                    } else if let payout = enabled.first(where: {
+                        $0.kind == .cashoutComplete && (0...2).contains($0.firstSeen - cue.firstSeen)
+                    }) {
+                        add(cue, "\(action) just before payout", score: 13, evidence: fight + [payout])
+                    } else {
+                        add(cue, action, score: 11, evidence: fight)
+                    }
+                } else {
+                    add(cue, player.map { "\($0) steals the cashout" } ?? "The fight for the cashout", score: 10, evidence: fight)
+                }
+            case .cashoutComplete:
+                let sequence = cue.cashoutSequence
+                let defenders = cashoutDefenders(near: cue, in: kills)
+                if let defender = defenders.last, let sequence {
+                    let who = namedActor(defender).map { "\($0) defends" } ?? "The team defends"
+                    add(cue, "\(who) the cashout against a late steal", score: 14, evidence: [defender], window: sequence.contest)
+                } else if selection.includeRoutineCashouts == true {
+                    add(cue, "Cashout pays out", score: 0.5)
+                }
+            default: break
+            }
+        }
+        return moments.max { $0.score < $1.score }
+    }
+
+    private static func namedActor(_ cue: HUDCue) -> String? {
+        guard cue.perspective == .spectator || (cue.perspective == .firstPerson && !cue.deathOverlay),
+              let player = cue.player, !player.isEmpty else { return nil }
+        return player
+    }
+
+    private static func sharedActor(in cues: some Collection<HUDCue>) -> String? {
+        guard let first = cues.first, let player = namedActor(first),
+              cues.allSatisfy({ namedActor($0)?.caseInsensitiveCompare(player) == .orderedSame }) else { return nil }
+        return player
+    }
+
+    private static func countWord(_ count: Int) -> String {
+        let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+        return words.indices.contains(count) ? words[count] : String(count)
+    }
+
+    public static func isPersonalObjective(_ cue: HUDCue) -> Bool {
+        guard namedActor(cue) != nil else { return false }
+        let text = cue.evidence.uppercased().filter(\.isLetter)
+        switch cue.kind {
+        case .cashoutSteal: return text.hasPrefix("STOLECASHOUT")
+        case .stealStopped: return text.hasPrefix("STOPPEDASTEAL")
+        default: return false
+        }
+    }
+
+    public static func objectiveFight(near cue: HUDCue, in kills: [HUDCue]) -> [HUDCue] {
+        kills.filter { sharesCombatView($0, cue) && abs($0.firstSeen - cue.firstSeen) <= 4 }
+    }
+
+    public static func cashoutDefenders(near payout: HUDCue, in kills: [HUDCue]) -> [HUDCue] {
+        guard let contest = payout.cashoutSequence?.contest else { return [] }
+        return kills.filter { kill in
+            namedActor(kill) != nil && (payout.player == nil || sharesCombatView(kill, payout)) &&
+                kill.firstSeen >= contest.start && kill.firstSeen <= contest.end + 3
+        }
+    }
+
     public static func caption(for cues: [HUDCue], from start: Double, to end: Double,
-                               participation: [HUDCue]? = nil) -> ReelCaption? {
+                               participation: [HUDCue]? = nil, moment: Moment? = nil) -> ReelCaption? {
         var seen = Set<UUID>()
-        let eligible = mergingRepeatedEliminationBanners(cues.filter {
+        let eligible = mergingRepeatedCombatBanners(cues.filter {
             $0.suitableForReel && $0.firstSeen >= start && $0.firstSeen < end && seen.insert($0.id).inserted
         })
         let included = eligible.filter { $0.kind != .teamWipe || !wipeEliminations(near: $0, in: participation ?? eligible).isEmpty }
@@ -96,7 +263,7 @@ public enum HighlightScoring {
                 $0.kind == .cashoutComplete && (0...3).contains($0.firstSeen - stop.firstSeen)
             }
         })
-        guard let primary = recentStop ?? included.filter({
+        guard let primary = moment?.primary ?? recentStop ?? included.filter({
             $0.player != nil || $0.kind.isObjective || $0.kind == .teamWipe || $0.kind == .elimination
         }).max(by: { cueScore($0) < cueScore($1) }),
               let firstAction = included.map(\.firstSeen).min() else { return nil }
@@ -127,69 +294,11 @@ public enum HighlightScoring {
             firstAction: firstAction, eliminations: eliminations.count,
             teamWipes: included.filter { $0.kind == .teamWipe }.count,
             teamCashGain: gain > 0 ? gain : nil,
-            roundSecondsRemaining: primary.kind.isObjective ? primary.roundSecondsRemaining : nil
+            roundSecondsRemaining: primary.kind.isObjective ? primary.roundSecondsRemaining : nil,
+            assists: included.filter { $0.kind == .assist }.count
         )
         return ReelCaption(cue: primary, play: stats, pointOfView: pointOfView,
-                           story: story(for: primary, clips: included))
-    }
-
-    private static func story(for primary: HUDCue, clips: [HUDCue]) -> ReelStory? {
-        func title(_ text: String, needs cues: [HUDCue] = [], window: ScanRange? = nil) -> ReelStory {
-            ReelStory(title: text, requiredActivity: ([primary] + cues).map(ReelActivityCue.init), requiredWindow: window)
-        }
-        func actor(_ cue: HUDCue) -> String? {
-            guard cue.perspective == .spectator || (cue.perspective == .firstPerson && !cue.deathOverlay),
-                  let player = cue.player, !player.isEmpty else { return nil }
-            return player
-        }
-        switch primary.kind {
-        case .stealStopped:
-            let name = actor(primary)
-            let action = name.map { "\($0) stops a cashout steal" } ?? "Cashout steal stopped"
-            if let seconds = primary.roundSecondsRemaining, (1...3).contains(seconds) {
-                return title("\(action) with \(seconds)s left in the round")
-            }
-            if let payout = clips.first(where: {
-                $0.kind == .cashoutComplete && (0...2).contains($0.firstSeen - primary.firstSeen)
-            }) {
-                return title("\(action) just before payout", needs: [payout])
-            }
-            return title(action)
-        case .cashoutComplete:
-            if let sequence = primary.cashoutSequence {
-                if let defender = clips.last(where: {
-                   $0.kind == .elimination && actor($0) != nil &&
-                       $0.firstSeen >= sequence.contest.start && $0.firstSeen <= sequence.contest.end + 3.0
-                }), let name = actor(defender) {
-                    return title("\(name) defends the cashout against a late steal", needs: [defender], window: sequence.contest)
-                }
-                return title("The team holds the cashout through a late steal", window: sequence.contest)
-            }
-            let recent = clips.filter { clip in
-                clip.kind == .elimination && (0...7).contains(primary.firstSeen - clip.firstSeen) && actor(clip) != nil
-            }
-            if let latest = recent.last, let name = actor(latest),
-               recent.allSatisfy({ actor($0)?.lowercased() == name.lowercased() }),
-               primary.player == nil || primary.player?.lowercased() == name.lowercased() {
-                let action = recent.count == 1 ? "gets an elimination" : "gets \(recent.count) eliminations"
-                return title("\(name) \(action) before the cashout", needs: recent)
-            }
-            return title(primary.cashGain != nil ? "The team banks the cashout" : "Cashout pays out")
-        case .cashoutSteal:
-            if primary.evidence.uppercased().filter(\.isLetter).hasPrefix("STOLECASHOUT"), let name = actor(primary) {
-                return title("\(name) steals the cashout")
-            }
-            return title("Cashout changes hands")
-        case .elimination:
-            let kills = clips.filter { $0.kind == .elimination }
-            if let name = actor(primary), kills.allSatisfy({ actor($0)?.lowercased() == name.lowercased() }) {
-                return title(kills.count == 1 ? "\(name) gets an elimination" : "\(name) gets \(kills.count) eliminations",
-                             needs: kills.filter { $0.id != primary.id })
-            }
-            return nil
-        default:
-            return nil
-        }
+                           story: moment?.story)
     }
 
     public static func score(_ events: [GameplayEvent], preferences: ClippingPreferences) -> Double {

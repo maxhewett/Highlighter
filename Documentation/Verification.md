@@ -291,6 +291,28 @@ An isolated server used a real local MP4 with explicitly synthetic event timings
 
 The Server suite generates a software P-256 test credential and exercises the production registration and sign-in routes. It checks the invitation becomes unusable after enrollment, the sign-in challenge cannot be replayed, the HTTPS host and origin are enforced, playback accounts cannot mutate the library, and removing an account revokes its session. The existing access-code-free LAN settings test remains in the suite. A physical device still needs to trust the chosen certificate and enroll its own passkey.
 
+## Editorial selection and framed exports (2026-12-09)
+
+Replanned the saved 15-minute Cashout analysis from the server with default settings. Its six previous cuts included an ordinary payout, an anonymous steal announcement and a second payout around two combat events. The individual and daily planners each selected one play with the elimination at 260.28 seconds and the assist at 266.68 seconds. Both titled it “Elimination + 1 assist.” This check used the saved HUD evidence and did not re-scan the server recording.
+
+An isolated server freshly imported the local spectator multikill and late-steal Cashout samples. Detector v6 produced “3 eliminations in 8s” and “JONWATSO defends the cashout against a late steal.” The samples generated two 1080p highlights and a two-play 59.07-second daily reel with gameplay audio. The inspected frames preserved the game HUD, with titles and event counters in the footer. The original and exported video byte-range smoke checks passed. The standalone analyzer also retained the two distinct first-person eliminations at 624.41 and 627.61 seconds in the previously reviewed Point Break range.
+
+The installed server's configured finals.id key passed the account connection check. Native tests used explicitly synthetic replies to check visible brackets, exact signed settled RS changes, rejection of ambiguous identities and private scores, and routed-private-network access to the opt-in settings. A labeled synthetic rank fixture rendered the starting score, a negative RS change, opponent score and Finals.ID credit outside the game image. Automatic enrichment on a live ranked recording still needs verification. Health and assist parsing tests used synthetic OCR readings, so further recordings are needed to measure coverage.
+
+## Animated frame and play callouts (2026-12-09)
+
+Re-edited the same two saved analyses on a local preview server. The 16.83-second spectator clip retained its three original elimination cues and rendered “STELLARBID takes down three.” The 58.83-second daily reel included that play and “JONWATSO defends the cashout against a late steal.” Both exports kept gameplay audio. Still frames confirmed that the textured panels, the entry light sweep and the lower captions stayed outside the source HUD.
+
+The 68 native tests and local playback smoke checks passed. Synthetic cases verified that an unnamed group has no player attribution and that trimming an elimination removes its unsupported story title. The synthetic transition exports kept source pixels visible at the four inside corners of the gameplay frame. The WebUI, analyzer and menu bar app builds passed.
+
+## Discord captions and signed updates (2026-12-09)
+
+The 68 native tests passed. The simulated webhook verified one date caption and one MP4 attachment for individual highlights, daily reels and a scheduled overnight reel, with no separate embed fields. The WebUI, MediaAnalyzer and the Highlighter app built successfully.
+
+An Xcode archive rebuilt the WebUI from its locked dependencies with `WebUI/dist` absent. The development-signed app passed signature checks and contained the server, WebUI and Sparkle 2.10.1. Sparkle generated a local appcast using the Highlighter Keychain account. The archive signature verified against the bundled public key, and verification rejected altered ZIP bytes. The publish script rejected a mismatched feed and the development-signed archive before invoking the publisher.
+
+The first live update requires a Developer ID Application certificate and notarization on the build Mac, a configured ShipHook project, and GitHub Pages serving the appcast. A live Discord message and a live Sparkle installation were outside this check.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

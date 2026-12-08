@@ -9,9 +9,9 @@ struct DiscordReel: Sendable {
     let kind: DiscordReelKind
     let title: String
     let day: String
+    let caption: String
+    let filename: String
     let artifact: ReelArtifact
-    let clipCount: Int
-    let counts: HighlightCounts?
 }
 
 public actor DiscordPublisher {
@@ -275,7 +275,8 @@ public actor DiscordPublisher {
         if let report = try await store.montage(id) {
             let request = report.plan.request
             return DiscordReel(kind: .daily, title: request.title ?? request.defaultTitle, day: request.dateLabel,
-                               artifact: report.artifact, clipCount: report.plan.clips.count, counts: nil)
+                               caption: montageCaption(request), filename: request.downloadName + ".mp4",
+                               artifact: report.artifact)
         }
         guard let report = try await store.visibleReel(id), let artifact = report.artifact,
               let recording = try await store.recording(report.recordingID) else { return nil }
@@ -283,10 +284,31 @@ public actor DiscordPublisher {
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = .current
         format.dateFormat = "yyyy-MM-dd"
+        let day = format.string(from: recording.recordedAt)
+        format.locale = Locale(identifier: "en_NZ")
+        format.dateStyle = .long
         let identity = report.identity ?? ReelIdentity(recording: recording, cues: report.cues, segments: report.segments)
-        return DiscordReel(kind: .individual, title: identity.title, day: format.string(from: recording.recordedAt),
-                           artifact: artifact, clipCount: report.segments.count,
-                           counts: HighlightCounts(cues: report.cues, segments: report.segments))
+        return DiscordReel(kind: .individual, title: identity.title, day: day,
+                           caption: "Recorded \(format.string(from: recording.recordedAt))",
+                           filename: "highlighter-\(day).mp4", artifact: artifact)
+    }
+
+    private func montageCaption(_ request: DailyMontageRequest) -> String {
+        let prefix = request.dateBasis == .recorded ? "Highlights from " : "Highlights from recordings imported on "
+        guard let timeZone = TimeZone(identifier: request.timeZone) else { return prefix + request.dateLabel }
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.timeZone = timeZone
+        date.dateFormat = "yyyy-MM-dd"
+        guard let start = date.date(from: request.day), let end = date.date(from: request.throughDay ?? request.day) else {
+            return prefix + request.dateLabel
+        }
+        let interval = DateIntervalFormatter()
+        interval.locale = Locale(identifier: "en_NZ")
+        interval.timeZone = timeZone
+        interval.dateStyle = .long
+        interval.timeStyle = .none
+        return prefix + interval.string(from: start, to: end)
     }
 
     private func schedule(_ settings: Preferences, webhook: DiscordWebhook, now: Date) async throws {
