@@ -93,7 +93,7 @@ fi
                    ASSETCATALOG_COMPILER_APPICON_NAME='Highlighter', PRODUCT_BUNDLE_IDENTIFIER='com.maxhewett.highlighter',
                    CODE_SIGNING_ALLOWED='YES', CODE_SIGN_STYLE='Automatic', DEVELOPMENT_TEAM='FHXMYC956U',
                    LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks',
-                   MARKETING_VERSION='1.0.10', CURRENT_PROJECT_VERSION='11')
+                   MARKETING_VERSION='1.0.10', CURRENT_PROJECT_VERSION='091220261336')
    if mode=='Release': settings.update(ENABLE_HARDENED_RUNTIME='YES',ENABLE_USER_SCRIPT_SANDBOXING='NO')
   configs.append(add(name+mode,isa='XCBuildConfiguration',name=mode,buildSettings=settings))
  cl=add(name+'Configs',isa='XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Debug')
