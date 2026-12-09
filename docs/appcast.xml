@@ -1,8 +1,14 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
-        <title>Highlighter Updates</title>
-        <link>https://maxhewett.github.io/Highlighter/appcast.xml</link>
-        <description>Stable Highlighter releases for macOS</description>
+        <title>Highlighter</title>
+        <item>
+            <title>1.0.10</title>
+            <pubDate>Wed, 09 Dec 2026 16:08:34 +1300</pubDate>
+            <sparkle:version>091220261336</sparkle:version>
+            <sparkle:shortVersionString>1.0.10</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/maxhewett/Highlighter/releases/download/v1.0.10/Highlighter-1.0.10.zip" length="25119283" type="application/octet-stream" sparkle:edSignature="MngB/N8CLD3mZbd+Bvjl5qg2izjP4ApMPH+LU6UNtxueuGKKhqHqgLwIf+8ZymrI2XiLt+c6PFRjlddu10iQCw=="/>
+        </item>
     </channel>
 </rss>

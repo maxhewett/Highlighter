@@ -2,16 +2,48 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Highlighter 1.0.10</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Highlighter 1.0.10 - Release Notes</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 32px 20px 48px;
+      font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f4f6f8;
+      color: #0f1720;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 28px;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, 0.86);
+      box-shadow: 0 20px 60px rgba(15, 23, 32, 0.10);
+    }
+    h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
+    .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    p { margin: 0 0 16px; }
+    a { color: #0a67a3; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0b1015; color: #edf2f7; }
+      main {
+        background: rgba(15, 23, 32, 0.88);
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+      }
+      .meta { color: #9fb0c2; }
+      a { color: #73c3ff; }
+    }
+  </style>
 </head>
 <body>
-  <h1>Highlighter 1.0.10</h1>
-  <ul>
-    <li>The Mac menu bar can check for signed updates, and Highlighter checks in the background.</li>
-    <li>Discord posts show the recording date or session date range above the video.</li>
-    <li>Highlight selection favours same-life streaks, close fights, clustered assists and contested objectives.</li>
-    <li>Individual highlights and daily reels put animated callouts around the gameplay so the HUD stays clear.</li>
-    <li>Ranked footage can show visible Finals.ID rank and rating changes when the match and player can be linked.</li>
-  </ul>
+  <main>
+    <h1>Highlighter 1.0.10</h1>
+    <p class="meta">Version 1.0.10</p>
+    <p>Highlighter 1.0.10</p>
+<p>- Highlighter checks for signed updates in the background and from the Mac menu bar.<br>- Discord posts show the recording date or session date range above the video.<br>- Highlight selection favours same-life streaks, close fights, grouped assists and contested objectives.<br>- Individual highlights and daily reels frame the gameplay with animated callouts, keeping the HUD clear.<br>- Ranked footage can show Finals.ID rating and rating changes when the player and match can be linked.<br>- ShipHook builds the WebUI using the runner's installed tools and publishes through its built-in Sparkle workflow.</p>
+    <p><strong>Commit:</strong> <a href="https://github.com/maxhewett/Highlighter/commit/2492bdb4db1d2576bbe59690f1012f17279439ad">2492bdb</a></p>
+  </main>
 </body>
 </html>
