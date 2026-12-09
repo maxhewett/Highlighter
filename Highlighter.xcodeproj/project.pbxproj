@@ -1424,7 +1424,7 @@
 			outputPaths = ("$(SRCROOT)/WebUI/dist");
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nif [ \"$ACTION\" = install ]; then\n  export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\n  cd \"$SRCROOT/WebUI\"\n  pnpm --store-dir \"$SRCROOT/.build/pnpm-store\" --config.update-check=false install --frozen-lockfile\n  pnpm build\nfi\n";
+			shellScript = "set -eu\nif [ \"$ACTION\" = install ]; then\n  /bin/bash \"$SRCROOT/Scripts/build-webui-for-archive.sh\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

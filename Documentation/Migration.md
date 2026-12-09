@@ -18,7 +18,7 @@ The current database contains only six sample imports, jobs and favorites; there
 1. Extract Highlighter-source.zip into `~/Developer`, producing `~/Developer/Highlighter`.
 2. Copy Samples into that project folder, or another local location of your choice.
 3. Open the project folder and read its README and project documentation.
-4. Check the installed build tools: full Xcode with Swift 6 (tested Xcode 26.3 / Swift 6.2.4), Node.js 22.12+ and pnpm (tested 11.25.0). FFmpeg/FFprobe are optional compatibility fallbacks. Use a standalone Node runtime if an app-bundled runtime rejects the native Rollup dependency.
+4. Check the installed build tools. Use Xcode 26.4.1 or later with Swift 6.3 or later, Node.js 22.12+ and pnpm (tested 11.25.0). FFmpeg and FFprobe are optional compatibility fallbacks. Use a standalone Node runtime if an app-bundled runtime rejects the native Rollup dependency. [Build requirements](Deployment.md#build-and-run)
 5. Run builds **sequentially**, with the server stopped:
 
    ```sh

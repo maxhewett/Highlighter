@@ -2,7 +2,7 @@
 
 ## Build and run
 
-Open `Highlighter.xcodeproj` in Xcode 26+ (Swift 6). Choose Highlighter for the macOS menu bar app, Server for the headless service, or MediaAnalyzer for the independent tool. Xcode manages the Vapor dependency.
+Open `Highlighter.xcodeproj` with Xcode 26.4.1 or later. The pinned WebAuthn and CBOR packages require Swift 6.3 or later. Choose Highlighter for the macOS menu bar app, Server for the headless service, or MediaAnalyzer for the independent tool. [Xcode and macOS compatibility](https://developer.apple.com/xcode/system-requirements/)
 
 From the repository root:
 
@@ -24,7 +24,11 @@ The server defaults to http://127.0.0.1:8797. A storage lock gives each library 
 
 Install the first Sparkle-enabled Highlighter release from GitHub. The **Check for Updates…** menu item uses the same HTTPS feed as the background checks. Installing an update restarts the menu bar app and the server it owns. For a headless launchd installation, continue replacing the server executable and WebUI together.
 
-Set up an Xcode Archive project in ShipHook with the following values. Node and pnpm must be on the build Mac's path. The Highlighter archive phase installs the locked WebUI dependencies and builds the assets.
+Set up an Xcode Archive project in ShipHook with the following values. The Highlighter archive phase uses Node and pnpm to install the locked WebUI dependencies and build the assets. It looks on PATH and in `~/Library/Application Support/ShipHook/Toolchains/Highlighter/node24-pnpm11/bin`. Set `HIGHLIGHTER_RELEASE_TOOLS_DIR` to override the parent `Highlighter` tools directory.
+
+On the build Mac, check `xcrun swift --version` with the Xcode installation ShipHook uses. Xcode 26.3 ships Swift 6.2 and cannot resolve the passkey packages. Xcode 26.4.1 requires macOS Tahoe 26.2 or later. If several Xcode versions are installed, set the Highlighter project's `DEVELOPER_DIR` to the compatible Xcode's `Contents/Developer` directory. [Xcode and macOS compatibility](https://developer.apple.com/xcode/system-requirements/)
+
+After updating Xcode, finish its first-launch setup on the build Mac. A pending Xcode licence can cause ShipHook to report `main` as an invalid Git branch. Run `sudo xcodebuild -license` to review the agreement. Once setup is complete, `/usr/bin/git check-ref-format refs/heads/main` should exit successfully without output.
 
 | ShipHook field | Value |
 |---|---|
@@ -34,12 +38,12 @@ Set up an Xcode Archive project in ShipHook with the following values. Node and 
 | Archive path | `<checkout>/.shiphook/Highlighter.xcarchive` |
 | Artifact path | `<checkout>/.shiphook/Highlighter.xcarchive/Products/Applications/Highlighter.app` |
 | Appcast | `https://maxhewett.github.io/Highlighter/appcast.xml` |
-| Publish command | `/bin/bash Scripts/shiphook-publish.sh` from the checkout root |
+| Publish command | ShipHook’s default bundled Sparkle publisher |
 | Signing and notarization | Manual signing with a Developer ID Application identity for `com.maxhewett.highlighter` and a notarization profile in the build user's Keychain |
 
 Leave the optional bundle ID override empty. Use ShipHook's Sparkle publishing mode with an authenticated GitHub CLI on the build Mac.
 
-The production Highlighter app embeds the same Sparkle public key as ShipHook and AirPrint Relay. The publish command uses the build user's `ed25519` Keychain account and checks that Sparkle can sign the update ZIP. ShipHook can set `SPARKLE_GENERATE_APPCAST` to the runner's trusted appcast generator. If you move the runner to another Mac, provision the same key using Sparkle's key transfer workflow. [Sparkle signing and key management](https://sparkle-project.org/documentation/#3-securing-updates)
+The production Highlighter app embeds the same Sparkle public key as ShipHook and AirPrint Relay. ShipHook’s bundled publisher uses the build user’s existing `ed25519` Keychain account to sign the update ZIP. If you move the runner to another Mac, provision the same key using Sparkle’s key transfer workflow. [Sparkle signing and key management](https://sparkle-project.org/documentation/#3-securing-updates)
 
 ShipHook publishes the ZIP to GitHub Releases and commits `docs/appcast.xml` and the release notes to the repository. Enable GitHub Pages from `main` and `/docs` to serve the feed. Advance `MARKETING_VERSION` and the numeric `CURRENT_PROJECT_VERSION` before each stable release. Use the same marketing version for `HighlighterVersion.current` in `Sources/SharedModels/Models.swift`.
 

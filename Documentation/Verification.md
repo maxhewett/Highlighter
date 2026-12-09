@@ -309,7 +309,9 @@ The 68 native tests and local playback smoke checks passed. Synthetic cases veri
 
 The 68 native tests passed. The simulated webhook verified one date caption and one MP4 attachment for individual highlights, daily reels and a scheduled overnight reel, with no separate embed fields. The WebUI, MediaAnalyzer and the Highlighter app built successfully.
 
-An Xcode archive rebuilt the WebUI from its locked dependencies with `WebUI/dist` absent. The development-signed app passed signature checks and contained the server, WebUI and Sparkle 2.10.1. Sparkle generated a local appcast using the Highlighter Keychain account. The archive signature verified against the bundled public key, and verification rejected altered ZIP bytes. The publish script rejected a mismatched feed and the development-signed archive before invoking the publisher.
+An Xcode archive rebuilt the WebUI from its locked dependencies with `WebUI/dist` absent. The development-signed app passed signature checks and contained the server, WebUI and Sparkle 2.10.1. Sparkle generated a local appcast using a test key. The archive signature verified against the bundled public key, and verification rejected altered ZIP bytes.
+
+The build Mac’s bundled ShipHook publisher selected its existing Sparkle signer. It generated a valid appcast signature for a temporary archive of ShipHook, verified with the production public key shared by Highlighter and ShipHook. A dry-run push authenticated the Highlighter checkout against GitHub.
 
 The first live update requires a Developer ID Application certificate and notarization on the build Mac, a configured ShipHook project, and GitHub Pages serving the appcast. A live Discord message and a live Sparkle installation were outside this check.
 

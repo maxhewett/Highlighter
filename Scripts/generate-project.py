@@ -59,10 +59,7 @@ for name,deps in targets.items():
  if isapp:
   archive_webui = '''set -eu
 if [ "$ACTION" = install ]; then
-  export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-  cd "$SRCROOT/WebUI"
-  pnpm --store-dir "$SRCROOT/.build/pnpm-store" --config.update-check=false install --frozen-lockfile
-  pnpm build
+  /bin/bash "$SRCROOT/Scripts/build-webui-for-archive.sh"
 fi
 '''
   phases.append(add('ArchiveWebUI',isa='PBXShellScriptBuildPhase',name='Build WebUI for Archive',buildActionMask='2147483647',
