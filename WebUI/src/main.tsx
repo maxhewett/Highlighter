@@ -12,6 +12,7 @@ import { SettingsView } from './SettingsView';
 import { Dashboard } from './Dashboard';
 import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
+import { DiagnosticsPanel } from './Diagnostics';
 import { LibraryView, RecordingViewer, initialFilters } from './LibraryView';
 import type { Filters } from './LibraryView';
 import './tokens.css';
@@ -171,10 +172,19 @@ function App() {
           {page.id === 'library' && <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
             openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending}/>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
+            includeChildSources={status?.instanceRole === 'parent'}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
           {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} canManage={canManage}
+            includeChildSources={status?.instanceRole === 'parent'} sourceDate={params.get('sourceDate') ?? undefined}
             linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
-          {page.id === 'activity' && <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh}/>}
+          {page.id === 'activity' && <>
+            {canManage && <nav className="activity-tabs" aria-label="Activity views">
+              <a className="secondary-button" href="#activity" aria-current={params.get('view') !== 'logs' ? 'page' : undefined}>Jobs</a>
+              <a className="secondary-button" href="#activity?view=logs" aria-current={params.get('view') === 'logs' ? 'page' : undefined}>Logs</a>
+            </nav>}
+            {canManage && params.get('view') === 'logs' ? <DiagnosticsPanel/> :
+              <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh} canManage={canManage}/>}
+          </>}
           {page.id === 'folders' && <WatchFolders recordings={library.recordings} refreshLibrary={refresh} canManage={canManage}/>}
           {page.id === 'publishing' && (canManage
             ? <Publishing removedReels={new Set(library.jobs.filter(job => job.reelRemovedAt).map(job => job.id))}/>

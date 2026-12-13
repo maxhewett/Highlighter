@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, FolderOpen, Plug2, Scissors, SkipForward, Wifi } from 'lucide-react';
+import { ArrowRight, FolderOpen, Network, Plug2, Scissors, SkipForward, Wifi } from 'lucide-react';
 import { recordingTitle, request } from './api';
 import type { FolderProcessingSettings, NetworkAccessOptions, NetworkAccessStatus, Recording } from './api';
 import { ClipDestinationSettings } from './ClipDestinationSettings';
 import { FinalsIntegrationSettings } from './FinalsIntegrationSettings';
 import { HighlightSelectionSettings } from './HighlightSelectionSettings';
+import { InstanceSettings } from './InstanceSettings';
 import './settings.css';
 
 const categories = [
   {id: 'highlights', label: 'Highlights', icon: Scissors},
   {id: 'recordings', label: 'Recordings', icon: FolderOpen},
   {id: 'integrations', label: 'Integrations', icon: Plug2},
+  {id: 'instances', label: 'Instances', icon: Network},
   {id: 'network', label: 'Network', icon: Wifi},
 ] as const;
 
@@ -47,6 +49,8 @@ export function SettingsView({section, version, canManage, limited, recordings, 
       <div className="settings-group settings-network" hidden={current.id !== 'network'}>
         <NetworkSettings canManage={canManage}/>
       </div>
+      {current.id === 'instances' && (canManage ? <InstanceSettings refresh={refresh}/> :
+        <section className="settings-panel"><h2>Instances</h2><p>A full-access session can manage child connections.</p></section>)}
       {version && <footer className="settings-version">Highlighter v{version}</footer>}
     </div>
   </div>;

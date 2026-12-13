@@ -271,7 +271,7 @@ public struct LibrarySnapshot: Codable, Sendable {
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
 public enum HighlighterVersion {
-    public static let current = "1.0.10"
+    public static let current = "1.0.11"
 }
 
 public struct ServerStatus: Codable, Sendable {
@@ -281,11 +281,14 @@ public struct ServerStatus: Codable, Sendable {
     public var localOnly: Bool
     public var phoneURL: String?
     public var canManageSettings: Bool?
+    public var instanceRole: InstanceRole?
 
-    public init(localOnly: Bool = true, phoneURL: String? = nil, canManageSettings: Bool? = nil) {
+    public init(localOnly: Bool = true, phoneURL: String? = nil, canManageSettings: Bool? = nil,
+                instanceRole: InstanceRole? = nil) {
         self.localOnly = localOnly
         self.phoneURL = phoneURL
         self.canManageSettings = canManageSettings
+        self.instanceRole = instanceRole
     }
 }
 public struct LibraryChange: Codable, Sendable { public var type: String; public var timestamp: Date; public init(type: String = "library.updated") { self.type = type; timestamp = Date() } }

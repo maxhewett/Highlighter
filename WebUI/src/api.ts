@@ -7,11 +7,27 @@ export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highl
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string; presentation?:'framed'|'fullFrame' }
-export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean }
+export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean; instanceRole?:InstanceRole }
+export type InstanceRole = 'standalone' | 'parent' | 'child';
+export interface InstanceChild { id:string; name:string; address:string }
+export interface InstanceStatus { role:InstanceRole; children:InstanceChild[]; hasShareKey:boolean }
+export type DiagnosticArea = 'processing' | 'folders' | 'publishing' | 'instances' | 'server';
+export interface DiagnosticEntry {
+ id:string; time:string; area:DiagnosticArea; reference?:string; level:'info'|'warning'|'error'; message:string;
+}
 export interface NetworkAccessOptions { enabled:boolean; port:number; address?:string; requireAuthentication:boolean; trustedAdministration?:boolean; proxyHostname?:string }
 export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean; passkeyURL?:string }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
 export interface FinalsContextSettings { automatic:boolean }
+export interface PlayScopeSettings { dashboardURL?:string }
+export interface PlayScopeConnection { finalsConnected:boolean; embarkID?:string; syncing:boolean; syncFailed:boolean }
+export interface PlayScopeRound {
+ id:string; url:string; startedAt:string; endedAt:string; pc:string; map?:string; mode?:string; roundNumber?:number;
+ averageFPS?:number; lowFPS?:number; pcLatencyMS?:number; lostPackets?:number; embarkID?:string; finalsMatchID?:string;
+}
+export interface RecordingMatchSpan {
+ id:string; mode?:string; embarkID:string; range:ScanRange; rounds:{id:string; startedAt:string; endedAt:string}[];
+}
 export type FinalsContextState = 'needsPlayer'|'needsKey'|'profileOnly'|'ambiguousMatch'|'matched'|'unavailable';
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
 export type MatchSource = 'manual' | 'arenyze' | 'finalsID';
@@ -140,12 +156,15 @@ export interface DailyMontageRequest {
  maxSeconds: number;
  cueOverlays?: boolean;
  players?: string[];
+ includeChildren?: boolean;
 }
 export interface MontageReport {
  jobID: string;
  plan: {
    request: DailyMontageRequest;
-   clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak; activity?:ReelActivityCue[]}[];
+   clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak;
+    activity?:ReelActivityCue[]; child?:{instanceID:string; name:string}; alternateAngle?:boolean;
+    playerCard?:{name:string; embarkID?:string}}[];
  };
  artifact: NonNullable<ReelReport['artifact']>;
 }
@@ -168,6 +187,6 @@ export interface DiscordStatus {
  schedule:DiscordSchedule; configured:boolean; nextPost?:string; waiting?:string; deliveries:DiscordDelivery[];
  latestSession?:DiscordSessionWindow; nextSession?:DiscordSessionWindow;
  builds?:{reelID:string; state:Job['state']; progress:number}[];
- problem?:string; lastCheckedAt?:string; preparingDelivery?:string; effectiveUploadLimitMB?:number;
+ problem?:string; lastCheckedAt?:string; preparingDelivery?:string; effectiveUploadLimitMB?:number; managedByParent?:boolean;
 }
 export interface DiscordWebhookConnection { name?:string; channelURL?:string }

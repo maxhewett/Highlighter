@@ -32,6 +32,7 @@ public actor DiscordPublisher {
     private let preferencesFile: URL
     private let privateStorage: Bool
     private let transport: DiscordTransport
+    private let instances: InstanceHub?
     private var cached: Preferences?
     private var waiting: String?
     private var lastScheduleCheck = Date.distantPast
@@ -41,7 +42,7 @@ public actor DiscordPublisher {
     private var preparingDelivery: String?
 
     public init(store: LibraryStore, storage: URL, webRoot: URL, sharedOutputs: ClipOutputs? = nil,
-                transport: DiscordTransport = .live) {
+                transport: DiscordTransport = .live, instances: InstanceHub? = nil) {
         self.store = store
         self.storage = storage
         outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
@@ -50,10 +51,12 @@ public actor DiscordPublisher {
         let storagePath = storage.resolvingSymlinksInPath().standardizedFileURL.path
         privateStorage = storagePath != publicPath && !storagePath.hasPrefix(publicPath == "/" ? "/" : publicPath + "/")
         self.transport = transport
+        self.instances = instances
     }
 
     public func status(now: Date = Date(), reelID: UUID? = nil) async throws -> DiscordStatus {
         let settings = try preferences()
+        let child = try await instances?.status().role == .child
         let deliveries: [DiscordDelivery]
         if let reelID {
             let destination = try endpoint()?.destination
@@ -65,17 +68,18 @@ public actor DiscordPublisher {
         for delivery in deliveries where [.queued, .failed].contains(delivery.state) {
             if let job = try await store.job(delivery.reelID) { builds.append(DiscordBuildStatus(job)) }
         }
-        let nextPost = settings.schedule.nextPost(after: now)
+        let nextPost = child ? nil : settings.schedule.nextPost(after: now)
         let next = nextPost.flatMap { settings.schedule.session(forPostingOn: $0) }
         let latest = settings.schedule.latestCompletedSession(at: now)
         var status = DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: nextPost,
-                             waiting: settings.schedule.enabled ? waiting : nil, deliveries: deliveries,
+                             waiting: settings.schedule.enabled && !child ? waiting : nil, deliveries: deliveries,
                              latestSession: latest.map { DiscordSessionWindow(day: $0.day, window: $0.window) },
                              nextSession: next.map { DiscordSessionWindow(day: $0.day, window: $0.window) }, builds: builds)
         status.problem = problem
         status.lastCheckedAt = lastCheckedAt
         status.preparingDelivery = preparingDelivery
         status.effectiveUploadLimitMB = settings.acceptedFallbackMB
+        status.managedByParent = child ? true : nil
         return status
     }
 
@@ -139,6 +143,7 @@ public actor DiscordPublisher {
     }
 
     public func queue(reelID: UUID) async throws -> DiscordDelivery {
+        try await requirePublisher()
         guard let endpoint = try endpoint() else { throw PlatformError.invalid("Connect a Discord webhook in Publishing first.") }
         guard let reel = try await reel(reelID) else { throw PlatformError.missing("The finished reel is unavailable.") }
         return try await store.enqueueDiscordDelivery(DiscordDelivery(reelID: reelID, day: reel.day,
@@ -147,6 +152,7 @@ public actor DiscordPublisher {
     }
 
     public func runLatestSession(now: Date = Date()) async throws -> DiscordDelivery {
+        try await requirePublisher()
         let settings = try preferences()
         guard let webhook = try endpoint() else { throw PlatformError.invalid("Save a Discord webhook first.") }
         guard let session = settings.schedule.latestCompletedSession(at: now) else {
@@ -158,6 +164,7 @@ public actor DiscordPublisher {
         switch try await planSession(request: session.request, window: session.window) {
         case .waiting(let reason): throw PlatformError.invalid(reason)
         case .ready(let plan):
+            try await requirePublisher()
             guard try preferences().schedule == settings.schedule, try endpoint()?.destination == webhook.destination else {
                 throw PlatformError.invalid("The publishing settings changed. Review them and try again.")
             }
@@ -183,6 +190,7 @@ public actor DiscordPublisher {
     }
 
     public func retry(_ id: String) async throws -> DiscordDelivery {
+        try await requirePublisher()
         guard var delivery = try await store.discordDelivery(id), delivery.state == .failed else {
             throw PlatformError.invalid("Only a confirmed failed delivery can be retried.")
         }
@@ -235,11 +243,13 @@ public actor DiscordPublisher {
         } catch {
             try Task.checkCancellation()
             problem = error.localizedDescription
+            try? await store.appendDiagnostic(.init(area: .publishing, level: .error, message: error.localizedDescription), repeatAfter: 300)
             throw error
         }
     }
 
     private func advance(now: Date) async throws {
+        guard try await instances?.status().role != .child else { return }
         let settings = try preferences()
         guard let webhook = try settings.webhook.map(DiscordWebhook.init) else { return }
         if now.timeIntervalSince(lastScheduleCheck) >= 15 {
@@ -254,7 +264,11 @@ public actor DiscordPublisher {
                 continue
             }
             if let reel = try await reel(delivery.reelID) {
-                try await deliver(delivery, reel: reel, now: now)
+                if let instances {
+                    try await instances.withDiscordDelivery { try await self.deliver(delivery, reel: reel, now: now) }
+                } else {
+                    try await deliver(delivery, reel: reel, now: now)
+                }
                 break
             }
             guard let job = try await store.job(delivery.reelID) else {
@@ -321,6 +335,7 @@ public actor DiscordPublisher {
         case .waiting(let reason):
             waiting = reason
         case .ready(let plan):
+            guard try await instances?.status().role != .child else { return }
             let unchanged = try preferences()
             guard unchanged.schedule == settings.schedule, unchanged.enabledSince == settings.enabledSince,
                   try endpoint()?.destination == webhook.destination else { return }
@@ -330,33 +345,26 @@ public actor DiscordPublisher {
     }
 
     private func planSession(request: DailyMontageRequest, window: DateInterval) async throws -> SessionPlan {
-        let recordings = try await store.recordings().filter {
-            let date = request.dateBasis == .recorded ? $0.recordedAt : $0.importedAt
-            return date >= window.start && date < window.end && $0.game == "the-finals"
-        }
-        guard !recordings.isEmpty else {
-            return .waiting("There are no THE FINALS recordings for this session. Check the session hours and date basis.")
-        }
-        let ids = Set(recordings.map(\.id))
-        let jobs = try await store.jobs()
-        let analyzing = jobs.contains {
-            $0.type == .highlightReel && ($0.state == .running || $0.state == .queued) &&
-                ($0.recordingID.map { ids.contains($0) } ?? false)
-        }
-        if analyzing || recordings.contains(where: { $0.state == .queued || $0.state == .processing }) {
+        if try await store.sessionProcessingPending(in: window, dateBasis: request.dateBasis) {
             return .waiting("Waiting for this session’s recordings to finish analysis.")
         }
-        let sources = try await store.montageSources(in: window, dateBasis: request.dateBasis)
-        guard !sources.isEmpty else {
-            return .waiting("This session has recordings but no usable highlights. Check highlight selection and analysis in Activity.")
+        let plan: DailyMontagePlan
+        do { plan = try await DailyMontagePipeline.plan(request, in: store, instances: instances) }
+        catch let issue as InstanceHub.ConnectionIssue {
+            return .waiting(issue.localizedDescription)
         }
-        let plan = DailyMontagePlanner.plan(request: request, sources: sources)
         guard !plan.clips.isEmpty else {
             return .waiting(request.players?.isEmpty == false
                 ? "No clips matched the saved players within the reel length. Check the roster, turn off the player filter, or increase the reel length."
-                : "No clips fit the reel length for this session. Try increasing the reel length.")
+                : "No usable highlights fit this session. Check the session window, reel length and Activity.")
         }
         return .ready(plan)
+    }
+
+    private func requirePublisher() async throws {
+        if try await instances?.status().role == .child {
+            throw PlatformError.invalid("This instance shares clips as a Child. Use the parent’s Publishing page to post to Discord.")
+        }
     }
 
     private func canSend(_ delivery: DiscordDelivery, schedule: DiscordSchedule) -> Bool {

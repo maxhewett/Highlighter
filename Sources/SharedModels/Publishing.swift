@@ -251,6 +251,7 @@ public struct DiscordStatus: Codable, Sendable {
     public var lastCheckedAt: Date?
     public var preparingDelivery: String?
     public var effectiveUploadLimitMB: Int?
+    public var managedByParent: Bool?
 
     public init(schedule: DiscordSchedule, configured: Bool, nextPost: Date?, waiting: String?, deliveries: [DiscordDelivery],
                 latestSession: DiscordSessionWindow? = nil, nextSession: DiscordSessionWindow? = nil,

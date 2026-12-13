@@ -146,7 +146,7 @@ public struct HighlightPipeline: Sendable {
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
             posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 14,
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
-            finalsContext: finals?.state
+            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

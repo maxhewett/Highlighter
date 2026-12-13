@@ -152,6 +152,92 @@ public enum DailyMontagePlanner {
         return DailyMontagePlan(request: request, clips: selected.sorted(by: earlier).map(\.clip), presentation: presentation)
     }
 
+    public static func combine(_ local: DailyMontagePlan, localDates: [UUID: Date],
+                               remote: [(clip: MontageClip, date: Date)]) -> DailyMontagePlan {
+        guard !remote.isEmpty else {
+            return DailyMontagePlan(request: local.request, clips: arrangePerspectives(local.clips), presentation: local.presentation)
+        }
+        let picks = local.clips.map { (clip: $0, date: localDates[$0.recordingID] ?? .distantPast) } + remote
+        let groups = Dictionary(grouping: picks.indices, by: { picks[$0].clip.child?.instanceID })
+        // Try to include each contributor before filling the remaining time with stronger plays.
+        let shortest = groups.values.compactMap { group in
+            group.min { lhs, rhs in
+                let (a, b) = (picks[lhs].clip.duration, picks[rhs].clip.duration)
+                return a == b ? lhs < rhs : a < b
+            }
+        }.sorted {
+            let (a, b) = (picks[$0].clip.duration, picks[$1].clip.duration)
+            return a == b ? $0 < $1 : a < b
+        }
+        let priority = picks.indices.sorted {
+            let (a, b) = (picks[$0].clip.activity?.count ?? 0, picks[$1].clip.activity?.count ?? 0)
+            return a == b ? $0 < $1 : a > b
+        }
+        let cards = local.request.title == nil ? 0 : DailyMontageRequest.openingSeconds + DailyMontageRequest.closingSeconds
+        var remaining = Double(local.request.maxSeconds) - cards
+        var selected = Set<Int>()
+        for index in shortest + priority where selected.count < 24 {
+            let clip = picks[index].clip
+            guard !selected.contains(index), clip.duration <= remaining else { continue }
+            selected.insert(index)
+            remaining -= clip.duration
+        }
+        let clips = selected.sorted {
+            let (a, b) = (picks[$0].date, picks[$1].date)
+            if a != b { return a < b }
+            return $0 < $1
+        }.map { picks[$0].clip }
+        return DailyMontagePlan(request: local.request, clips: arrangePerspectives(clips), presentation: local.presentation)
+    }
+
+    private static func arrangePerspectives(_ clips: [MontageClip]) -> [MontageClip] {
+        var remaining = Set(clips.indices)
+        var edited: [MontageClip] = []
+        for index in clips.indices where remaining.remove(index) != nil {
+            let play = clips[index]
+            let pairs = remaining.sorted().compactMap { other -> (Int, MontageAngleCue, MontageAngleCue)? in
+                guard let anchors = sharedEvent(play, clips[other]) else { return nil }
+                return (other, anchors.0, anchors.1)
+            }
+            guard pairs.count == 1, let (other, here, there) = pairs.first else { edited.append(play); continue }
+            remaining.remove(other)
+            let alternate = clips[other]
+            let primaryIsFirst = eliminationCount(play) >= eliminationCount(alternate)
+            let primary = primaryIsFirst ? play : alternate
+            let second = primaryIsFirst ? alternate : play
+            let anchor = primaryIsFirst ? there : here
+            let start = max(second.start, anchor.time - 2.5)
+            let end = min(second.end, anchor.time + 3.5)
+            guard end - start >= 1 else { edited += [play, alternate]; continue }
+            edited += [primary, MontageClip(recordingID: second.recordingID, sourceFingerprint: second.sourceFingerprint,
+                sourceReelID: second.sourceReelID, recordingTitle: second.recordingTitle, start: start, end: end,
+                activity: second.activity?.filter { $0.time >= start && $0.time < end },
+                streak: second.streak?.within(.init(start: start, end: end)), child: second.child,
+                playerCard: second.playerCard, angleCues: [anchor], alternateAngle: true)]
+        }
+        return edited
+    }
+
+    private static func eliminationCount(_ clip: MontageClip) -> Int {
+        clip.activity?.filter { $0.kind == .elimination }.count ?? 0
+    }
+
+    private static func sharedEvent(_ first: MontageClip, _ second: MontageClip) -> (MontageAngleCue, MontageAngleCue)? {
+        guard first.sourceFingerprint != second.sourceFingerprint,
+              let firstPlayer = first.playerCard.flatMap({ WatchRoster.handle($0.name) }),
+              let secondPlayer = second.playerCard.flatMap({ WatchRoster.handle($0.name) }),
+              firstPlayer != secondPlayer else { return nil }
+        let pairs = (first.angleCues ?? []).flatMap { cue in
+            (second.angleCues ?? []).compactMap { other -> (MontageAngleCue, MontageAngleCue)? in
+                let sameRound = cue.roundID.flatMap { left in other.roundID.map { $0 == left } }
+                guard sameRound ?? (cue.matchID == other.matchID),
+                      cue.target == other.target, abs(cue.captureTime.timeIntervalSince(other.captureTime)) <= 3 else { return nil }
+                return (cue, other)
+            }
+        }
+        return pairs.count == 1 ? pairs.first : nil
+    }
+
     private static func earlier(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
         if lhs.recordedAt != rhs.recordedAt { return lhs.recordedAt < rhs.recordedAt }
         if lhs.clip.recordingID != rhs.clip.recordingID {

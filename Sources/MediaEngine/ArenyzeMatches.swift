@@ -34,6 +34,11 @@ public actor ArenyzeMatches {
         let matches: [MatchSnapshot]
     }
 
+    private struct HistoryKey: Hashable {
+        let player: String
+        let earliestDay: Date?
+    }
+
     private struct Player: Decodable {
         let embarkName: String
         let currentScore: Int?
@@ -55,7 +60,13 @@ public actor ArenyzeMatches {
 
     private struct FinalsPage: Decodable {
         struct Row: Decodable {
-            struct Round: Decodable { let map: String? }
+            struct Round: Decodable {
+                let map: String?
+                let roundId: String?
+                let startedAt: Date?
+                let endedAt: Date?
+                let `private`: Bool?
+            }
             struct Finish: Decodable { let place: Int; let exact: Bool }
             struct Tournament: Decodable { let live: Bool; let bracketAvailable: Bool; let rsDelta: Int? }
             let matchId: String
@@ -71,6 +82,7 @@ public actor ArenyzeMatches {
             let `private`: Bool?
         }
         let results: [Row]
+        let nextCursor: String?
     }
 
     public nonisolated let service: Service
@@ -80,8 +92,9 @@ public actor ArenyzeMatches {
     private var loadedKey = false
     private let send: Transport
     private let clock = ContinuousClock()
-    private var cache: [String: Cached] = [:]
+    private var cache: [HistoryKey: Cached] = [:]
     private var profiles: [String: (storedAt: ContinuousClock.Instant, player: RankedPlayerLookup)] = [:]
+    private var account: (storedAt: ContinuousClock.Instant, username: String?)?
     private var loading = false
     private var nextAllowed: ContinuousClock.Instant?
 
@@ -137,6 +150,7 @@ public actor ArenyzeMatches {
         loadedKey = true
         cache.removeAll()
         profiles.removeAll()
+        account = nil
         nextAllowed = nil
         return try settings()
     }
@@ -170,9 +184,13 @@ public actor ArenyzeMatches {
         return savedKey ?? environmentKey
     }
 
-    public func recent(for embarkID: String) async throws -> [MatchSnapshot] {
+    public func recent(for embarkID: String, covering recording: RecordingMatchClock? = nil) async throws -> [MatchSnapshot] {
         let name = try MatchSnapshot.validatedEmbarkID(embarkID)
-        let identifier = name.lowercased()
+        let earliestDay = service == .finalsID ? recording.map {
+            let earliest = $0.timestamp.timeIntervalSince1970 - $0.duration
+            return Date(timeIntervalSince1970: floor(earliest / 86_400) * 86_400)
+        } : nil
+        let identifier = HistoryKey(player: name.lowercased(), earliestDay: earliestDay)
         if let saved = cache[identifier], clock.now - saved.storedAt < .seconds(90) {
             return saved.matches
         }
@@ -195,14 +213,38 @@ public actor ArenyzeMatches {
                                   stats: entry.stats ?? .init(), recordedByPlayer: entry.recordedByPlayer).validated()
             }
         case .finalsID:
-            let page = try await decoder.decode(FinalsPage.self, from: fetchPlayer(name, suffix: "/matches?limit=12"))
-            matches = page.results.prefix(12).compactMap { Self.finalsMatch($0, username: name) }
+            if let earliestDay {
+                matches = try await finalsHistory(for: name, since: earliestDay, decoder: decoder)
+            } else {
+                let page = try await decoder.decode(FinalsPage.self, from: fetchPlayer(name, suffix: "/matches?limit=12"))
+                matches = page.results.prefix(12).compactMap { Self.finalsMatch($0, username: name) }
+            }
         }
         cache = cache.filter { clock.now - $0.value.storedAt < .seconds(90) }
         if cache.count >= 16, let oldest = cache.min(by: { $0.value.storedAt < $1.value.storedAt })?.key {
             cache[oldest] = nil
         }
         cache[identifier] = Cached(storedAt: clock.now, matches: matches)
+        return matches
+    }
+
+    private func finalsHistory(for name: String, since earliestDay: Date, decoder: JSONDecoder) async throws -> [MatchSnapshot] {
+        var matches: [MatchSnapshot] = []
+        var seenMatches = Set<String>()
+        var cursor: String?
+        var seenCursors = Set<String>()
+        for _ in 0..<3 {
+            var path = "/matches?limit=25&season=lifetime"
+            if let cursor { path += "&cursor=" + (try Self.encodedName(cursor)) }
+            let page = try await decoder.decode(FinalsPage.self, from: fetchPlayer(name, suffix: path))
+            matches += page.results.compactMap { row in
+                guard let match = Self.finalsMatch(row, username: name), seenMatches.insert(row.matchId).inserted else { return nil }
+                return match
+            }
+            if page.results.contains(where: { $0.endedAt.map { $0 < earliestDay } == true }) { break }
+            guard let next = page.nextCursor, !next.isEmpty, seenCursors.insert(next).inserted else { break }
+            cursor = next
+        }
         return matches
     }
 
@@ -254,25 +296,40 @@ public actor ArenyzeMatches {
         let mode = row.gameMode ?? row.mode
         let ranked = mode.caseInsensitiveCompare("ranked") == .orderedSame && row.tournament?.live == false
         let maps = Set((row.rounds ?? []).compactMap(\.map))
+        let rounds = (row.rounds ?? []).compactMap { round -> FinalsRoundWindow? in
+            guard round.private != true, let id = round.roundId, let start = round.startedAt, let end = round.endedAt,
+                  end > start, end.timeIntervalSince(start) <= 86_400, (try? MatchSnapshot.validatedFinalsMatchID(id)) != nil else { return nil }
+            return FinalsRoundWindow(id: id, startedAt: start, endedAt: end)
+        }
         let dated = row.startedAt != nil && row.endedAt != nil
         return try? MatchSnapshot(source: .finalsID, url: URL(string: "https://finals.id/player/\(encoded)"), embarkID: username,
             map: maps.count == 1 ? maps.first : nil, mode: mode, startedAt: dated ? row.startedAt : nil,
             endedAt: dated ? row.endedAt : nil, placement: row.finish?.exact == true ? row.finish?.place : nil,
             stats: MatchStats(eliminations: row.kills, deaths: row.deaths), providerMatchID: row.matchId,
             rankedScoreDelta: ranked ? row.tournament?.rsDelta : nil,
-            rankBracketAvailable: ranked ? row.tournament?.bracketAvailable : nil).validated()
+            rankBracketAvailable: ranked ? row.tournament?.bracketAvailable : nil,
+            rounds: rounds.isEmpty ? nil : Array(rounds.prefix(32))).validated()
     }
 
     public func finalsMatch(confirmed match: MatchSnapshot) async throws -> MatchSnapshot? {
-        guard service == .finalsID, match.source == .finalsID, let matchID = match.providerMatchID else { return nil }
+        guard match.source == .finalsID, let matchID = match.providerMatchID else { return nil }
+        return try await finalsMatch(for: match.embarkID, id: matchID)
+    }
+
+    public func finalsMatch(for embarkID: String, id matchID: String) async throws -> MatchSnapshot? {
+        guard service == .finalsID else { return nil }
+        let name = try MatchSnapshot.validatedEmbarkID(embarkID)
+        let id = try MatchSnapshot.validatedFinalsMatchID(matchID)
         guard !loading else { throw LookupError.busy }
         if let nextAllowed, clock.now < nextAllowed { throw LookupError.quota }
         loading = true
         defer { loading = false }
-        let row = try await Self.providerDecoder().decode(FinalsPage.Row.self,
-            from: fetchPlayer(match.embarkID, suffix: "/matches/" + Self.encodedName(matchID)))
-        guard row.matchId == matchID else { return nil }
-        return Self.finalsMatch(row, username: match.embarkID)
+        do {
+            let row = try await Self.providerDecoder().decode(FinalsPage.Row.self,
+                from: fetchPlayer(name, suffix: "/matches/" + Self.encodedName(id)))
+            guard row.matchId == id else { return nil }
+            return Self.finalsMatch(row, username: name)
+        } catch LookupError.unknownPlayer { return nil }
     }
 
     public func bracket(for match: MatchSnapshot) async throws -> FinalsRankedBracket? {
@@ -288,13 +345,16 @@ public actor ArenyzeMatches {
 
     public func accountUsername() async throws -> String? {
         guard service == .finalsID else { throw LookupError.unavailable }
+        if let account, clock.now - account.storedAt < .seconds(90) { return account.username }
         guard !loading else { throw LookupError.busy }
         if let nextAllowed, clock.now < nextAllowed { throw LookupError.quota }
         loading = true
         defer { loading = false }
         let data = try await fetchPath("/v1/me")
         let username = try JSONDecoder().decode(FinalsAccount.self, from: data).username
-        return username.flatMap { try? MatchSnapshot.validatedEmbarkID($0) }
+        let valid = username.flatMap { try? MatchSnapshot.validatedEmbarkID($0) }
+        account = (clock.now, valid)
+        return valid
     }
 
     private static func encodedName(_ name: String) throws -> String {
@@ -333,19 +393,24 @@ public actor ArenyzeMatches {
     }
 
     public static func fetch(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await fetch(request, maximumBytes: 512 * 1024)
+    }
+
+    public static func fetch(_ request: URLRequest, maximumBytes: Int) async throws -> (Data, HTTPURLResponse) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 12
         configuration.timeoutIntervalForResource = 18
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         let session = URLSession(configuration: configuration, delegate: RejectMatchRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw LookupError.unavailable }
         guard http.statusCode == 200 else { return (Data(), http) }
-        let limit = 512 * 1024
-        guard http.expectedContentLength <= limit else { throw LookupError.unavailable }
+        guard http.expectedContentLength <= maximumBytes else { throw LookupError.unavailable }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < limit else { throw LookupError.unavailable }
+            guard data.count < maximumBytes else { throw LookupError.unavailable }
             data.append(byte)
         }
         return (data, http)

@@ -40,6 +40,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public let maxSeconds: Int
     public let cueOverlays: Bool?
     public let players: [String]?
+    public let includeChildren: Bool?
 
     public var dateLabel: String {
         if let fromTime, let throughTime { return "\(day) \(fromTime) – \(throughDay ?? day) \(throughTime)" }
@@ -52,7 +53,8 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
 
     public init(day: String, timeZone: String, dateBasis: MontageDateBasis, transition: MontageTransition,
                 transitionSeconds: Double, title: String?, maxSeconds: Int, cueOverlays: Bool? = nil,
-                players: [String]? = nil, throughDay: String? = nil, fromTime: String? = nil, throughTime: String? = nil) {
+                players: [String]? = nil, throughDay: String? = nil, fromTime: String? = nil, throughTime: String? = nil,
+                includeChildren: Bool? = nil) {
         self.day = day
         self.throughDay = throughDay
         self.fromTime = fromTime
@@ -65,6 +67,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         self.maxSeconds = maxSeconds
         self.cueOverlays = cueOverlays
         self.players = players
+        self.includeChildren = includeChildren
     }
 
     public func validated() throws -> (request: DailyMontageRequest, window: DateInterval) {
@@ -111,7 +114,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
             transitionSeconds: transition == .cut ? 0 : transitionSeconds,
             title: cleanTitle?.isEmpty == false ? cleanTitle : nil, maxSeconds: maxSeconds, cueOverlays: cueOverlays,
             players: handles.isEmpty ? nil : handles, throughDay: throughDay == day ? nil : throughDay,
-            fromTime: fromTime, throughTime: throughTime
+            fromTime: fromTime, throughTime: throughTime, includeChildren: includeChildren == false ? false : nil
         ), window)
     }
 }
@@ -136,11 +139,16 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public let caption: ReelCaption?
     public let activity: [ReelActivityCue]?
     public let streak: ReelStreak?
+    public let child: ChildMontageMedia?
+    public var playerCard: MontagePlayerCard?
+    public var angleCues: [MontageAngleCue]?
+    public var alternateAngle: Bool?
     public var duration: Double { streak?.elapsed(at: end, from: start) ?? (end - start) }
 
     public init(recordingID: UUID, sourceFingerprint: String, sourceReelID: UUID, recordingTitle: String,
                 start: Double, end: Double, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
-                streak: ReelStreak? = nil) {
+                streak: ReelStreak? = nil, child: ChildMontageMedia? = nil, playerCard: MontagePlayerCard? = nil,
+                angleCues: [MontageAngleCue]? = nil, alternateAngle: Bool? = nil) {
         self.recordingID = recordingID
         self.sourceFingerprint = sourceFingerprint
         self.sourceReelID = sourceReelID
@@ -150,6 +158,40 @@ public struct MontageClip: Codable, Sendable, Equatable {
         self.caption = caption
         self.activity = activity
         self.streak = streak
+        self.child = child
+        self.playerCard = playerCard
+        self.angleCues = angleCues
+        self.alternateAngle = alternateAngle
+    }
+}
+
+public struct MontagePlayerCard: Codable, Sendable, Equatable {
+    public let name: String
+    public let embarkID: String?
+    public let rank: RankedPlayerSnapshot?
+    public let matchRank: ReelMatchRank?
+
+    public init(name: String, embarkID: String? = nil, rank: RankedPlayerSnapshot? = nil, matchRank: ReelMatchRank? = nil) {
+        self.name = name
+        self.embarkID = embarkID
+        self.rank = rank
+        self.matchRank = matchRank
+    }
+}
+
+public struct MontageAngleCue: Codable, Sendable, Equatable {
+    public let matchID: String
+    public let roundID: String?
+    public let captureTime: Date
+    public let time: Double
+    public let target: String
+
+    public init(matchID: String, roundID: String?, captureTime: Date, time: Double, target: String) {
+        self.matchID = matchID
+        self.roundID = roundID
+        self.captureTime = captureTime
+        self.time = time
+        self.target = target
     }
 }
 

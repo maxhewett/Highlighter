@@ -315,6 +315,13 @@ The build Mac’s bundled ShipHook publisher selected its existing Sparkle signe
 
 The first live update requires a Developer ID Application certificate and notarization on the build Mac, a configured ShipHook project, and GitHub Pages serving the appcast. A live Discord message and a live Sparkle installation were outside this check.
 
+## Connected instances and diagnostics (2026-12-14)
+
+- The two-instance native test starts a child HTTP listener, exercises its scoped share key, and builds a parent reel from synthetic footage and confirmed match fixtures. It covers waiting for child analysis, a verified download reused after key rotation, a framed alternate angle, and one simulated Discord upload shared by the scheduler and run-now action.
+- Tests cover routed instance settings, scoped share access through the authenticated HTTPS proxy, persistence and credential redaction in diagnostics, and ambiguous recording-clock evidence. The video compositor test checks that a previously framed child export fills the next reel’s gameplay area through each transition.
+- The bundled server imported a playback fixture and passed the smoke checks for metadata, thumbnails and byte ranges. The local instance settings and logs routes responded. The WebUI, Mac app and standalone MediaAnalyzer builds passed.
+- Real squad footage and live finals.id accounts are still needed to measure alignment coverage. Alternate angles use corroborated event timing and are presented as replays.
+
 ## Remaining scope and limits
 
 - The iOS platform must be installed to compile and run the legacy native iOS client. The supported phone path is the Safari WebUI over opt-in LAN access. Access-code mode uses HTTPS and offers the owner's access with one code. Individual accounts and per-user authorization are future work.

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { request } from './api';
-import type { ArenyzeSettings, FinalsContextSettings, FinalsRoster } from './api';
+import type { ArenyzeSettings, FinalsContextSettings, FinalsRoster, PlayScopeConnection, PlayScopeSettings } from './api';
 
 export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
   return <section className="settings-panel finals-integrations">
@@ -13,9 +13,76 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
     {canManage && <RosterSettings/>}
     <ProviderKeySettings name="finals.id" route="settings/finals-id" keyURL="https://finals.id/account/api" canManage={canManage} check/>
     {canManage && <AutomaticFinalsContext/>}
+    {canManage && <PlayScopeIntegrationSettings/>}
     <ProviderKeySettings name="Arenyze" route="settings/arenyze" keyURL="https://docs.arenyze.com/authentication" canManage={canManage}/>
-    {!canManage && <p>Use a full-access Highlighter address to manage players and API keys.</p>}
+    {!canManage && <p>Use a full-access Highlighter session to manage integrations.</p>}
   </section>;
+}
+
+function PlayScopeIntegrationSettings() {
+  const route = 'settings/playscope';
+  const [saved, setSaved] = useState<PlayScopeSettings>();
+  const [address, setAddress] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
+
+  useEffect(() => {
+    const abort = new AbortController();
+    request<PlayScopeSettings>(route, 'GET', undefined, abort.signal).then(settings => {
+      setSaved(settings);
+      setAddress(settings.dashboardURL ?? '');
+    }).catch(reason => { if (!abort.signal.aborted) setFeedback({message: String(reason), error: true}); });
+    return () => abort.abort();
+  }, []);
+
+  async function change(action: 'save' | 'disconnect' | 'check') {
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      if (action === 'check') {
+        const connection = await request<PlayScopeConnection>(route + '/check', 'POST');
+        const player = connection.embarkID ? ' as ' + connection.embarkID : '';
+        const message = !connection.finalsConnected ? 'Dashboard reachable. Connect finals.id in PlayScope to look up rounds.'
+          : connection.syncFailed ? 'Dashboard reachable. Check the finals.id sync error in PlayScope Settings.'
+          : connection.syncing ? 'Dashboard reachable. PlayScope is syncing finals.id' + player + '.'
+          : 'PlayScope connected' + player + '. Open Match stats on a recording to find rounds.';
+        setFeedback({message, error: connection.syncFailed});
+      } else {
+        const settings = await request<PlayScopeSettings>(route, 'PUT', {dashboardURL: action === 'save' ? address.trim() : null});
+        setSaved(settings);
+        setAddress(settings.dashboardURL ?? '');
+        setFeedback({message: action === 'save' ? 'PlayScope dashboard saved.' : 'PlayScope disconnected.'});
+      }
+    } catch (reason) {
+      setFeedback({message: String(reason), error: true});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <h3>PlayScope</h3>
+    <p>Find matching rounds and see PC performance in a recording’s Match stats.</p>
+    {saved && <form className="clip-destination-form" onSubmit={event => {
+      event.preventDefault(); void change('save');
+    }}>
+      <label>Dashboard address<input type="url" required maxLength={500} value={address}
+        placeholder="http://playscope.local:3060" disabled={busy} onChange={event => {
+          setAddress(event.target.value);
+          setFeedback(undefined);
+        }}/></label>
+      <div className="settings-actions">
+        <button className="primary-button" type="submit"
+          disabled={busy || !address.trim() || address.trim() === saved.dashboardURL}>Save dashboard</button>
+        {saved.dashboardURL && <>
+          <button className="secondary-button" type="button" disabled={busy || address.trim() !== saved.dashboardURL}
+            onClick={() => void change('check')}>Check connection</button>
+          <button className="text-button" type="button" disabled={busy} onClick={() => void change('disconnect')}>Disconnect</button>
+        </>}
+      </div>
+    </form>}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'media-error' : undefined}>{feedback.message}</p>}
+  </>;
 }
 
 function AutomaticFinalsContext() {

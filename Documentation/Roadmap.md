@@ -108,6 +108,7 @@
 - [x] E29 Frame gameplay so play titles, activity counters and ranked context can sit outside the HUD, with a full-screen layout option.
 - [x] E30 Style the frame with textured angled panels and animate its edges at play starts.
 - [x] E31 Post the MP4 to Discord with a short recording date or session date range.
+- [x] E32 Build framed daily reels with contributed gameplay, player cards and labeled alternate-angle replays.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
@@ -124,8 +125,13 @@
 - [x] U03e Reuse the saved player roster for match and rank lookups and reel filters.
 - [x] U03f Save and check an owner-managed finals.id API key and use the documented match and rank endpoints.
 - [x] U03g Optionally enrich highlights with a confirmed finals.id match delta, profile or bracket rank score, and evidence of a higher-RS opponent.
+- [x] U03h Suggest PlayScope rounds by capture-time overlap and link one round’s PC performance and exact finals.id match to a recording.
+- [x] U03i Find finals.id matches near older recording dates and allow lookup using the configured key’s account.
 - [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
 - [x] U01e Offer full WebUI settings on trusted routed private networks and apply network listener changes from the WebUI.
 - [ ] U04 Investigate synchronized multi-perspective edits.
+- [x] U04a Combine finished highlights from child instances for one parent’s scheduled or manual session delivery.
+- [x] U04b Align visible finals.id matches and round windows with the recording clock and first-person HUD activity.
+- [x] U05 Persist recent operational diagnostics and copy contextual logs from errors in the WebUI.
 
 Checkboxes mean implementation and relevant verification completed; partial work remains unchecked. See Verification.md for evidence and limits.

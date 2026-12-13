@@ -5,6 +5,7 @@ import { bytes, calibrationURL, cueNames, duration, featuredReels, jobPreviewURL
 import type { ArenyzeSettings, FinalsContextState, FinalsRoster, HighlightRemovalAction, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
+import { CopyLogs } from './Diagnostics';
 import { VideoPlayer } from './VideoPlayer';
 import { PlaybackDetails } from './PlaybackDetails';
 import { playbackTimeline, playbackTitle } from './playback-events';
@@ -17,12 +18,13 @@ type WorkspaceProps = {
   recordings: Recording[];
   jobs: Job[];
   canManage: boolean;
+  includeChildSources: boolean;
   recordingID: string | null;
   onSelect: (id: string) => void;
   refresh: () => Promise<void>;
 };
 
-export function Highlights({ recordings, jobs, canManage, recordingID, onSelect, refresh }: WorkspaceProps) {
+export function Highlights({ recordings, jobs, canManage, includeChildSources, recordingID, onSelect, refresh }: WorkspaceProps) {
   const [roster, setRoster] = useState<FinalsRoster>();
   const [rosterError, setRosterError] = useState('');
   useEffect(() => {
@@ -67,7 +69,8 @@ export function Highlights({ recordings, jobs, canManage, recordingID, onSelect,
     </aside>
     <ReelWorkspace key={current.id} recording={current}
       jobs={reels.filter(job => job.recordingID === current.id)} featuredID={withReels.get(current.id)?.id}
-      canManage={canManage} savedPlayers={canManage ? roster?.lookupIDs ?? [] : []} rosterError={rosterError} refresh={refresh}/>
+      canManage={canManage} includeChildSources={includeChildSources}
+      savedPlayers={canManage ? roster?.lookupIDs ?? [] : []} rosterError={rosterError} refresh={refresh}/>
   </div>;
 }
 
@@ -83,8 +86,9 @@ function jobState(job: Job) {
   return 'Queued';
 }
 
-function ReelWorkspace({ recording, jobs, featuredID, canManage, savedPlayers, rosterError, refresh }: {
+function ReelWorkspace({ recording, jobs, featuredID, canManage, includeChildSources, savedPlayers, rosterError, refresh }: {
   recording: Recording; jobs: Job[]; featuredID?: string; canManage: boolean; savedPlayers: string[]; rosterError: string; refresh: () => Promise<void>;
+  includeChildSources: boolean;
 }) {
   const active = jobs.find(job => job.state === 'queued' || job.state === 'running');
   const completed = jobs.filter(job => job.state === 'completed');
@@ -202,6 +206,8 @@ function ReelWorkspace({ recording, jobs, featuredID, canManage, savedPlayers, r
         {visibleReport ? 'Build new version' : 'Build highlight reel'}</button>
     </form>;
   const tools = <>
+    {includeChildSources && <a className="secondary-button" href={'#daily-reels?view=new&sourceDate=' + encodeURIComponent(recording.recordedAt)}>
+      <Film size={15}/> Build a reel with child clips</a>}
     {completed.length > 1 && <label className="reel-run-picker daily-history">Saved highlight versions
       <select value={selectedID ?? ''} onChange={event => {
         setHistoryID(event.target.value);
@@ -227,7 +233,7 @@ function ReelWorkspace({ recording, jobs, featuredID, canManage, savedPlayers, r
     </details>}
     {rosterError && <p role="alert">Saved players could not load. {rosterError}</p>}
     {canEdit && <>
-      <MatchReviewPanel recording={recording} playerHints={playerHints} savedPlayers={savedPlayers}/>
+      <MatchReviewPanel key={recording.id} recording={recording} playerHints={playerHints} savedPlayers={savedPlayers}/>
       <RankedOverlays recording={recording} hudNames={rankedHints} savedPlayers={savedPlayers} refresh={refresh}/>
     </>}
   </>;
@@ -248,6 +254,7 @@ function ReelWorkspace({ recording, jobs, featuredID, canManage, savedPlayers, r
     {notice && <p className="reel-hint" role="status">{notice}</p>}
     {!skipped && (latest?.state === 'failed' || latest?.state === 'cancelled') && <div className="reel-failure">
       <p>{latest.error ?? jobState(latest)}</p>
+      {canManage && latest.error && <CopyLogs area="processing" reference={latest.id} message={latest.error}/>}
       {canEdit && <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>}
     </div>}
     {visibleReport ? <ReelResult key={visibleReport.jobID} recording={recording} report={visibleReport}

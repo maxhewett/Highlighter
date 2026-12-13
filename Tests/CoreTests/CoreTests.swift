@@ -105,7 +105,13 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
     try await writeSolidVideo(to: small, width: 1280, height: 720, pixel: 0xFFFF0000)
     try await writeSolidVideo(to: large, width: 1920, height: 1080, pixel: 0xFF00FF00)
     let range = ScanRange(start: 0, end: 1.5)
-    let inputs = [MontageInput(source: small, range: range), MontageInput(source: large, range: range)]
+    let framed = root.appendingPathComponent("synthetic-child-framed.mp4")
+    let childOptions = DailyMontageRequest(day: "2026-12-04", timeZone: "UTC", dateBasis: .recorded,
+                                           transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 30)
+    _ = try await MontageExporter.render(inputs: [.init(source: large, range: range)], options: childOptions, destination: framed)
+    let inputs = [MontageInput(source: small, range: range),
+                  MontageInput(source: framed, range: range, playerCard: .init(name: "Synthetic#0042", embarkID: "Synthetic#0042"),
+                               alternateAngle: true, sourceFramed: true)]
 
     for transition: MontageTransition in [.cut, .crossfade, .slide, .stinger] {
         let output = root.appendingPathComponent("synthetic-\(transition.rawValue).mp4")

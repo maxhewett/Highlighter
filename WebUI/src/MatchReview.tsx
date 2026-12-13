@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, ClipboardList, Link2, Play, Search } from 'lucide-react';
 import { cueNames, duration, request, signedRankScore } from './api';
-import type { HUDCue, MatchSource, Recording, ReelReport } from './api';
+import type { HUDCue, MatchSource, PlayScopeRound, Recording, RecordingMatchSpan, ReelReport } from './api';
 import { lookupChoices, PlayerLookupField } from './PlayerLookupField';
 import './match-review.css';
 
@@ -17,9 +17,11 @@ type Match = {
 };
 type Timing = {overlapSeconds: number; assumedCaptureEdge: 'start' | 'end'};
 type Candidate = {match: Match; timing?: Timing};
+type PlayScopeCandidate = {round: PlayScopeRound; timing: Timing};
 type Review = {
   clock: {timestamp: string; source: 'embeddedDate' | 'fileModified'; duration: number};
   linkedMatch?: Match; lookupAvailable: boolean; lookupSource?: MatchSource;
+  playScopeAvailable?: boolean; playScopeRound?: PlayScopeRound;
 };
 
 const statsFields = [
@@ -41,9 +43,12 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [candidates, setCandidates] = useState<Candidate[]>();
+  const [rounds, setRounds] = useState<PlayScopeCandidate[]>();
+  const [matchSpans, setMatchSpans] = useState<RecordingMatchSpan[]>();
   const [notice, setNotice] = useState('');
   const [lookupID, setLookupID] = useState<string>();
   const path = `recordings/${recording.id}/match`;
+  const playScopePath = path + '/playscope';
 
   useEffect(() => {
     const abort = new AbortController();
@@ -59,10 +64,13 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
     finally { setBusy(false); }
   }
 
-  async function link(match: Match) {
-    const saved = await request<Match>(path, 'PUT', match);
+  function showLinkedMatch(saved: Match, feedback: string) {
     setReview(current => current && {...current, linkedMatch: saved});
-    setEditing(false); setCandidates(undefined); setNotice('Match linked to this recording.');
+    setEditing(false); setCandidates(undefined); setNotice(feedback);
+  }
+
+  async function link(match: Match) {
+    showLinkedMatch(await request<Match>(path, 'PUT', match), 'Match linked to this recording.');
   }
 
   function addManual(event: FormEvent<HTMLFormElement>) {
@@ -90,20 +98,28 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
   function lookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    findMatches(String(data.get('embarkID') ?? ''));
+  }
+
+  function findMatches(embarkID?: string) {
     setCandidates(undefined);
     void change(async () => {
-      const rows = await request<Candidate[]>(`${path}/lookup`, 'POST', {embarkID: String(data.get('embarkID') ?? '')});
+      const rows = await request<Candidate[]>(`${path}/lookup`, 'POST', {embarkID});
       setCandidates(rows);
     });
   }
 
   const linked = review?.linkedMatch;
+  const playScope = review?.playScopeRound;
+  const playScopeMatchesLink = playScope?.finalsMatchID !== undefined && linked?.source === 'finalsID'
+    && playScope.finalsMatchID === linked.providerMatchID && playScope.embarkID?.toLowerCase() === linked.embarkID.toLowerCase();
   const editable = linked?.source === 'manual' ? linked : undefined;
-  const choices = lookupChoices(savedPlayers, linked ? [linked.embarkID, recording.player] : [recording.player],
+  const choices = lookupChoices(savedPlayers, [linked?.embarkID ?? '', recording.player, playScope?.embarkID ?? ''],
     [...playerHints, recording.player]);
   const suggestedID = lookupID ?? choices.preferred;
   return <details className="match-review">
-    <summary><ClipboardList size={17}/> Match stats {linked && <span>{linked.map ?? linked.mode ?? linked.embarkID}</span>}</summary>
+    <summary><ClipboardList size={17}/> Match stats {(linked || playScope) &&
+      <span>{linked?.map ?? playScope?.map ?? linked?.mode ?? playScope?.mode ?? linked?.embarkID ?? 'PlayScope linked'}</span>}</summary>
     {review && <div className="match-review-body">
       <p>Recording timestamp {localTime(review.clock.timestamp)} · {review.clock.source === 'embeddedDate'
         ? 'embedded media date' : 'file modification date'} · {duration(review.clock.duration)} long.</p>
@@ -128,6 +144,46 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
         </dl>
         {linked.recordedByPlayer === false && <p>Provider data from another player's capture.</p>}
       </>}
+      {(review.playScopeAvailable || playScope) && <section className="match-performance" aria-label="PlayScope performance">
+        <h4>PlayScope</h4>
+        {playScope && <>
+          <p>{roundLabel(playScope)} · {playScope.pc} · {localTime(playScope.startedAt)}</p>
+          <RoundMetrics round={playScope}/>
+        </>}
+        <div className="match-actions">
+          {review.playScopeAvailable && <button type="button" className="secondary-button" disabled={busy} onClick={() => {
+            setRounds(undefined);
+            void change(async () => setRounds(await request<PlayScopeCandidate[]>(playScopePath + '/lookup', 'POST')));
+          }}><Search size={15}/> {playScope ? 'Find another round' : 'Find PlayScope rounds'}</button>}
+          {playScope && <>
+            <a className="secondary-button" href={playScope.url} target="_blank" rel="noreferrer">Open in PlayScope <ArrowUpRight size={14}/></a>
+            <button type="button" className="text-button" disabled={busy} onClick={() => void change(async () => {
+              await request(playScopePath, 'DELETE');
+              setReview(current => current && {...current, playScopeRound: undefined});
+              setRounds(undefined); setNotice('PlayScope round unlinked.');
+            })}>Unlink round</button>
+          </>}
+        </div>
+        {playScope?.embarkID && playScope.finalsMatchID && <>
+          {linked && !playScopeMatchesLink ? <p>Unlink the current match to use finals.id stats for this round.</p>
+            : review.lookupSource === 'finalsID'
+              ? <button type="button" className="text-button" disabled={busy} onClick={() => void change(async () => {
+                const match = await request<Match>(playScopePath + '/finals-id', 'POST', {id: playScope.id});
+                showLinkedMatch(match, playScopeMatchesLink ? 'Updated finals.id match stats.' : 'Linked finals.id stats for this round.');
+              })}><Link2 size={15}/> {playScopeMatchesLink ? 'Refresh finals.id stats' : `Link finals.id stats for ${playScope.embarkID}`}</button>
+              : <p><a href="#settings?section=integrations">Set up finals.id to link match stats</a></p>}
+        </>}
+        {rounds && (rounds.length ? <ul>{rounds.map(({round, timing}) => <li key={round.id}>
+          <div><strong>{roundLabel(round)}</strong><small>{round.pc} · {localTime(round.startedAt)}</small>
+            <small>{duration(timing.overlapSeconds)} overlap if file date is the capture {timing.assumedCaptureEdge}</small></div>
+          <button type="button" className="secondary-button" disabled={busy || playScope?.id === round.id}
+            onClick={() => void change(async () => {
+              const saved = await request<PlayScopeRound>(playScopePath, 'PUT', {id: round.id});
+              setReview(current => current && {...current, playScopeRound: saved});
+              setRounds(undefined); setNotice('PlayScope round linked.');
+            })}>{playScope?.id === round.id ? 'Linked' : 'Link round'}</button>
+        </li>)}</ul> : <p>No PlayScope rounds overlapped the recording’s timestamp.</p>)}
+      </section>}
       <div className="match-actions">
         <button type="button" className="text-button" disabled={busy} onClick={() => {
           setEditing(value => !value); setError(''); setNotice('');
@@ -151,20 +207,34 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
       {review.lookupAvailable ? <>
         <form className="match-lookup" onSubmit={lookup}>
           <PlayerLookupField ids={choices.ids} value={suggestedID} onChange={setLookupID} disabled={busy}/>
-          <button type="submit" className="secondary-button" disabled={busy}><Search size={15}/> Look up recent matches</button>
+          <button type="submit" className="secondary-button" disabled={busy}><Search size={15}/> Find matches</button>
+          {review.lookupSource === 'finalsID' && <button type="button" className="text-button" disabled={busy}
+            onClick={() => findMatches()}>Use my finals.id account</button>}
+          {review.lookupSource === 'finalsID' && <button type="button" className="text-button" disabled={busy} onClick={() => {
+            setMatchSpans(undefined);
+            void change(async () => setMatchSpans(await request<RecordingMatchSpan[]>(path + '/timeline', 'POST',
+              {embarkID: suggestedID || undefined})));
+          }}>Find matches in footage</button>}
         </form>
+        {matchSpans && (matchSpans.length > 0 ? <div className="match-performance">
+          <h4>{matchSpans.length} {matchSpans.length === 1 ? 'match' : 'matches'} aligned with this recording</h4>
+          <ul>{matchSpans.map(span => <li key={span.id}>
+            <div><strong>{span.mode ?? 'THE FINALS'} · {duration(span.range.start)} to {duration(span.range.end)}</strong>
+              <small>{span.embarkID}{span.rounds.length > 0 ? ' · ' + span.rounds.length + ' recorded rounds' : ''}</small></div>
+          </li>)}</ul>
+        </div> : <p>Analyze the recording first. Match times and readable first-person events are needed to align the footage.</p>)}
         {candidates && <div className="match-candidates">
           {review.lookupSource === 'finalsID' && <p>Match data from <a href="https://finals.id/" target="_blank" rel="noreferrer">finals.id</a>.</p>}
           <p>{candidates.some(candidate => (candidate.timing?.overlapSeconds ?? 0) > 0)
             ? 'Confirm the match using the map, mode, and footage. Timing overlap is a suggestion.'
-            : 'No returned matches overlapped the file timestamp. Check the date or review the recent matches below.'}</p>
+            : 'No returned matches overlapped the file timestamp. Check the recording date or review the matches below.'}</p>
           {candidates.length ? <ul>{candidates.map(({match, timing}) => <li key={match.providerMatchID ?? match.providerID}>
             <div><strong>{[match.map, match.mode].filter(Boolean).join(' · ') || 'Match'}</strong>
               <small>{match.embarkID} · {localTime(match.startedAt)}</small>
               {match.rankedScoreDelta !== undefined && <small>{signedRankScore(match.rankedScoreDelta)} this match</small>}
               {timing && timing.overlapSeconds > 0 && <small>{duration(timing.overlapSeconds)} overlap if file date is the capture {timing.assumedCaptureEdge}</small>}</div>
             <button type="button" className="secondary-button" disabled={busy} onClick={() => void change(() => link(match))}>Link match</button>
-          </li>)}</ul> : <p>No recent matches were available for this player.</p>}
+          </li>)}</ul> : <p>No matches were available for this player.</p>}
         </div>}
       </> : <p><a href="#settings?section=integrations">Set up match lookup in Settings</a>{choices.preferred && <>
         {' · '}<a href={`https://finals.id/player/${encodeURIComponent(choices.preferred)}`} target="_blank" rel="noreferrer">Open saved player on finals.id</a>
@@ -175,6 +245,22 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
       {!review && <button type="button" onClick={() => {setError(''); setRetry(value => value + 1);}}>Retry</button>}</div>}
     {notice && <p className="match-notice" role="status">{notice}</p>}
   </details>;
+}
+
+function roundLabel(round: PlayScopeRound) {
+  return [round.map, round.mode, round.roundNumber && 'Round ' + round.roundNumber].filter(Boolean).join(' · ') || 'Recorded round';
+}
+
+function RoundMetrics({round}: {round: PlayScopeRound}) {
+  const metrics = [
+    ['Average FPS', round.averageFPS?.toLocaleString(undefined, {maximumFractionDigits: 1})],
+    ['1% low FPS', round.lowFPS?.toLocaleString(undefined, {maximumFractionDigits: 1})],
+    ['PC latency', round.pcLatencyMS === undefined ? undefined : `${round.pcLatencyMS.toLocaleString(undefined, {maximumFractionDigits: 1})} ms`],
+    ['Lost packets', round.lostPackets?.toLocaleString()],
+  ].filter(([, value]) => value !== undefined);
+  return metrics.length > 0 && <dl className="match-stat-list">
+    {metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>;
 }
 
 type DeathMoment = {cue: HUDCue; lastSeen: number; spectatorOnly: boolean};

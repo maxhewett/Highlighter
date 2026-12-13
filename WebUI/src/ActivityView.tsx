@@ -1,11 +1,12 @@
 import { Activity, Check, Clock3, LoaderCircle } from 'lucide-react';
 import { ReelProcessing } from './ReelProcessing';
+import { CopyLogs } from './Diagnostics';
 import { recordingTitle, request } from './api';
 import type { Job, Recording } from './api';
 import { useState } from 'react';
 
-export function ActivityView({jobs, recordings, refresh}: {
-  jobs: Job[]; recordings: Recording[]; refresh: () => Promise<void>;
+export function ActivityView({jobs, recordings, refresh, canManage}: {
+  jobs: Job[]; recordings: Recording[]; refresh: () => Promise<void>; canManage: boolean;
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -46,6 +47,7 @@ export function ActivityView({jobs, recordings, refresh}: {
       <div className="job-info"><strong>{title}</strong>
         <small>{operation} · {new Date(job.createdAt).toLocaleString()}</small>
         {job.error && <p className="media-error">{job.error}</p>}
+        {job.error && canManage && <CopyLogs area="processing" reference={job.id} message={job.error}/>}
         {job.state === 'running' && <ReelProcessing job={job} showPreview/>}
       </div>
       <span className={`state ${job.state}`}>{job.state}</span>

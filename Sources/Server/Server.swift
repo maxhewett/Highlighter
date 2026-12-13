@@ -43,7 +43,10 @@ import ServerCore
         try await store.recoverDiscordDeliveries()
         let webRoot = URL(fileURLWithPath: c.webRoot)
         let outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
-        let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs)
+        let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
+            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
+        let instances = InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup)
+        let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs, instances: instances)
         let ingestor = FolderIngestor(store: store, configuration: c)
         let validateSource: @Sendable (Recording) async throws -> URL = {
             try await MediaPaths.authorized($0, folders: store.watchedFolders(configured: c.watchedFolders))
@@ -59,15 +62,13 @@ import ServerCore
             wordmark: webRoot.appendingPathComponent("brand/wordmark.png"),
             glyph: webRoot.appendingPathComponent("brand/glyph.png")
         )
-        let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
-            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
         let highlights = HighlightPipeline(store: store, outputs: outputs,
                                           posters: storage.appendingPathComponent("reel-posters"),
                                           previews: storage.appendingPathComponent("reel-scan-previews"), theme: theme,
                                           finalsLookup: finalsLookup, finalsRoster: { try await discord.finalsRoster() },
                                           validateSource: validateSource)
         let montages = DailyMontagePipeline(store: store, outputs: outputs,
-                                            theme: theme, validateSource: validateSource)
+                                            theme: theme, instances: instances, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
             do {
                 switch job.type {
@@ -97,7 +98,7 @@ import ServerCore
             do {
                 try configure(remote, configuration: c, store: store, ingestor: ingestor, worker: worker,
                               discord: discord, phone: access, inspector: inspector, matchLookup: matchLookup,
-                              finalsLookup: finalsLookup, sharedOutputs: outputs, network: control)
+                              finalsLookup: finalsLookup, sharedOutputs: outputs, network: control, sharedInstances: instances)
                 try await remote.asyncBoot()
                 try await remote.server.start(address: nil)
                 return remote
@@ -110,7 +111,7 @@ import ServerCore
         do {
             try configure(app, configuration: c, store: store, ingestor: ingestor, worker: worker, discord: discord,
                           inspector: inspector, matchLookup: matchLookup, finalsLookup: finalsLookup,
-                          sharedOutputs: outputs, network: network.control)
+                          sharedOutputs: outputs, network: network.control, sharedInstances: instances)
             let notify: @Sendable () async -> Void = {
                 await broadcastChanges(on: app)
                 await network.broadcast()
@@ -144,7 +145,13 @@ import ServerCore
                         app.logger.warning("Discord publishing could not advance a pending delivery.")
                     }
                     do { try await worker.tick(); try await Task.sleep(for: .seconds(1)) }
-                    catch { if Task.isCancelled { break }; app.logger.error("Worker: \(error.localizedDescription)"); do { try await Task.sleep(for: .seconds(2)) } catch { break } }
+                    catch {
+                        if Task.isCancelled { break }
+                        app.logger.error("Worker: \(error.localizedDescription)")
+                        try? await store.appendDiagnostic(.init(area: .server, level: .error,
+                            message: "Worker: \(error.localizedDescription)"), repeatAfter: 300)
+                        do { try await Task.sleep(for: .seconds(2)) } catch { break }
+                    }
                 }
             }
             do { try await app.execute() } catch {

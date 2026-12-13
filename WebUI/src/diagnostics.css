@@ -1,0 +1,19 @@
+.activity-tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.activity-tabs a[aria-current] { background: var(--colors-surface); color: var(--colors-text); }
+.diagnostics-panel > p { color: var(--colors-secondary-text); }
+.diagnostics-filter { display: flex; align-items: center; gap: 8px; color: var(--colors-secondary-text); }
+.diagnostics-filter select, .copy-logs textarea {
+  background: var(--colors-background); border: 1px solid var(--colors-border); color: var(--colors-text);
+  border-radius: var(--radii-small); padding: 8px; font: inherit;
+}
+.diagnostics-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 14px 0 0; }
+.diagnostics-list li { padding: 12px; border-radius: var(--radii-small); background: var(--colors-surface); min-width: 0; }
+.diagnostics-list p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0; }
+.diagnostics-meta { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; font-size: 13px; }
+.diagnostics-meta span { text-transform: capitalize; }
+.diagnostics-meta time, .diagnostics-list small, .copy-logs small { color: var(--colors-secondary-text); overflow-wrap: anywhere; }
+.diagnostics-error { color: #ff9baa; }
+.diagnostics-warning { color: var(--colors-yellow); }
+.copy-logs { display: flex; gap: 5px 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.copy-logs textarea { flex-basis: 100%; min-width: 0; font-size: 12px; }
+.clipboard-buffer { position: fixed; inset: 0 auto auto 0; opacity: 0; pointer-events: none; }

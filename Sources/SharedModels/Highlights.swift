@@ -608,6 +608,7 @@ public struct ReelReport: Codable, Sendable {
     public let pointBreakHUD: Bool?
     public let editorVersion: Int?
     public let finalsContext: FinalsContextState?
+    public let presentation: ReelPresentation?
 
     public var needsCashoutSequenceReview: Bool {
         cashoutSequenceReviewed != true && cues.contains {
@@ -629,7 +630,8 @@ public struct ReelReport: Codable, Sendable {
         cues: [HUDCue], segments: [ReelSegment], artifact: ReelArtifact?, posterTime: Double? = nil,
         identity: ReelIdentity? = nil, graphicsVersion: Int? = nil, cashoutContextReviewed: Bool? = nil,
         cashoutSequenceReviewed: Bool? = nil, pointBreakHUD: Bool? = nil,
-        editorVersion: Int? = ReelReport.currentEditorVersion, finalsContext: FinalsContextState? = nil
+        editorVersion: Int? = ReelReport.currentEditorVersion, finalsContext: FinalsContextState? = nil,
+        presentation: ReelPresentation? = nil
     ) {
         self.jobID = jobID
         self.recordingID = recordingID
@@ -651,6 +653,7 @@ public struct ReelReport: Codable, Sendable {
         self.pointBreakHUD = pointBreakHUD
         self.editorVersion = editorVersion
         self.finalsContext = finalsContext
+        self.presentation = presentation
     }
 
     public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }

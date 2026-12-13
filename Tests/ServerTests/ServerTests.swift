@@ -414,7 +414,8 @@ import JobEngine
               {"teamIndex":2,"players":[{"name":"Duplicate#0002","rankScore":28000}]}]}
             """
         } else if url.path.hasSuffix("/matches") {
-            #expect(url.absoluteString.hasSuffix("/Fixture%230042/matches?limit=12"))
+            #expect(url.absoluteString.hasSuffix("/Fixture%230042/matches?limit=12") ||
+                    url.absoluteString.hasSuffix("/Fixture%230042/matches?limit=25&season=lifetime"))
             result = """
             {"results":[{"matchId":"opaque-fixture-id","mode":"ranked","kills":6,"deaths":3,
               "startedAt":"2026-12-01T09:10:00Z","endedAt":"2026-12-01T09:20:00Z",
@@ -456,7 +457,7 @@ import JobEngine
             #expect($0.body.string.contains("Fixture#0042"))
         })
         try await app.testing().test(.POST, recordingPath + "/match/lookup", headers: headers,
-                                     body: ByteBuffer(string: #"{"embarkID":"Fixture#0042"}"#), afterResponse: {
+                                     body: ByteBuffer(string: "{}"), afterResponse: {
             let rows = try $0.content.decode([MatchCandidate].self)
             let match = try #require(rows.first(where: { $0.match.providerMatchID == "opaque-fixture-id" })?.match)
             #expect(rows.count == 2 && match.source == .finalsID)
@@ -706,6 +707,20 @@ import JobEngine
                                      body: ByteBuffer(string: #"{"automatic":true}"#), afterResponse: {
             #expect($0.status == .forbidden)
         })
+        try await app.testing().test(.GET, "/api/v1/settings/playscope", headers: host, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.GET, "/api/v1/logs", headers: host, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: localWrite,
+                                     body: ByteBuffer(string: #"{"role":"parent"}"#), afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.PUT, "/api/v1/settings/playscope", headers: localWrite,
+                                     body: ByteBuffer(string: #"{"dashboardURL":"http://playscope.fixture:3060"}"#), afterResponse: {
+            #expect($0.status == .forbidden)
+        })
         try await app.testing().test(.GET, settingsPath, headers: host, afterResponse: {
             let status = try $0.content.decode(ArenyzeSettingsStatus.self)
             #expect(status.keySource == .environment)
@@ -762,6 +777,12 @@ import JobEngine
             #expect(monitor.scanIntervalSeconds == 60 && !monitor.automaticHighlights)
         })
         try await app.testing().test(.GET, "/api/v1/publishing/discord", headers: headers, afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: headers,
+                                     body: ByteBuffer(string: #"{"role":"parent"}"#), afterResponse: {
+            let settings = try $0.content.decode(InstanceStatus.self)
+            #expect(settings.role == .parent)
+        })
+        try await app.testing().test(.GET, "/api/v1/logs", headers: headers, afterResponse: { #expect($0.status == .ok) })
         let context = "/api/v1/settings/finals-id/automatic-context"
         try await app.testing().test(.GET, context, headers: headers, afterResponse: {
             let saved = try $0.content.decode(FinalsContextSettings.self)
@@ -956,6 +977,186 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     input.markAsFinished()
     await writer.finishWriting()
     try #require(writer.status == .completed)
+}
+
+@Test func parentPullsAChildAngleForOneScheduledDiscordPost() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let child = root.appendingPathComponent("child")
+    let parent = root.appendingPathComponent("parent")
+    let web = root.appendingPathComponent("web")
+    for path in [child, parent.appendingPathComponent("exports"), web] {
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+    }
+    let childStore = try LibraryStore(path: child.appendingPathComponent("library.sqlite").path)
+    let parentStore = try LibraryStore(path: parent.appendingPathComponent("library.sqlite").path)
+    let capture = try Date.ISO8601FormatStyle().parse("2026-12-12T12:00:00Z")
+    let post = try Date.ISO8601FormatStyle().parse("2026-12-13T08:00:00Z")
+    // Synthetic media and synthetic HUD observations on two independent instances.
+    func finishSource(store: LibraryStore, storage: URL, player: String, targets: [(HUDCueKind, Double, String)]) async throws -> (Recording, UUID) {
+        let original = storage.appendingPathComponent("synthetic-original.mp4")
+        try await writeScheduledVideoFixture(original)
+        let size = try #require(original.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        var recording = Recording(path: original.path, folder: WatchedFolder(id: "fixture", path: storage.path, player: player),
+                                  fingerprint: player, fileSize: Int64(size), modified: capture.timeIntervalSince1970)
+        try await store.insert(recording)
+        let importJob = try #require(await store.claimNext())
+        recording.state = .ready
+        recording.metadata = MediaMetadata(duration: 2, width: 320, height: 180, frameRate: 15, codec: "avc1", creationDate: capture)
+        try await store.finishImport(recording, jobID: importJob.id, automaticHighlights: false)
+        let job = try await store.enqueueReel(recordingID: recording.id, range: nil)
+        _ = try await store.claimNext()
+        let cues = targets.map { kind, time, target in
+            var cue = HUDCue(kind: kind, timestamp: time, evidence: "Synthetic match evidence", ocrConfidence: 0.96,
+                             perspective: .firstPerson, player: player)
+            cue.samples = 2
+            if kind == .assist { cue.assistTarget = target } else { cue.eliminationTarget = target }
+            return cue
+        }
+        let name = PublishedClip.exportName(for: "fixture", jobID: job.id)
+        let export = storage.appendingPathComponent(name)
+        try FileManager.default.copyItem(at: original, to: export)
+        let digest = try MediaFingerprint.sha256(export)
+        let modified = try #require(export.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        let artifact = ReelArtifact(duration: 2, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0, fileSize: Int64(size))
+        try await store.registerClip(.init(directory: storage.resolvingSymlinksInPath().path, filename: name,
+            fingerprint: digest, modified: modified.timeIntervalSince1970, artifact: artifact), jobID: job.id)
+        let segment = ReelSegment(start: 0, end: 2, cues: cues.map(\.id), activity: cues.map(ReelActivityCue.init))
+        try await store.completeReel(ReelReport(jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+            detector: "synthetic", detectorVersion: 7, range: .init(start: 0, end: 2), decodedFrames: 0, sampledFrames: 0,
+            scanSeconds: 0, cues: cues, segments: [segment], artifact: artifact))
+        _ = try await store.linkMatch(.init(source: .finalsID, embarkID: player + "#0042", mode: "Ranked",
+            startedAt: capture, endedAt: capture.addingTimeInterval(180), providerMatchID: "fixture-match",
+            rounds: [.init(id: "fixture-round", startedAt: capture, endedAt: capture.addingTimeInterval(180))]), to: recording.id)
+        return (recording, job.id)
+    }
+    let (local, _) = try await finishSource(store: parentStore, storage: parent, player: "Alice",
+        targets: [(.elimination, 0.6, "OPPONENT"), (.elimination, 1.4, "OPPONENTTWO")])
+    let (remote, remoteJob) = try await finishSource(store: childStore, storage: child, player: "Bob",
+        targets: [(.assist, 0.75, "OPPONENT")])
+    let childHub = InstanceHub(store: childStore, storage: child, webRoot: web)
+    _ = try await childHub.setRole(.child)
+    let key = try await childHub.rotateShareKey()
+    let parentHub = InstanceHub(store: parentStore, storage: parent, webRoot: web)
+    _ = try await parentHub.setRole(.parent)
+    let app = try await Application.make(.testing)
+    var listening = false
+    do {
+        var config = ServerConfiguration()
+        config.storagePath = child.path
+        config.webRoot = web.path
+        try configure(app, configuration: config, store: childStore, ingestor: FolderIngestor(store: childStore, configuration: config),
+                      worker: JobWorker(store: childStore) { _ in }, sharedInstances: childHub)
+        try await app.testing().test(.GET, "/api/v1/instance-share/reels/\(remoteJob)", headers: ["Host": "127.0.0.1:8797"],
+                                     afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.asyncBoot()
+        try await app.server.start(address: .hostname("127.0.0.1", port: 0))
+        listening = true
+        let port = try #require(app.http.server.shared.localAddress?.port)
+        let address = try #require(URL(string: "http://127.0.0.1:\(port)"))
+        _ = try await parentHub.saveChild(name: "Bob’s Mac", address: address, key: key)
+        let fixture = ScheduledUploadFixture()
+        let transport = DiscordTransport { request, payload in try await fixture.send(request, payload) }
+        let childPublisher = DiscordPublisher(store: childStore, storage: child, webRoot: web, transport: transport, instances: childHub)
+        let publisher = DiscordPublisher(store: parentStore, storage: parent, webRoot: web, transport: transport, instances: parentHub)
+        let settings = try JSONCoding.decoder().decode(DiscordSettingsUpdate.self, from: Data("""
+            {"webhook":"https://discord.com/api/webhooks/123456789012345678/SYNTHETIC_TOKEN_FOR_TESTS",
+             "schedule":{"enabled":true,"time":"08:00","timeZone":"UTC","dateBasis":"recorded","maxSeconds":30,
+             "players":[],"savedPlayersOnly":false}}
+            """.utf8))
+        _ = try await childPublisher.update(settings, now: post.addingTimeInterval(-90))
+        try await childPublisher.tick(now: post)
+        #expect(try await childPublisher.status(now: post).managedByParent == true)
+        #expect(try await childStore.discordDeliveries().isEmpty)
+        let pending = try await childStore.enqueueReel(recordingID: remote.id, range: nil, rescan: true)
+        _ = try await publisher.update(settings, now: post.addingTimeInterval(-90))
+        try await publisher.tick(now: post)
+        #expect(try await publisher.status(now: post).waiting?.contains("Bob’s Mac") == true)
+        #expect(try await parentStore.discordDeliveries().isEmpty)
+        try await childStore.cancelQueuedJob(pending.id)
+        try await publisher.tick(now: post.addingTimeInterval(20))
+        let queued = try #require(await parentStore.discordDeliveries().first)
+        let plan = try #require(await parentStore.montagePlan(queued.reelID))
+        #expect(plan.presentation == .framed)
+        #expect(plan.clips.map(\.recordingID) == [local.id, remote.id])
+        #expect(plan.clips.first?.playerCard?.embarkID == "Alice#0042")
+        let angle = try #require(plan.clips.last)
+        #expect(angle.alternateAngle == true)
+        let media = try #require(angle.child)
+        let first = try await parentHub.stagedMedia(for: media, reelID: remoteJob, jobID: queued.reelID)
+        _ = try await childHub.rotateShareKey()
+        let retry = try await parentHub.stagedMedia(for: media, reelID: remoteJob, jobID: queued.reelID)
+        #expect(first == retry)
+        let outputs = ClipOutputs(store: parentStore, storage: parent, webRoot: web)
+        let pipeline = DailyMontagePipeline(store: parentStore, outputs: outputs, instances: parentHub) {
+            URL(fileURLWithPath: $0.sourcePath)
+        }
+        try await JobWorker(store: parentStore) { try await pipeline.process($0) }.tick()
+        let build = try #require(await parentStore.job(queued.reelID))
+        try #require(build.state == .completed, "\(build.error ?? "Missing result")")
+        #expect(try await parentStore.montage(queued.reelID)?.artifact.videoCodec == "avc1")
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        try await publisher.tick(now: post.addingTimeInterval(30))
+        #expect(try await publisher.runLatestSession(now: post.addingTimeInterval(40)).id == queued.id)
+        try await publisher.tick(now: post.addingTimeInterval(55))
+        #expect(await fixture.count == 1)
+        await app.server.shutdown()
+        listening = false
+        try await app.asyncShutdown()
+    } catch {
+        if listening { await app.server.shutdown() }
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+@Test func processingLogsSurviveRetryAndRedactCredentials() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("library.sqlite").path
+    let store = try LibraryStore(path: database)
+    let recording = Recording(path: root.appendingPathComponent("fixture.mp4").path, folder: .init(id: "fixture", path: root.path),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    try await store.insert(recording)
+    var job = try #require(await store.claimNext())
+    job.state = .failed
+    job.error = "Export failed. https://discord.com/api/webhooks/123/example_secret ftk_example_secret"
+    try await store.save(job)
+    try await store.retry(job.id)
+    let reopened = try LibraryStore(path: database)
+    let logs = try await reopened.diagnostics(area: .processing, reference: job.id.uuidString)
+    #expect(logs.count == 2)
+    #expect(logs.first?.message.contains("Retry 1") == true)
+    #expect(logs.last?.message.contains("Export failed. [redacted] [redacted]") == true)
+    #expect(try await reopened.diagnostics(area: .publishing, reference: job.id.uuidString).isEmpty)
+}
+
+@Test func finalsMatchTimelineCanAlignMultipleMatchesAndRejectAmbiguousCaptureTimes() throws {
+    // Synthetic provider windows and first-person OCR observations.
+    let date = try Date.ISO8601FormatStyle().parse("2026-12-12T12:00:00Z")
+    var recording = Recording(path: "/fixture.mp4", folder: .init(id: "fixture", path: "/"),
+                              fingerprint: "fixture", fileSize: 1, modified: date.timeIntervalSince1970)
+    recording.metadata = MediaMetadata(duration: 220, width: 320, height: 180, frameRate: 30, codec: "synthetic", creationDate: date)
+    let clock = RecordingMatchClock(recording: recording)
+    func match(_ id: String, start: Int, end: Int) -> MatchSnapshot {
+        let lower = date.addingTimeInterval(Double(start)), upper = date.addingTimeInterval(Double(end))
+        return MatchSnapshot(source: .finalsID, embarkID: "Fixture#0042", mode: "Ranked", startedAt: lower, endedAt: upper,
+                             providerMatchID: id, rounds: [.init(id: id + "-round", startedAt: lower, endedAt: upper)])
+    }
+    let cues = [20.0, 140.0].map { time in
+        var cue = HUDCue(kind: .elimination, timestamp: time, evidence: "Synthetic HUD", ocrConfidence: 0.95,
+                         perspective: .firstPerson, player: "Fixture")
+        cue.samples = 2
+        return cue
+    }
+    let matches = [match("one", start: 0, end: 100), match("two", start: 110, end: 210)]
+    let timeline = RecordingMatchTimeline.infer(clock: clock, matches: matches, cues: cues, confirmedMatchID: nil)
+    #expect(timeline.map(\.id) == ["one", "two"])
+    #expect(timeline.last?.range.start == 110 && timeline.last?.rounds.first?.id == "two-round")
+    let ambiguous = matches + [match("earlier-one", start: -220, end: -120), match("earlier-two", start: -110, end: -10)]
+    #expect(RecordingMatchTimeline.infer(clock: clock, matches: ambiguous, cues: cues, confirmedMatchID: nil).isEmpty)
+    #expect(RecordingMatchTimeline.infer(clock: clock, matches: ambiguous, cues: cues, confirmedMatchID: "one") == timeline)
 }
 
 @Test func overnightSchedulerBuildsAndUploadsWithoutAManualReel() async throws {

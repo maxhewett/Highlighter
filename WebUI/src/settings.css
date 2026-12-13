@@ -93,3 +93,12 @@
 
 .settings-version { margin-top: 16px; color: var(--colors-secondary-text); font-size: 12px; text-align: end; }
 #skipped-recordings { scroll-margin-top: 91px; }
+.instance-settings .clip-destination-form { margin: 12px 0; }
+.instance-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); }
+.instance-children, .instance-addresses { list-style: none; padding: 0; margin: 12px 0; }
+.instance-children li {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  padding: 10px 0; border-bottom: 1px solid var(--colors-border);
+}
+.instance-children small, .instance-addresses { display: block; overflow-wrap: anywhere; color: var(--colors-secondary-text); }
+.instance-key input { font-family: monospace; }

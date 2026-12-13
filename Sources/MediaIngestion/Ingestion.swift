@@ -126,10 +126,16 @@ public actor FolderIngestor {
             }
             scans = results
             errors = current.flatMap { results[$0.id]?.issues ?? [] }
+            for (id, status) in results {
+                for issue in status.issues {
+                    try? await store.appendDiagnostic(.init(area: .folders, level: .warning, reference: id, message: issue), repeatAfter: 300)
+                }
+            }
         } catch is CancellationError {
             return
         } catch {
             errors = [error.localizedDescription]
+            try? await store.appendDiagnostic(.init(area: .folders, level: .error, message: error.localizedDescription), repeatAfter: 300)
         }
     }
 

@@ -868,8 +868,47 @@ enum ReelGraphics {
         return mask
     }
 
+    static func addPlayerCard(_ player: MontagePlayerCard, alternate: Bool, to parent: CALayer,
+                              canvas: CGSize, begin: Double, duration: Double, framed: Bool) {
+        let unit = canvas.width / 1920
+        let card = CALayer()
+        card.frame = CGRect(x: 153 * unit, y: (framed ? 15 : 54) * unit, width: 535 * unit, height: 115 * unit)
+        card.cornerRadius = 13 * unit
+        card.backgroundColor = charcoal.copy(alpha: 0.96)
+        card.borderWidth = 1.5 * unit
+        let tint = alternate ? NSColor(DesignTokens.eventsFastForward).cgColor : accent
+        card.borderColor = tint.copy(alpha: 0.72)
+        card.opacity = 0
+        parent.addSublayer(card)
+        let reveal = min(0.2 / duration, 0.35)
+        card.add(animation("opacity", values: [0.15, 1, 1], keys: [0, NSNumber(value: reveal), 1],
+                           begin: begin, duration: duration), forKey: "player")
+        addText(alternate ? "ALTERNATE ANGLE" : "PLAYER VIEW", to: card, x: 18, y: 89, width: 291, height: 19,
+                size: 17, unit: unit, color: tint)
+        addText(player.name, to: card, x: 18, y: 41, width: 291, height: 44, size: 37, unit: unit)
+        if let id = player.embarkID {
+            addText(id, to: card, x: 18, y: 13, width: 291, height: 29, size: 21, unit: unit,
+                    color: NSColor(DesignTokens.secondaryText).cgColor)
+        }
+        if let score = player.matchRank?.scoreAtStart ?? player.rank?.score {
+            let league = player.matchRank?.scoreAtStart == nil ? player.rank?.league : nil
+            addText("\(formatted(score)) RS", to: card, x: 323, y: 48, width: 199, height: 34, size: 29, unit: unit,
+                    color: rankColor(league))
+            addText(league ?? (player.matchRank?.scoreAtStart != nil ? "At match start" : "Profile RS"),
+                    to: card, x: 323, y: 18, width: 199, height: 25, size: 18, unit: unit)
+            if player.matchRank?.delta == nil && (player.rank?.source == .finalsID || player.matchRank != nil) {
+                addText("finals.id", to: card, x: 323, y: 86, width: 199, height: 19, size: 16, unit: unit,
+                        color: NSColor(DesignTokens.secondaryText).cgColor)
+            }
+        }
+        if let delta = player.matchRank?.delta {
+            let deltaText = delta < 0 ? "−\(formatted(-delta)) RS" : "+\(formatted(delta)) RS"
+            addText(deltaText + " · finals.id", to: card, x: 323, y: 86, width: 199, height: 19, size: 16, unit: unit)
+        }
+    }
+
     static func addFramedCaption(_ caption: ReelCaption?, activity: [ReelActivityCue], to parent: CALayer,
-                                 canvas: CGSize, begin: Double, duration: Double) {
+                                 canvas: CGSize, begin: Double, duration: Double, showsPlayerCard: Bool = false) {
         guard duration > 0 else { return }
         let unit = canvas.width / 1920
         let panel = CALayer()
@@ -885,7 +924,7 @@ enum ReelGraphics {
         let shown = count > 1 ? "Eliminations" : activity.first?.kind.caption
         let headline = caption?.story?.title ?? shown ?? caption?.kind.caption
         var context: [String] = []
-        if let player = caption?.player, caption?.perspective != .unknown {
+        if let player = caption?.player, caption?.perspective != .unknown, !showsPlayerCard {
             let named = headline?.lowercased().hasPrefix(player.lowercased() + " ") == true
             if caption?.perspective == .spectator {
                 context.append(named ? "Spectator view" : "Spectating \(player)")
@@ -904,13 +943,15 @@ enum ReelGraphics {
         let rankedMatch = caption?.matchRank
         let matchScore = rankedMatch?.scoreAtStart ?? caption?.rankedElimination?.playerScore
         let score = matchScore ?? profile?.score
-        let hasRank = score != nil || rankedMatch?.delta != nil
-        let headlineWidth: CGFloat = hasRank ? 727 : 1110
+        let hasRank = !showsPlayerCard && (score != nil || rankedMatch?.delta != nil)
+        let headlineX: CGFloat = showsPlayerCard ? 703 : 173
+        let headlineWidth: CGFloat = showsPlayerCard ? 594 : (hasRank ? 727 : 1110)
         if let headline {
-            addText(headline, to: panel, x: 173, y: context.isEmpty ? 40 : 69, width: headlineWidth, height: 55, size: 51, unit: unit)
+            addText(headline, to: panel, x: headlineX, y: context.isEmpty ? 40 : 69, width: headlineWidth, height: 55,
+                    size: showsPlayerCard ? 38 : 51, unit: unit)
         }
         if !context.isEmpty {
-            addText(context.joined(separator: "  ·  "), to: panel, x: 175, y: 34, width: headlineWidth, height: 32, size: 27,
+            addText(context.joined(separator: "  ·  "), to: panel, x: headlineX + 2, y: 34, width: headlineWidth, height: 32, size: 27,
                     unit: unit, color: NSColor(DesignTokens.secondaryText).cgColor)
         }
         if hasRank {

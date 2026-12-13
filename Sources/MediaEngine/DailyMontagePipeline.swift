@@ -8,26 +8,53 @@ public struct DailyMontagePipeline: Sendable {
     private let store: LibraryStore
     private let outputs: ClipOutputs
     private let theme: ReelTheme
+    private let instances: InstanceHub?
     private let validateSource: @Sendable (Recording) async throws -> URL
 
-    public init(store: LibraryStore, outputs: ClipOutputs, theme: ReelTheme = .init(),
+    public init(store: LibraryStore, outputs: ClipOutputs, theme: ReelTheme = .init(), instances: InstanceHub? = nil,
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
         self.outputs = outputs
         self.theme = theme
+        self.instances = instances
         self.validateSource = validateSource
     }
 
-    public static func enqueue(_ input: DailyMontageRequest, in store: LibraryStore) async throws -> PersistentJob {
-        try await store.enqueueMontage(plan(input, in: store))
+    public static func enqueue(_ input: DailyMontageRequest, in store: LibraryStore,
+                               instances: InstanceHub? = nil) async throws -> PersistentJob {
+        try await store.enqueueMontage(plan(input, in: store, instances: instances))
     }
 
-    public static func plan(_ input: DailyMontageRequest, in store: LibraryStore) async throws -> DailyMontagePlan {
+    public static func plan(_ input: DailyMontageRequest, in store: LibraryStore,
+                            instances: InstanceHub? = nil) async throws -> DailyMontagePlan {
         let (request, window) = try input.validated()
         let sources = try await store.montageSources(in: window, dateBasis: request.dateBasis)
         let selection = try await store.highlightSelection()
         let presentation = try await store.clipExportSettings().presentation ?? .framed
-        return DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
+        let initial = DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
+        let sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0) })
+        var timelines: [UUID: [RecordingMatchSpan]] = [:]
+        let role = try await instances?.status().role ?? .standalone
+        var decorated: [MontageClip] = []
+        for var clip in initial.clips {
+            if let source = sourceByID[clip.recordingID] {
+                if let instances, role != .standalone, timelines[clip.recordingID] == nil {
+                    timelines[clip.recordingID] = (try? await instances.matchTimeline(recording: source.recording, cues: source.report.cues)) ?? []
+                }
+                let range = ScanRange(start: clip.start, end: clip.end)
+                let timeline = timelines[clip.recordingID] ?? []
+                clip.playerCard = InstanceHub.playerCard(source, caption: clip.caption, range: range, timeline: timeline)
+                let anchors = InstanceHub.angleCues(source.report.cues, range: range, timeline: timeline)
+                clip.angleCues = anchors.isEmpty ? nil : anchors
+            }
+            decorated.append(clip)
+        }
+        let local = DailyMontagePlan(request: request, clips: decorated, presentation: presentation)
+        guard let instances else { return local }
+        let remote = try await instances.childClips(request: request, window: window, selection: selection,
+                                                    localFingerprints: Set(local.clips.map(\.sourceFingerprint)))
+        let dates = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0.recording.recordedAt) })
+        return DailyMontagePlanner.combine(local, localDates: dates, remote: remote)
     }
 
     public func process(_ job: PersistentJob) async throws {
@@ -41,9 +68,28 @@ public struct DailyMontagePipeline: Sendable {
         try await store.setReelProgress(job.id, phase: .planning)
         var recordings: [UUID: Recording] = [:]
         var paths: [UUID: URL] = [:]
+        var downloads: [String: URL] = [:]
+        var transferBytes: Int64 = 0
         var inputs: [MontageInput] = []
         for clip in plan.clips {
             try Task.checkCancellation()
+            if let media = clip.child {
+                guard let instances else { throw PlatformError.media("This reel needs a connected child instance.") }
+                if downloads[media.sha256] == nil {
+                    transferBytes += media.bytes
+                    guard transferBytes <= 4 * 1_024 * 1_024 * 1_024 else {
+                        throw PlatformError.media("The combined reel requires more than 4 GB of downloads. Try a shorter reel.")
+                    }
+                    downloads[media.sha256] = try await instances.stagedMedia(for: media, reelID: clip.sourceReelID, jobID: job.id)
+                }
+                guard let url = downloads[media.sha256] else { throw PlatformError.media("A child highlight download is unavailable.") }
+                let range = try ScanRange(start: clip.start, end: clip.end).validated(for: media.duration)
+                let reframing = media.presentation == .framed && plan.presentation != .fullFrame
+                inputs.append(MontageInput(source: url, range: range,
+                    activity: reframing && plan.request.cueOverlays != false ? clip.activity : nil,
+                    playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true, sourceFramed: media.presentation == .framed))
+                continue
+            }
             if recordings[clip.recordingID] == nil {
                 recordings[clip.recordingID] = try await store.recording(clip.recordingID)
             }
@@ -56,7 +102,7 @@ public struct DailyMontagePipeline: Sendable {
             let range = try ScanRange(start: clip.start, end: clip.end).validated(for: metadata.duration)
             inputs.append(MontageInput(source: url, range: range, caption: plan.request.cueOverlays == false ? nil : clip.caption,
                                        activity: plan.request.cueOverlays == false ? nil : clip.activity,
-                                       streak: clip.streak))
+                                       streak: clip.streak, playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true))
         }
 
         let local = try outputs.beginRender(job.id)
@@ -65,12 +111,12 @@ public struct DailyMontagePipeline: Sendable {
         try await store.setReelProgress(job.id, phase: .rendering)
         let rendered = try await MontageExporter.render(inputs: inputs, options: plan.request,
                                                         destination: local, theme: theme,
-                                                        presentation: plan.presentation ?? .fullFrame) { fraction in
+                                                        presentation: plan.presentation ?? .framed) { fraction in
             try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
         }
         for recording in recordings.values { _ = try await validateSource(recording) }
         let checkpoint = try await outputs.retainRender(rendered, jobID: job.id,
-            title: plan.request.title ?? plan.request.defaultTitle, sources: Array(paths.values))
+            title: plan.request.title ?? plan.request.defaultTitle, sources: downloads.isEmpty ? Array(paths.values) : [])
         retained = true
         try await finish(checkpoint, jobID: job.id, plan: plan)
     }
@@ -79,5 +125,6 @@ public struct DailyMontagePipeline: Sendable {
         let artifact = try await outputs.publish(checkpoint, jobID: jobID)
         try await store.completeMontage(MontageReport(jobID: jobID, plan: plan, artifact: artifact))
         outputs.discardRender(jobID)
+        await instances?.discardStagedMedia(for: jobID)
     }
 }

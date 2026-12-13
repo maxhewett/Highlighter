@@ -10,14 +10,21 @@ public struct MontageInput: Sendable {
     public let caption: ReelCaption?
     public let activity: [ReelActivityCue]?
     public let streak: ReelStreak?
+    public let playerCard: MontagePlayerCard?
+    public let alternateAngle: Bool
+    public let sourceFramed: Bool
 
     public init(source: URL, range: ScanRange, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
-                streak: ReelStreak? = nil) {
+                streak: ReelStreak? = nil, playerCard: MontagePlayerCard? = nil,
+                alternateAngle: Bool = false, sourceFramed: Bool = false) {
         self.source = source
         self.range = range
         self.caption = caption
         self.activity = activity
         self.streak = streak
+        self.playerCard = playerCard
+        self.alternateAngle = alternateAngle
+        self.sourceFramed = sourceFramed
     }
 }
 
@@ -54,6 +61,8 @@ public enum MontageExporter {
         let activity: [ReelActivityCue]?
         let sourceStart: Double
         let streak: ReelStreak?
+        let playerCard: MontagePlayerCard?
+        let alternateAngle: Bool
         var end: CMTime { start + length }
 
         func editTime(_ source: Double) -> Double {
@@ -140,8 +149,9 @@ public enum MontageExporter {
                 hasSelectedAudio = true
             }
             pieces.append(Piece(track: videoTracks[lane], start: start, length: durations[index], fadeIn: fadeIn,
-                                transform: fit(source, in: viewport), caption: input.caption, activity: input.activity,
-                                sourceStart: ranges[index].start.seconds, streak: streak))
+                                transform: fit(source, in: viewport, fromFramedExport: input.sourceFramed && presentation == .framed),
+                                caption: input.caption, activity: input.activity, sourceStart: ranges[index].start.seconds,
+                                streak: streak, playerCard: input.playerCard, alternateAngle: input.alternateAngle))
         }
 
         let videoComposition = AVMutableVideoComposition()
@@ -165,7 +175,7 @@ public enum MontageExporter {
         let boundaries = pieces.dropFirst().map { CMTimeRange(start: $0.start, duration: $0.fadeIn) }
         let glyph = ReelGraphics.cornerGlyph(theme)
         if presentation == .framed || openingIdentity != nil || glyph != nil || title != nil ||
-            pieces.contains(where: { $0.caption != nil || $0.activity?.isEmpty == false || $0.streak != nil }) ||
+            pieces.contains(where: { $0.caption != nil || $0.activity?.isEmpty == false || $0.streak != nil || $0.playerCard != nil }) ||
             (!boundaries.isEmpty && (transition == .slide || transition == .stinger)) {
             videoComposition.animationTool = overlay(title: title, openingIdentity: openingIdentity, pieces: pieces,
                                                      boundaries: boundaries, transition: transition,
@@ -259,8 +269,11 @@ public enum MontageExporter {
         return time(min(seconds, durations[index - 1].seconds / 3, durations[index].seconds / 3))
     }
 
-    private static func fit(_ source: Source, in frame: CGRect) -> CGAffineTransform {
-        let bounds = CGRect(origin: .zero, size: source.size).applying(source.transform).standardized
+    private static func fit(_ source: Source, in frame: CGRect, fromFramedExport: Bool = false) -> CGAffineTransform {
+        let raster = CGRect(origin: .zero, size: source.size).applying(source.transform).standardized
+        let inner = ReelGraphics.gameplayFrame(raster.size)
+        let bounds = fromFramedExport ? CGRect(x: raster.minX + inner.minX, y: raster.maxY - inner.maxY,
+                                                width: inner.width, height: inner.height) : raster
         // Keep native-sized clips in the compositor as well, so they use the same
         // rendering path as resized clips and frames with two source tracks.
         let scale = min((frame.width - 2) / bounds.width, (frame.height - 2) / bounds.height)
@@ -378,12 +391,16 @@ public enum MontageExporter {
                 }
                 ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last, framed: framed)
             }
+            if let player = piece.playerCard {
+                ReelGraphics.addPlayerCard(player, alternate: piece.alternateAngle, to: parent, canvas: size,
+                                           begin: first, duration: last - first, framed: framed)
+            }
             if framed {
                 let panelEnd = index + 1 < pieces.count ? (pieces[index + 1].start + pieces[index + 1].fadeIn).seconds : last
                 ReelGraphics.addFrameEntry(to: transitions, canvas: size, kind: visible.caption?.kind, begin: first, duration: last - first)
                 if piece.activity != nil || piece.caption != nil {
                     ReelGraphics.addFramedCaption(visible.caption, activity: visible.activity, to: parent, canvas: size,
-                                                  begin: first, duration: panelEnd - first)
+                                                  begin: first, duration: panelEnd - first, showsPlayerCard: piece.playerCard != nil)
                 }
                 continue
             }

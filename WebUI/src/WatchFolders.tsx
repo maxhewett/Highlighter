@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, FolderPlus, Pause, Play, RefreshCw } from 'lucide-react';
 import { request } from './api';
+import { CopyLogs } from './Diagnostics';
 import type { FolderMonitor, FolderScanStatus, Recording } from './api';
 import './workspace.css';
 
@@ -104,6 +105,7 @@ export function WatchFolders({ recordings, refreshLibrary, canManage }: {
               </button>
             </div>
             {item.issues.length > 0 && <ul className="folder-issues">{item.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
+            {canManage && item.issues.length > 0 && <CopyLogs area="folders" reference={folder.id} message={item.issues.join('\n')}/>}
           </li>;
         })}</ul>}
     </section>

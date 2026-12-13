@@ -21,7 +21,12 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | GET | /api/v1/recordings/:uuid/match | File timing evidence, optional linked match and lookup availability |
 | PUT | /api/v1/recordings/:uuid/match | Validate and save one confirmed match snapshot |
 | DELETE | /api/v1/recordings/:uuid/match | Unlink the snapshot and return the match review state |
-| POST | /api/v1/recordings/:uuid/match/lookup | Recent provider matches ranked by possible capture overlap |
+| POST | /api/v1/recordings/:uuid/match/lookup | Provider matches ranked by possible capture overlap |
+| POST | /api/v1/recordings/:uuid/match/timeline | Align visible finals.id intervals with the recording clock and saved HUD cues |
+| POST | /api/v1/recordings/:uuid/match/playscope/lookup | Suggest overlapping PlayScope rounds with full access |
+| PUT | /api/v1/recordings/:uuid/match/playscope | Confirm a PlayScope round with full access |
+| DELETE | /api/v1/recordings/:uuid/match/playscope | Unlink the PlayScope round with full access |
+| POST | /api/v1/recordings/:uuid/match/playscope/finals-id | Link or refresh the round’s exact visible finals.id match with full access |
 | PUT | /api/v1/recordings/:uuid/ranked-players | Save a ranked snapshot for one HUD name |
 | POST | /api/v1/recordings/:uuid/ranked-players/lookup | Look up the current ranked score by full Embark ID |
 | DELETE | /api/v1/recordings/:uuid/ranked-players?name=HudName | Remove that recording's snapshot for the named HUD player |
@@ -52,6 +57,14 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/folders/:folderID/pause | Save `{"paused":true}` or `{"paused":false}` and return the folder monitor |
 | POST | /api/v1/folders/:folderID/subfolders | Save `{"includeSubfolders":false}` or `{"includeSubfolders":true}` and return the folder monitor |
 | GET | /api/v1/settings/network | Saved listener settings, active URLs, HTTPS availability and the last bind error |
+| GET, PUT | /api/v1/settings/instances | Read instance status or set its role to standalone, parent or child with full access |
+| POST | /api/v1/settings/instances/key | Generate and return a replacement child share key with full access |
+| POST | /api/v1/settings/instances/children | Save or replace a child connection with full access |
+| DELETE | /api/v1/settings/instances/children/:uuid | Remove a saved child connection with full access |
+| POST | /api/v1/settings/instances/children/:uuid/check | Verify the saved child address and key with full access |
+| GET | /api/v1/instance-share/session | Child share key only. Accepts UTC epoch-second `start` and `end` plus `dateBasis`. |
+| GET | /api/v1/instance-share/reels/:uuid | Registered, completed individual highlight bytes with a child share key |
+| GET | /api/v1/logs | Up to 150 recent diagnostic events with full access. Optional `area` and `reference` filters. |
 | PUT | /api/v1/settings/network | Apply `enabled`, `port`, optional `address`, `requireAuthentication`, and optional `trustedAdministration`. With no address, trusted-network mode detects private IPv4 interfaces. |
 | GET | /api/v1/settings/folder-processing | Current stability, scan interval and automatic highlights |
 | PUT | /api/v1/settings/folder-processing | Save `stabilitySeconds`, `scanIntervalSeconds` (both 1–3,600), and `automaticHighlights` |
@@ -60,6 +73,8 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | GET | /api/v1/settings/finals-id | Key source and lookup availability. The key is write-only. |
 | PUT | /api/v1/settings/finals-id | Save a finals.id `ftk_` key with owner access |
 | DELETE | /api/v1/settings/finals-id | Remove the saved finals.id key with owner access |
+| GET, PUT | /api/v1/settings/playscope | Read, save or clear the PlayScope dashboard origin with full access |
+| POST | /api/v1/settings/playscope/check | Check the saved dashboard and its finals.id connection with full access |
 | POST | /api/v1/settings/finals-id/check | Verify the saved key using the account endpoint and return the Embark ID if available, with owner access |
 | GET, PUT | /api/v1/settings/finals-id/automatic-context | Read or save `{"automatic":true}` with owner access. Defaults to false. |
 | GET | /api/v1/settings/arenyze | Key source and setup or lookup availability. The key is never returned. |
@@ -84,6 +99,14 @@ The default selection requires two enabled events within eight seconds and inclu
 Skipped recordings carry `highlightProcessingSkipped: true`. Skipping cancels a queued highlight build and returns HTTP 409 if a highlight build is already running. New builds and job retries are rejected until processing resumes. Unskipping makes the recording eligible again. Delete-and-reprocess uses the deleted version’s scan range and the current selection settings. It returns HTTP 409 if a highlight build for the recording is already queued or running. The original and any exported MP4 stay on disk.
 
 Match review is available for ready THE FINALS recordings. Manual snapshots have `source: "manual"`, a full `embarkID`, and a `stats` object with optional nonnegative numbers. Optional fields include `map`, `mode`, `placement`, a finals.id HTTPS `url`, and paired `startedAt` and `endedAt` ISO-8601 dates. Both lookups accept `{"embarkID":"Name#1234"}` with owner access and a configured provider key. The server uses finals.id when configured, or Arenyze when only Arenyze is configured. finals.id matches include `source: "finalsID"` and the opaque `providerMatchID`. The server excludes redacted matches and suppresses hidden ranked scores. Match lookup returns rows with `match` and optional `timing`. Ranked lookup returns `embarkID` with optional current `score`, `league`, and `clubTag` and leaves the recording unchanged until a snapshot is saved. Positive `overlapSeconds` depends on the stated `assumedCaptureEdge`. To attach a candidate, send its `match` snapshot in a PUT to the recording. A lookup alone leaves the library unchanged.
+
+The finals.id match lookup also accepts `{}` to use the key’s account. It searches up to 75 matches from lifetime history, stopping after it reaches the recording’s date, and returns up to 20 ranked candidates. The rank lookup still requires a full Embark ID.
+
+The match timeline accepts that same player selection and returns matched recording-relative ranges with any visible finals.id rounds. It requires corroborating HUD events from a saved scan.
+
+Set the instance role with `{"role":"parent"}`. The parent saves child connections as `{"name":"Gaming Mac","address":"https://highlighter.example.com","key":"…"}`. The returned status lists IDs, names and addresses. A child uses the generated key as a Bearer credential on the two instance share routes. Its session provides `pending` and registered highlights with edit-relative plays, dates, byte counts and fingerprints. Manual montage requests can set `includeChildren: false` to use local recordings. Montage clips can include a child reference, player card and alternate angle flag.
+
+PlayScope settings take `{"dashboardURL":"http://playscope.local:3060"}` for a root dashboard address or `{"dashboardURL":null}` to disable lookups. Check returns `finalsConnected`, optional `embarkID`, `syncing` and `syncFailed`. The recording lookup returns up to eight rows with `round` and `timing`. Pass `{"id":"<round id>"}` to confirm a returned round or to fetch its exact finals.id match after confirmation. The round and match are saved separately, so unlinking the PlayScope round preserves confirmed match stats. Full-access match reviews include `playScopeAvailable` and the optional `playScopeRound`.
 
 Ranked snapshots accept `hudName`, a full `embarkID`, a nonnegative integer `score`, and optional `league`. The recording contains `rankedPlayers` when any snapshots are saved. The server sets `capturedAt` at entry. A new report can include the matching snapshot in its caption metadata. Completed reel reports can contain `identity` (headline, mode, date) and `graphicsVersion`. The job mirrors the assembled reel name as `reelTitle`.
 

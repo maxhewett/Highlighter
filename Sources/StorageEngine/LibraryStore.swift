@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 15, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 17, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -164,6 +164,24 @@ public actor LibraryStore {
                 BEGIN IMMEDIATE;
                 CREATE TABLE finals_context_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
                 PRAGMA user_version=15;
+                COMMIT;
+                """)
+            }
+            if version < 16 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE playscope_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                CREATE TABLE recording_playscope_rounds(recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, json BLOB NOT NULL);
+                PRAGMA user_version=16;
+                COMMIT;
+                """)
+            }
+            if version < 17 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE diagnostics(area TEXT NOT NULL, reference TEXT, time REAL NOT NULL, message TEXT NOT NULL, json BLOB NOT NULL);
+                CREATE INDEX diagnostics_reference ON diagnostics(reference);
+                PRAGMA user_version=17;
                 COMMIT;
                 """)
             }
@@ -358,7 +376,38 @@ public actor LibraryStore {
         } catch { try Self.execute(db, "ROLLBACK"); throw error }
     }
     public func save(_ recording: Recording) throws { try write("UPDATE recordings SET json=? WHERE id=?", [try json(recording), recording.id.uuidString]); changeContinuation.yield(()) }
-    public func save(_ job: PersistentJob) throws { try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString]); changeContinuation.yield(()) }
+    public func save(_ job: PersistentJob) throws {
+        if job.state == .failed, let error = job.error {
+            try transaction {
+                try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+                let phase = job.reelProgress.map { " during \($0.phase.rawValue)" } ?? ""
+                try appendDiagnostic(.init(area: .processing, level: .error, reference: job.id.uuidString,
+                                           message: "\(job.type.rawValue) failed\(phase). \(error)"))
+            }
+        } else {
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            changeContinuation.yield(())
+        }
+    }
+
+    public func appendDiagnostic(_ entry: DiagnosticEntry, repeatAfter seconds: TimeInterval = 0) throws {
+        if seconds > 0, !(try query("""
+            SELECT 1 FROM diagnostics WHERE area=? AND reference=? AND time >= ? AND message=? LIMIT 1
+            """,
+            [entry.area.rawValue, entry.reference ?? "", String(entry.time.timeIntervalSince1970 - seconds), entry.message])).isEmpty { return }
+        try write("INSERT INTO diagnostics VALUES (?,?,?,?,?)",
+                  [entry.area.rawValue, entry.reference ?? "", String(entry.time.timeIntervalSince1970), entry.message, try json(entry)])
+        try write("DELETE FROM diagnostics WHERE rowid <= (SELECT MAX(rowid) - 1200 FROM diagnostics)", [])
+    }
+
+    public func diagnostics(area: DiagnosticEntry.Area?, reference: String?) throws -> [DiagnosticEntry] {
+        let area = area?.rawValue ?? ""
+        let reference = reference ?? ""
+        return try query("""
+            SELECT json FROM diagnostics WHERE (? = '' OR area=?) AND (? = '' OR reference=?)
+            ORDER BY rowid DESC LIMIT 150
+            """, [area, area, reference, reference]).map { try decoder.decode(DiagnosticEntry.self, from: $0) }
+    }
     private func insertJob(_ job: PersistentJob) throws {
         try write("INSERT INTO jobs VALUES(?,NULLIF(?,''),?)", [job.id.uuidString, job.recordingID?.uuidString ?? "", try json(job)])
     }
@@ -402,6 +451,18 @@ public actor LibraryStore {
     public func saveFinalsContextSettings(_ settings: FinalsContextSettings) throws {
         try write("INSERT OR REPLACE INTO finals_context_settings(id,json) VALUES(1,?)", [try json(settings)])
         changeContinuation.yield(())
+    }
+
+    public func playScopeSettings() throws -> PlayScopeSettings {
+        try query("SELECT json FROM playscope_settings WHERE id=1").first.map {
+            try decoder.decode(PlayScopeSettings.self, from: $0)
+        } ?? PlayScopeSettings()
+    }
+
+    public func updatePlayScopeSettings(_ input: PlayScopeSettings) throws -> PlayScopeSettings {
+        let settings = try input.validated()
+        try write("INSERT OR REPLACE INTO playscope_settings(id,json) VALUES(1,?)", [try json(settings)])
+        return settings
     }
 
     public func updateHighlightSelection(_ input: HighlightSelection) throws -> HighlightSelection {
@@ -580,6 +641,10 @@ public actor LibraryStore {
         return RecordingTimeline(range: report.range, cues: report.cues)
     }
 
+    public func recordingMatchCues(_ recording: Recording) throws -> [HUDCue] {
+        try latestRecordingAnalysis(recording)?.cues ?? []
+    }
+
     public func visibleReel(_ jobID: UUID) throws -> ReelReport? {
         guard let job = try job(jobID), job.reelRemovedAt == nil else { return nil }
         return try reel(jobID)
@@ -713,6 +778,37 @@ public actor LibraryStore {
         }
     }
 
+    public func recordingPlayScopeRound(_ id: UUID) throws -> PlayScopeRound? {
+        try query("SELECT json FROM recording_playscope_rounds WHERE recording_id=?", [id.uuidString]).first.map {
+            try decoder.decode(PlayScopeRound.self, from: $0)
+        }
+    }
+
+    public func linkPlayScopeRound(_ round: PlayScopeRound, to id: UUID, dashboard: URL) throws -> PlayScopeRound {
+        guard try playScopeSettings().dashboardURL == dashboard else {
+            throw PlatformError.invalid("The PlayScope address changed. Look up the recording again.")
+        }
+        try write("""
+            INSERT INTO recording_playscope_rounds(recording_id,json) VALUES(?,?)
+            ON CONFLICT(recording_id) DO UPDATE SET json=excluded.json
+            """, [id.uuidString, try json(round)])
+        return round
+    }
+
+    public func unlinkPlayScopeRound(from id: UUID) throws {
+        try write("DELETE FROM recording_playscope_rounds WHERE recording_id=?", [id.uuidString])
+    }
+
+    public func linkFinalsMatch(_ match: MatchSnapshot, via round: PlayScopeRound, to id: UUID) throws -> MatchSnapshot {
+        guard try recordingPlayScopeRound(id) == round, round.identifies(match) else {
+            throw PlatformError.invalid("The linked PlayScope round changed. Review it and try again.")
+        }
+        if let existing = try recordingMatch(id), !round.identifies(existing) {
+            throw PlatformError.invalid("Unlink the existing match before linking finals.id stats for this round.")
+        }
+        return try linkMatch(match, to: id)
+    }
+
     public func linkMatch(_ match: MatchSnapshot, to id: UUID) throws -> MatchSnapshot {
         let validated = try match.validated()
         guard var recording = try recording(id) else { throw PlatformError.missing("Recording unavailable.") }
@@ -776,18 +872,36 @@ public actor LibraryStore {
         return recording
     }
 
-    public func montageSources(in window: DateInterval, dateBasis: MontageDateBasis) throws -> [MontageSource] {
-        try recordings().compactMap { recording in
+    private func sessionRecordings(in window: DateInterval, dateBasis: MontageDateBasis) throws -> [Recording] {
+        try recordings().filter { recording in
             let date = dateBasis == .recorded ? recording.recordedAt : recording.importedAt
-            guard recording.state == .ready, recording.game == "the-finals", date >= window.start, date < window.end else { return nil }
+            return recording.game == "the-finals" && date >= window.start && date < window.end
+        }
+    }
+
+    public func sessionProcessingPending(in window: DateInterval, dateBasis: MontageDateBasis) throws -> Bool {
+        let recordings = try sessionRecordings(in: window, dateBasis: dateBasis)
+        if recordings.contains(where: { [.queued, .processing].contains($0.state) }) { return true }
+        guard !recordings.isEmpty else { return false }
+        let ids = Set(recordings.map(\.id))
+        return try jobs().contains {
+            $0.type == .highlightReel && [.queued, .running].contains($0.state) && $0.recordingID.map(ids.contains) == true
+        }
+    }
+
+    public func montageSources(in window: DateInterval, dateBasis: MontageDateBasis, publishedOnly: Bool = false) throws -> [MontageSource] {
+        try sessionRecordings(in: window, dateBasis: dateBasis).compactMap { recording in
+            guard recording.state == .ready else { return nil }
             // Prefer a whole-recording analysis. A manual partial scan must not replace it.
             let rows = try query("""
                 SELECT reels.json FROM reels JOIN jobs ON reels.job_id=jobs.id
                 WHERE jobs.recording_id=? AND json_extract(jobs.json,'$.reelRemovedAt') IS NULL
                   AND json_extract(reels.json,'$.sourceFingerprint')=?
                   AND json_array_length(json_extract(reels.json,'$.segments')) > 0
+                  AND (? = '0' OR (json_extract(jobs.json,'$.state')='completed'
+                    AND EXISTS (SELECT 1 FROM clip_exports WHERE clip_exports.job_id=jobs.id)))
                 ORDER BY json_extract(jobs.json,'$.scanRange') IS NULL DESC, jobs.rowid DESC LIMIT 1
-                """, [recording.id.uuidString, recording.fingerprint])
+                """, [recording.id.uuidString, recording.fingerprint, publishedOnly ? "1" : "0"])
             guard let data = rows.first else { return nil }
             return MontageSource(recording: recording, report: try decoder.decode(ReelReport.self, from: data))
         }
@@ -830,7 +944,11 @@ public actor LibraryStore {
                     requestedManually: schedule.manual ? true : nil))
             }
         }
-        if let current = active.first(where: { $0.montageRequest == plan.request }) {
+        if let current = try active.first(where: {
+            guard $0.montageRequest == plan.request else { return false }
+            if schedule == nil { return true }
+            return try montagePlan($0.id) == plan
+        }) {
             if schedule != nil { try transaction { try insertDelivery(for: current) } }
             return current
         }
@@ -879,6 +997,10 @@ public actor LibraryStore {
     public func updateDiscordDelivery(_ delivery: DiscordDelivery) throws {
         try transaction {
             try write("UPDATE discord_deliveries SET json=? WHERE id=?", [try json(delivery), delivery.id])
+            if let detail = delivery.detail {
+                let level: DiagnosticEntry.Level = [.failed, .uncertain].contains(delivery.state) ? .error : .warning
+                try appendDiagnostic(.init(area: .publishing, level: level, reference: delivery.id, message: detail))
+            }
         }
     }
 
@@ -1018,6 +1140,8 @@ public actor LibraryStore {
         job.state = .queued; job.progress = 0; job.error = nil; job.completedAt = nil; job.startedAt = nil; job.retryCount += 1
         try transaction {
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            try appendDiagnostic(.init(area: .processing, level: .info, reference: job.id.uuidString,
+                                       message: "Retry \(job.retryCount) queued for \(job.type.rawValue)."))
             if job.type == .mediaImport, let recordingID = job.recordingID, var r = try recording(recordingID) {
                 r.state = .queued; r.error = nil
                 try write("UPDATE recordings SET json=? WHERE id=?", [try json(r), r.id.uuidString])

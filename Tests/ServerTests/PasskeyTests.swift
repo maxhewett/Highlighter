@@ -79,6 +79,17 @@ private struct SignedReply<Credential: Encodable>: Encodable {
         #expect(try await send(.GET, "/api/v1/access/accounts", headers).status == .notFound)
         let changes = #"{"stabilitySeconds":20,"scanIntervalSeconds":60,"automaticHighlights":false}"#
         #expect(try await send(.PUT, "/api/v1/settings/folder-processing", headers, body: changes).status == .ok)
+        #expect(try await send(.PUT, "/api/v1/settings/instances", headers, body: #"{"role":"child"}"#).status == .ok)
+        let issued = try await send(.POST, "/api/v1/settings/instances/key", headers)
+        let key = try #require(issued.content.decode([String: String].self)["key"])
+        let sharing: HTTPHeaders = ["Host": host, "X-Forwarded-Proto": "https", "Authorization": "Bearer " + key]
+        let manifest = "/api/v1/instance-share/session?start=1000&end=2000&dateBasis=recorded"
+        #expect(try await send(.GET, manifest, sharing).status == .ok)
+        #expect(try await send(.GET, "/api/v1/library", sharing).status == .unauthorized)
+        #expect(try await send(.GET, "/api/v1/logs", sharing).status == .unauthorized)
+        let instanceStatus = try await send(.GET, "/api/v1/settings/instances", headers)
+        #expect(instanceStatus.body.string?.contains(key) == false)
+        #expect(try await send(.GET, "/api/v1/logs", headers).status == .ok)
         try await app.asyncShutdown()
     } catch {
         try await app.asyncShutdown()

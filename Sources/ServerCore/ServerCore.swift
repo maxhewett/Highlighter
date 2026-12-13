@@ -38,6 +38,14 @@ extension RankedPlayerLookup: @retroactive Content {}
 extension ArenyzeSettingsStatus: @retroactive Content {}
 extension FinalsRoster: @retroactive Content {}
 extension FinalsContextSettings: @retroactive Content {}
+extension PlayScopeSettings: @retroactive Content {}
+extension PlayScopeConnection: @retroactive Content {}
+extension PlayScopeCandidate: @retroactive Content {}
+extension PlayScopeRound: @retroactive Content {}
+extension InstanceStatus: @retroactive Content {}
+extension SharedHighlightSession: @retroactive Content {}
+extension DiagnosticEntry: @retroactive Content {}
+extension RecordingMatchSpan: @retroactive Content {}
 extension NetworkAccessOptions: @retroactive Content {}
 extension NetworkAccessStatus: @retroactive Content {}
 
@@ -58,7 +66,11 @@ private struct ReelRequest: Content {
 }
 private struct FolderPauseRequest: Content { let paused: Bool }
 private struct FolderSubfoldersRequest: Content { let includeSubfolders: Bool }
-private struct MatchLookupRequest: Content { let embarkID: String }
+private struct MatchLookupRequest: Content { let embarkID: String? }
+private struct PlayScopeRoundRequest: Content { let id: String }
+private struct InstanceRoleUpdate: Content { let role: InstanceRole }
+private struct InstanceChildInput: Content { let name: String; let address: URL; let key: String }
+private struct InstanceShareKey: Content { let key: String }
 private struct ArenyzeKeyUpdate: Content { let apiKey: String }
 private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
 private struct FinalsAccountStatus: Content { let embarkID: String? }
@@ -84,16 +96,34 @@ private func providerFailure(_ error: any Error, service: ArenyzeMatches.Service
     }
 }
 
+private func playScopeFailure(_ error: any Error) -> any Error {
+    switch error {
+    case PlayScopeMatches.LookupError.accessDenied:
+        Abort(.badGateway, reason: "PlayScope refused the connection. Check dashboard access from the Highlighter server.")
+    case PlayScopeMatches.LookupError.finalsDisconnected:
+        Abort(.conflict, reason: "Connect finals.id in PlayScope to look up rounds.")
+    case PlayScopeMatches.LookupError.syncing:
+        Abort(.conflict, reason: "PlayScope is syncing its finals.id history. Try again after the sync completes.")
+    case PlayScopeMatches.LookupError.syncFailed:
+        Abort(.badGateway, reason: "PlayScope could not sync with finals.id. Check the connection in PlayScope Settings.")
+    case is CancellationError: error
+    default: Abort(.badGateway, reason: "PlayScope data couldn’t be read. Check the dashboard address and try again.")
+    }
+}
+
 private struct PlaybackAccount: StorageKey { typealias Value = Bool }
 private struct SignedInRemotely: StorageKey { typealias Value = Bool }
+private struct AuthorizedInstanceShare: StorageKey { typealias Value = Bool }
 
 private struct AccessMiddleware: AsyncMiddleware {
     let phone: PhoneAccess?
     let store: LibraryStore
+    let instances: InstanceHub
 
     public func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         let host = request.headers.first(name: .host)?.lowercased() ?? ""
         let origin = request.headers.first(name: .origin)
+        let sharing = [.GET, .HEAD].contains(request.method) && request.url.path.hasPrefix("/api/v1/instance-share/")
         if let phone {
             guard phone.allowedHosts.contains(host) else {
                 throw Abort(.forbidden, reason: "Use one of the Highlighter addresses shown in Network access.")
@@ -114,6 +144,13 @@ private struct AccessMiddleware: AsyncMiddleware {
             let expectedOrigin = (sessions == nil ? "http://" : "https://") + host
             guard origin == expectedOrigin || (origin == nil && isRead) else {
                 throw Abort(.forbidden, reason: "Same-origin access required.")
+            }
+            if sharing {
+                guard sessions != nil || peer.map(PhoneAccessConfiguration.isTrustedPeer) == true ||
+                      request.application.environment.name == "testing" else {
+                    throw Abort(.forbidden, reason: "Use HTTPS or a trusted private network for sharing.")
+                }
+                return try await shareResponse(request, next: next)
             }
             if let sessions {
                 let path = request.url.path
@@ -163,8 +200,19 @@ private struct AccessMiddleware: AsyncMiddleware {
             guard origin == nil || origin == "http://" + host || origin == "https://" + host else {
                 throw Abort(.forbidden, reason: "Cross-origin access denied.")
             }
+            if sharing { return try await shareResponse(request, next: next) }
         }
         return headers(try await next.respond(to: request))
+    }
+
+    private func shareResponse(_ request: Request, next: any AsyncResponder) async throws -> Response {
+        guard try await instances.authorizeShare(key: request.headers.bearerAuthorization?.token) else {
+            throw Abort(.unauthorized, reason: "A valid child share key is required.")
+        }
+        request.storage[AuthorizedInstanceShare.self] = true
+        let response = headers(try await next.respond(to: request))
+        response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        return response
     }
 
     private func headers(_ response: Response) -> Response {
@@ -299,16 +347,19 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
                       worker: JobWorker, discord: DiscordPublisher? = nil, phone: PhoneAccess? = nil,
                       phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
                       matchLookup: ArenyzeMatches? = nil, finalsLookup: ArenyzeMatches? = nil,
-                      sharedOutputs: ClipOutputs? = nil, network: NetworkAccessControl? = nil) throws {
+                      sharedOutputs: ClipOutputs? = nil, network: NetworkAccessControl? = nil,
+                      playScopeLookup: PlayScopeMatches = PlayScopeMatches(), sharedInstances: InstanceHub? = nil) throws {
     try c.validate()
-    let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: URL(fileURLWithPath: c.storagePath), webRoot: URL(fileURLWithPath: c.webRoot))
+    let storage = URL(fileURLWithPath: c.storagePath), webRoot = URL(fileURLWithPath: c.webRoot)
+    let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
+    let instances = sharedInstances ?? InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup)
     ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
     ContentConfiguration.global.use(decoder: JSONCoding.decoder(), for: .json)
     app.http.server.configuration.hostname = phone.map { $0.settings.address == "auto" ? "0.0.0.0" : $0.settings.address } ?? c.host
     app.http.server.configuration.port = phone?.settings.port ?? c.port
     app.http.server.configuration.tlsConfiguration = phone?.tls
     app.routes.defaultMaxBodySize = "16kb"
-    app.middleware.use(AccessMiddleware(phone: phone, store: store))
+    app.middleware.use(AccessMiddleware(phone: phone, store: store, instances: instances))
     app.middleware.use(FileMiddleware(publicDirectory: URL(fileURLWithPath: c.webRoot).standardizedFileURL.path))
     phone?.registerAuthentication(on: app)
     let changes = ChangeHub()
@@ -326,7 +377,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     @Sendable func serverStatus(_ req: Request) async -> ServerStatus {
         let address = await network?.status().urls.first ?? phoneURL
-        return ServerStatus(localOnly: phone == nil, phoneURL: address, canManageSettings: canManage(req))
+        let manage = canManage(req)
+        let role = manage ? try? await instances.status().role : nil
+        return ServerStatus(localOnly: phone == nil, phoneURL: address, canManageSettings: manage, instanceRole: role)
     }
     api.get("status") { req in await serverStatus(req) }
     if let network {
@@ -469,6 +522,100 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         try await store.saveFinalsContextSettings(input)
         return input
     }
+    @Sendable func playScopeDashboard() async throws -> URL {
+        guard let dashboard = try await store.playScopeSettings().dashboardURL else {
+            throw Abort(.conflict, reason: "Save a PlayScope dashboard address in Settings → Integrations.")
+        }
+        return dashboard
+    }
+    let playScopeSettings = api.grouped("settings", "playscope")
+    playScopeSettings.get { req async throws -> PlayScopeSettings in
+        try requireManagementAccess(req)
+        return try await store.playScopeSettings()
+    }
+    playScopeSettings.put { req async throws -> PlayScopeSettings in
+        try requireManagementAccess(req)
+        let settings = try req.content.decode(PlayScopeSettings.self)
+        do { return try await store.updatePlayScopeSettings(settings) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    playScopeSettings.post("check") { req async throws -> PlayScopeConnection in
+        try requireManagementAccess(req)
+        let dashboard = try await playScopeDashboard()
+        do { return try await playScopeLookup.check(dashboard: dashboard) }
+        catch { throw playScopeFailure(error) }
+    }
+    let instanceSettings = api.grouped("settings", "instances")
+    instanceSettings.get { req async throws -> InstanceStatus in
+        try requireManagementAccess(req)
+        return try await instances.status()
+    }
+    instanceSettings.put { req async throws -> InstanceStatus in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(InstanceRoleUpdate.self)
+        do {
+            let status = try await instances.setRole(input.role)
+            await broadcastChanges(on: req.application)
+            return status
+        } catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
+    instanceSettings.post("key") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let key: String
+        do { key = try await instances.rotateShareKey() }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        let response = Response(headers: ["Cache-Control": "private, no-store"])
+        try response.content.encode(InstanceShareKey(key: key))
+        return response
+    }
+    instanceSettings.post("children") { req async throws -> InstanceStatus in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(InstanceChildInput.self)
+        do { return try await instances.saveChild(name: input.name, address: input.address, key: input.key) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    instanceSettings.delete("children", ":id") { req async throws -> InstanceStatus in
+        try requireManagementAccess(req)
+        return try await instances.removeChild(id(req))
+    }
+    instanceSettings.post("children", ":id", "check") { req async throws -> HTTPStatus in
+        try requireManagementAccess(req)
+        do {
+            try await instances.checkChild(id(req))
+            return .noContent
+        } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch let error as InstanceHub.ConnectionIssue { throw Abort(.badGateway, reason: error.localizedDescription) }
+    }
+    api.get("logs") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let area = req.query[DiagnosticEntry.Area.self, at: "area"]
+        let reference = req.query[String.self, at: "reference"]
+        let entries = try await store.diagnostics(area: area, reference: reference)
+        let response = Response(headers: ["Cache-Control": "private, no-store"])
+        try response.content.encode(entries)
+        return response
+    }
+    let share = api.grouped("instance-share")
+    share.get("session") { req async throws -> SharedHighlightSession in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        guard let start = req.query[Double.self, at: "start"], let end = req.query[Double.self, at: "end"],
+              start.isFinite, end.isFinite, end > start, abs(start) < 253_402_300_800, abs(end) < 253_402_300_800,
+              let basis = req.query[MontageDateBasis.self, at: "dateBasis"] else {
+            throw Abort(.badRequest, reason: "Supply a valid session window and date basis.")
+        }
+        return try await instances.shareSession(window: DateInterval(start: Date(timeIntervalSince1970: start),
+            end: Date(timeIntervalSince1970: end)), dateBasis: basis)
+    }
+    share.get("reels", ":id") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        let reelID = try id(req)
+        guard let job = try await store.job(reelID), job.type == .highlightReel, job.state == .completed,
+              job.reelRemovedAt == nil, let export = try await store.publishedClip(reelID),
+              let artifact = try await store.reel(reelID)?.artifact, artifact.fileSize == export.artifact.fileSize else {
+            throw Abort(.notFound, reason: "The finished highlight is unavailable.")
+        }
+        return try await streamExport(req, outputs: outputs, id: reelID, size: artifact.fileSize, downloadName: "highlight")
+    }
     @Sendable func configuredLookup(_ req: Request) async throws -> ArenyzeMatches? {
         guard canManage(req) else { return nil }
         for provider in [finalsLookup, matchLookup].compactMap({ $0 }) {
@@ -484,13 +631,18 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         }
         return recording
     }
-    let match = api.grouped("recordings", ":id", "match")
-    match.get { req async throws -> MatchReview in
-        let recording = try await matchRecording(req)
+    @Sendable func matchReview(_ req: Request, recording: Recording) async throws -> MatchReview {
         let provider = try? await configuredLookup(req)
+        let manager = canManage(req)
         return try await MatchReview(clock: RecordingMatchClock(recording: recording),
             linkedMatch: store.recordingMatch(recording.id), lookupAvailable: provider != nil,
-            lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze })
+            lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze },
+            playScopeAvailable: manager ? store.playScopeSettings().dashboardURL != nil : nil,
+            playScopeRound: manager ? store.recordingPlayScopeRound(recording.id) : nil)
+    }
+    let match = api.grouped("recordings", ":id", "match")
+    match.get { req async throws -> MatchReview in
+        try await matchReview(req, recording: matchRecording(req))
     }
     match.put { req async throws -> MatchSnapshot in
         let recording = try await matchRecording(req)
@@ -501,9 +653,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     match.delete { req async throws -> MatchReview in
         let recording = try await matchRecording(req)
         try await store.unlinkMatch(from: recording.id)
-        let provider = try? await configuredLookup(req)
-        return MatchReview(clock: RecordingMatchClock(recording: recording), linkedMatch: nil, lookupAvailable: provider != nil,
-                           lookupSource: provider.map { $0.service == .finalsID ? .finalsID : .arenyze })
+        return try await matchReview(req, recording: recording)
     }
     match.post("lookup") { req async throws -> [MatchCandidate] in
         try requireManagementAccess(req)
@@ -511,16 +661,82 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let provider = try await configuredLookup(req) else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
         do {
-            let matches = try await provider.recent(for: input.embarkID)
-            return MatchCandidate.ranked(matches, using: RecordingMatchClock(recording: recording))
+            let embarkID: String
+            if let name = input.embarkID { embarkID = name }
+            else if provider.service == .finalsID, let account = try await provider.accountUsername() { embarkID = account }
+            else { throw PlatformError.invalid("Choose a player or enter a full Embark ID.") }
+            let clock = RecordingMatchClock(recording: recording)
+            let matches = try await provider.recent(for: embarkID, covering: clock)
+            let ranked = MatchCandidate.ranked(matches, using: clock)
+            return provider.service == .finalsID ? Array(ranked.prefix(20)) : ranked
         } catch { throw providerFailure(error, service: provider.service) }
+    }
+    match.post("timeline") { req async throws -> [RecordingMatchSpan] in
+        try requireManagementAccess(req)
+        let recording = try await matchRecording(req)
+        let input = try req.content.decode(MatchLookupRequest.self)
+        let cues = try await store.recordingMatchCues(recording)
+        do { return try await instances.matchTimeline(recording: recording, cues: cues, player: input.embarkID) }
+        catch { throw providerFailure(error, service: .finalsID) }
+    }
+    @Sendable func playScopeCandidates(dashboard: URL, recording: Recording) async throws -> [PlayScopeCandidate] {
+        do { return try await playScopeLookup.candidates(dashboard: dashboard, recording: RecordingMatchClock(recording: recording)) }
+        catch { throw playScopeFailure(error) }
+    }
+    let playScope = match.grouped("playscope")
+    playScope.post("lookup") { req async throws -> [PlayScopeCandidate] in
+        try requireManagementAccess(req)
+        let recording = try await matchRecording(req)
+        return try await playScopeCandidates(dashboard: playScopeDashboard(), recording: recording)
+    }
+    playScope.put { req async throws -> PlayScopeRound in
+        try requireManagementAccess(req)
+        let recording = try await matchRecording(req)
+        let dashboard = try await playScopeDashboard()
+        let input = try req.content.decode(PlayScopeRoundRequest.self)
+        guard let candidate = try await playScopeCandidates(dashboard: dashboard, recording: recording).first(where: { $0.round.id == input.id }) else {
+            throw Abort(.notFound, reason: "This PlayScope round is no longer a match for the recording. Refresh the lookup.")
+        }
+        do { return try await store.linkPlayScopeRound(candidate.round, to: recording.id, dashboard: dashboard) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
+    playScope.delete { req async throws -> HTTPStatus in
+        try requireManagementAccess(req)
+        let recording = try await matchRecording(req)
+        try await store.unlinkPlayScopeRound(from: recording.id)
+        return .noContent
+    }
+    playScope.post("finals-id") { req async throws -> MatchSnapshot in
+        try requireManagementAccess(req)
+        let recording = try await matchRecording(req)
+        let input = try req.content.decode(PlayScopeRoundRequest.self)
+        guard let round = try await store.recordingPlayScopeRound(recording.id), round.id == input.id,
+              let embarkID = round.embarkID, let matchID = round.finalsMatchID else {
+            throw Abort(.conflict, reason: "Link a PlayScope round with a finals.id match first.")
+        }
+        if let existing = try await store.recordingMatch(recording.id), !round.identifies(existing) {
+            throw Abort(.conflict, reason: "Unlink the existing match before linking finals.id stats for this round.")
+        }
+        guard let finalsLookup else { throw providerFailure(ArenyzeMatches.LookupError.missingKey, service: .finalsID) }
+        let snapshot: MatchSnapshot?
+        do { snapshot = try await finalsLookup.finalsMatch(for: embarkID, id: matchID) }
+        catch { throw providerFailure(error, service: .finalsID) }
+        guard let snapshot else {
+            throw Abort(.notFound, reason: "finals.id didn’t return a visible match for this round. Check the player’s privacy and API key access.")
+        }
+        if let start = snapshot.startedAt, let end = snapshot.endedAt,
+           min(end, round.endedAt) <= max(start, round.startedAt) {
+            throw Abort(.conflict, reason: "The date returned by finals.id does not overlap the linked PlayScope round.")
+        }
+        do { return try await store.linkFinalsMatch(snapshot, via: round, to: recording.id) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
     }
     api.post("recordings", ":id", "ranked-players", "lookup") { req async throws -> RankedPlayerLookup in
         try requireManagementAccess(req)
         _ = try await matchRecording(req)
         guard let provider = try await configuredLookup(req) else { throw providerFailure(ArenyzeMatches.LookupError.missingKey) }
         let input = try req.content.decode(MatchLookupRequest.self)
-        do { return try await provider.ranked(for: input.embarkID) }
+        do { return try await provider.ranked(for: input.embarkID ?? "") }
         catch { throw providerFailure(error, service: provider.service) }
     }
     let calibration = api.grouped("calibration")
@@ -665,8 +881,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.post("montages") { req async throws -> PersistentJob in
         let input = try req.content.decode(DailyMontageRequest.self)
-        do { return try await DailyMontagePipeline.enqueue(input, in: store) }
+        do { return try await DailyMontagePipeline.enqueue(input, in: store, instances: canManage(req) ? instances : nil) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        catch let error as InstanceHub.ConnectionIssue { throw Abort(.conflict, reason: error.localizedDescription) }
     }
     api.get("montages", ":id") { req async throws -> MontageReport in
         guard let report = try await store.montage(id(req)) else { throw Abort(.notFound) }

@@ -103,12 +103,14 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
     public var recordedByPlayer: Bool?
     public var rankedScoreDelta: Int?
     public var rankBracketAvailable: Bool?
+    public var rounds: [FinalsRoundWindow]?
     public var isRanked: Bool { mode?.caseInsensitiveCompare("ranked") == .orderedSame }
 
     public init(source: MatchSource = .manual, providerID: UUID? = nil, url: URL? = nil, embarkID: String,
                 map: String? = nil, mode: String? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
                 placement: Int? = nil, stats: MatchStats = .init(), recordedByPlayer: Bool? = nil,
-                providerMatchID: String? = nil, rankedScoreDelta: Int? = nil, rankBracketAvailable: Bool? = nil) {
+                providerMatchID: String? = nil, rankedScoreDelta: Int? = nil, rankBracketAvailable: Bool? = nil,
+                rounds: [FinalsRoundWindow]? = nil) {
         self.source = source
         self.providerID = providerID
         self.providerMatchID = providerMatchID
@@ -123,6 +125,7 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
         self.recordedByPlayer = recordedByPlayer
         self.rankedScoreDelta = rankedScoreDelta
         self.rankBracketAvailable = rankBracketAvailable
+        self.rounds = rounds
     }
 
     public static func validatedEmbarkID(_ value: String) throws -> String {
@@ -135,6 +138,14 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
             throw PlatformError.invalid("Enter a full Embark ID, including its four-digit tag.")
         }
         return trimmed
+    }
+
+    public static func validatedFinalsMatchID(_ value: String) throws -> String {
+        guard (1...160).contains(value.utf8.count), value != ".", value != "..",
+              !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            throw PlatformError.invalid("Enter a valid finals.id match ID.")
+        }
+        return value
     }
 
     public func validated() throws -> Self {
@@ -163,18 +174,99 @@ public struct MatchSnapshot: Codable, Sendable, Equatable {
         if let placement, !(1...100).contains(placement) { throw PlatformError.invalid("Invalid match placement.") }
         if source == .arenyze, providerID == nil { throw PlatformError.invalid("Arenyze matches require an ID.") }
         if source == .finalsID {
-            guard let providerMatchID, (1...160).contains(providerMatchID.utf8.count),
-                  !providerMatchID.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            guard let providerMatchID else {
                 throw PlatformError.invalid("finals.id matches require an ID.")
             }
+            _ = try Self.validatedFinalsMatchID(providerMatchID)
         }
         if let rankedScoreDelta {
             guard source == .finalsID, isRanked, (-999_999_999...999_999_999).contains(rankedScoreDelta) else {
                 throw PlatformError.invalid("Ranked score changes require a ranked finals.id match.")
             }
         }
+        if let rounds {
+            guard source == .finalsID, rounds.count <= 32 else { throw PlatformError.invalid("Invalid finals.id round list.") }
+            for round in rounds { try round.validate() }
+        }
         try stats.validate()
         return result
+    }
+}
+
+public struct FinalsRoundWindow: Codable, Sendable, Equatable {
+    public let id: String
+    public let startedAt: Date
+    public let endedAt: Date
+
+    public init(id: String, startedAt: Date, endedAt: Date) {
+        self.id = id
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+
+    func validate() throws {
+        _ = try MatchSnapshot.validatedFinalsMatchID(id)
+        guard endedAt > startedAt, endedAt.timeIntervalSince(startedAt) <= 86_400 else {
+            throw PlatformError.invalid("Invalid finals.id round interval.")
+        }
+    }
+}
+
+public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let mode: String?
+    public let embarkID: String
+    public let captureStart: Date
+    public let range: ScanRange
+    public let rounds: [FinalsRoundWindow]
+
+    public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow]) {
+        self.id = id
+        self.mode = mode
+        self.embarkID = embarkID
+        self.captureStart = captureStart
+        self.range = range
+        self.rounds = rounds
+    }
+}
+
+public enum RecordingMatchTimeline {
+    public static func infer(clock: RecordingMatchClock, matches: [MatchSnapshot], cues: [HUDCue],
+                             confirmedMatchID: String?) -> [RecordingMatchSpan] {
+        let activity = cues.filter {
+            $0.perspective == .firstPerson && $0.suitableForReel && ($0.kind == .elimination || $0.kind == .assist)
+        }
+        guard !activity.isEmpty, clock.duration.isFinite, clock.duration > 0 else { return [] }
+        func evaluate(origin: Date) -> (spans: [RecordingMatchSpan], supported: Int, seconds: Double) {
+            let spans = matches.compactMap { match -> RecordingMatchSpan? in
+                guard match.source == .finalsID, let id = match.providerMatchID, let begin = match.startedAt, let finish = match.endedAt,
+                      begin < finish else { return nil }
+                let start = max(0, begin.timeIntervalSince(origin))
+                let end = min(clock.duration, finish.timeIntervalSince(origin))
+                let shorter = min(clock.duration, finish.timeIntervalSince(begin))
+                guard end - start >= max(2, 0.7 * shorter), activity.contains(where: {
+                    $0.firstSeen >= start && $0.firstSeen < end && $0.player.flatMap(WatchRoster.handle) != nil &&
+                        $0.player.flatMap(WatchRoster.handle) == WatchRoster.handle(match.embarkID)
+                }) else { return nil }
+                return RecordingMatchSpan(id: id, mode: match.mode, embarkID: match.embarkID,
+                                          captureStart: origin, range: .init(start: start, end: end), rounds: match.rounds ?? [])
+            }
+            let supported = activity.filter { cue in spans.contains { cue.firstSeen >= $0.range.start && cue.firstSeen < $0.range.end } }.count
+            return (spans, supported, spans.reduce(0) { $0 + $1.range.end - $1.range.start })
+        }
+        let first = evaluate(origin: clock.timestamp)
+        let last = evaluate(origin: clock.timestamp.addingTimeInterval(-clock.duration))
+        let winner: [RecordingMatchSpan]
+        if let confirmedMatchID, first.spans.contains(where: { $0.id == confirmedMatchID }) != last.spans.contains(where: { $0.id == confirmedMatchID }) {
+            winner = first.spans.contains(where: { $0.id == confirmedMatchID }) ? first.spans : last.spans
+        } else if first.supported > last.supported, first.seconds >= last.seconds * 1.1 {
+            winner = first.spans
+        } else if last.supported > first.supported, last.seconds >= first.seconds * 1.1 {
+            winner = last.spans
+        } else {
+            return []
+        }
+        return winner.sorted { $0.range.start < $1.range.start }
     }
 }
 
@@ -193,9 +285,12 @@ public struct RecordingMatchClock: Codable, Sendable {
     /// The timestamp may be the start, end, or export time of this file.
     /// Try both capture placements and expose an overlap as a suggestion for review.
     public func compare(_ match: MatchSnapshot) -> MatchTiming? {
-        guard let start = match.startedAt, let end = match.endedAt, end > start, duration > 0, duration.isFinite else {
-            return nil
-        }
+        guard let start = match.startedAt, let end = match.endedAt else { return nil }
+        return compare(startedAt: start, endedAt: end)
+    }
+
+    public func compare(startedAt start: Date, endedAt end: Date) -> MatchTiming? {
+        guard end > start, duration > 0, duration.isFinite else { return nil }
         let anchor = timestamp.timeIntervalSince1970
         let matchStart = start.timeIntervalSince1970
         let matchEnd = end.timeIntervalSince1970
@@ -248,11 +343,16 @@ public struct MatchReview: Codable, Sendable {
     public let linkedMatch: MatchSnapshot?
     public let lookupAvailable: Bool
     public let lookupSource: MatchSource?
+    public let playScopeAvailable: Bool?
+    public let playScopeRound: PlayScopeRound?
 
-    public init(clock: RecordingMatchClock, linkedMatch: MatchSnapshot?, lookupAvailable: Bool, lookupSource: MatchSource? = nil) {
+    public init(clock: RecordingMatchClock, linkedMatch: MatchSnapshot?, lookupAvailable: Bool, lookupSource: MatchSource? = nil,
+                playScopeAvailable: Bool? = nil, playScopeRound: PlayScopeRound? = nil) {
         self.clock = clock
         self.linkedMatch = linkedMatch
         self.lookupAvailable = lookupAvailable
         self.lookupSource = lookupSource
+        self.playScopeAvailable = playScopeAvailable
+        self.playScopeRound = playScopeRound
     }
 }

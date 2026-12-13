@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, CalendarClock, Check, Link2, RotateCcw, Send, UsersRound } from 'lucide-react';
 import { bytes, montageURL, reelURL, request } from './api';
+import { CopyLogs } from './Diagnostics';
 import type { DiscordDelivery, DiscordSchedule, DiscordSessionWindow, DiscordStatus, DiscordWebhookConnection } from './api';
 import './publishing.css';
 
@@ -150,6 +151,11 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
   const canRun = !latestDelivery || (
     latestDelivery.state === 'queued' && status?.schedule.enabled === false && latestDelivery.requestedManually !== true
   );
+  if (status?.managedByParent) return <section className="publishing-card">
+    <h2>Publishing on the parent</h2>
+    <p>This child shares finished highlights with its parent for combined Discord reels.</p>
+    <a className="secondary-button" href="#settings?section=instances">Manage instance</a>
+  </section>;
   return <div className="publishing">
     <div className="publishing-banner">
       <div><h2>Daily reels on Discord</h2><p>Build and post a reel from each recording session.</p></div>
@@ -182,8 +188,12 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
         </div>
       </div>
       {latestDelivery?.detail && <p className="publishing-session-detail" role="status">{latestDelivery.detail}</p>}
+      {latestDelivery?.detail && ['failed', 'uncertain'].includes(latestDelivery.state) &&
+        <CopyLogs area="publishing" reference={latestDelivery.id} message={latestDelivery.detail}/>}
       {status.waiting && <p className="publishing-help" role="status">{status.waiting}</p>}
       {status.problem && <p className="error" role="alert">Scheduler · {status.problem}</p>}
+      {status.problem && <CopyLogs area="publishing" message={status.problem}/>}
+      {status.waiting && <a href="#activity?view=logs">View logs</a>}
     </section>}
     {notice && <p className="publishing-notice" role="status"><Check size={15}/>{notice}</p>}
     {!schedule ? <p role="status">Loading publishing settings…</p> : <form className="publishing-form" onSubmit={event => { event.preventDefault(); void save(); }}>
@@ -277,6 +287,8 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
             {delivery.attachmentBytes !== undefined &&
               ` · ${bytes(delivery.attachmentBytes)} ${delivery.attachmentCompressed ? 'Discord copy' : 'original MP4'}`}</small>
           {delivery.detail && <p className="publishing-delivery-detail">{delivery.detail}</p>}
+          {delivery.detail && ['failed', 'uncertain'].includes(delivery.state) &&
+            <CopyLogs area="publishing" reference={delivery.id} message={delivery.detail}/>}
         </div>
         <div className="publishing-delivery-actions">
         {delivery.kind === 'daily' && (build?.state === 'completed' || delivery.state === 'posted') &&
@@ -335,6 +347,7 @@ export function DiscordReelButton({reelID}: {reelID: string}) {
 
   if (loadError) return <span className="daily-publish-feedback" role="status">Discord unavailable · {loadError}</span>;
   if (!status) return null;
+  if (status.managedByParent && !delivery?.messageURL) return null;
   if (!status.configured) return <a className="secondary-button" href="#publishing"><Send size={15}/> Set up Discord</a>;
   if (delivery?.messageURL) return <a className="secondary-button" href={delivery.messageURL} target="_blank" rel="noreferrer">
     Open in Discord <ArrowUpRight size={15}/>
@@ -343,6 +356,7 @@ export function DiscordReelButton({reelID}: {reelID: string}) {
     return <div className="reel-discord-action">
       <a className="secondary-button" href="#publishing">Discord · {stateLabels[delivery.state]}</a>
       {delivery.detail && <small role="status">{delivery.detail}</small>}
+      {delivery.detail && <CopyLogs area="publishing" reference={delivery.id} message={delivery.detail}/>}
     </div>;
   }
   return <div className="reel-discord-action">
@@ -354,5 +368,6 @@ export function DiscordReelButton({reelID}: {reelID: string}) {
     {(delivery?.detail || error) && <small className="daily-publish-feedback" role={delivery?.state === 'failed' || error ? 'alert' : 'status'}>
       {error || delivery?.detail}
     </small>}
+    {delivery?.state === 'failed' && <CopyLogs area="publishing" reference={delivery.id} message={delivery.detail}/>}
   </div>;
 }

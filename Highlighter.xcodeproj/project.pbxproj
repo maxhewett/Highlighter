@@ -31,6 +31,7 @@
 		2CFE64F86500FBF6248D9DC2 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
 		30C4A71E6034316ED60676D5 /* JobEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F9633CDD9D4D4DF5FE40B58 /* JobEngine.framework */; };
 		30E5F1C7356ACA970D47B751 /* Tests/ServerTests/ServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */; };
+		0657720ED300ED9001BD3D02 /* Tests/ServerTests/PlayScopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4C09DFE87512FFBBDB9533B /* Tests/ServerTests/PlayScopeTests.swift */; };
 		35C6CAA9A4F095B5F6780658 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
 		362DA79DDF44BFF93C438D9F /* Sources/VideoEngine/QuietCutAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */; };
 		380DF33687CFA4639EB2B05D /* Sources/DesignTokens/DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24FCA41119925563C268C740 /* Sources/DesignTokens/DesignTokens.swift */; };
@@ -49,6 +50,9 @@
 		525ACB39E5A02A909A1086FD /* Sources/GamePluginKit/GamePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442427369A2A73F00AB6B359 /* Sources/GamePluginKit/GamePlugin.swift */; };
 		52F71444FEBF0C967EBF9BC0 /* Vapor in Frameworks */ = {isa = PBXBuildFile; productRef = 0E2572EFB975F04CC81621D8 /* Vapor */; };
 		54C8094E7BA826DBAED431EE /* Sources/SharedModels/MatchReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A328775B7A56115C54A08000 /* Sources/SharedModels/MatchReview.swift */; };
+		6751973E34CC0E060CCD6B44 /* Sources/SharedModels/Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3856EFAFBDE8453F09C8385 /* Sources/SharedModels/Diagnostics.swift */; };
+		2A27596484A5292A9D1A9AA2 /* Sources/SharedModels/PlayScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 698308F3F0E0AF686CD71E94 /* Sources/SharedModels/PlayScope.swift */; };
+		34C351A4B216FC69DA919FE9 /* Sources/SharedModels/Instances.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6D5EB0EA90EE7499531B9E /* Sources/SharedModels/Instances.swift */; };
 		5D0B2B04AD6FE35051E24FCE /* Sources/ServerCore/ServerCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3EC0B96022741E5282628E /* Sources/ServerCore/ServerCore.swift */; };
 		5E8EFBAB430118856F4DAB14 /* StorageEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D724C0DFA76D3E867CF9213 /* StorageEngine.framework */; };
 		60B5F515A0B914E08C329D5F /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
@@ -68,6 +72,8 @@
 		8331CD26AF39665ABEB534BA /* ClipEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 56FD82CD29B00A158AFFE9BE /* ClipEngine.framework */; };
 		85A9047A213AD315F6B4B8A1 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
 		85C66F9BB3200E9431F726D9 /* Sources/MediaEngine/ArenyzeMatches.swift in Sources */ = {isa = PBXBuildFile; fileRef = A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */; };
+		6C0788308AA9059143B47F4A /* Sources/MediaEngine/PlayScopeMatches.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF998F124D490449F3327D2A /* Sources/MediaEngine/PlayScopeMatches.swift */; };
+		6483D1F50B8E3ADFCBEE31D1 /* Sources/MediaEngine/InstanceHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80A0AE62A5237C98CB205B1 /* Sources/MediaEngine/InstanceHub.swift */; };
 		86498F51CFFF37A15DD0B90F /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
 		8B2CD803B701303811448D36 /* Sources/EventEngine/HighlightScoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A698F75BA5F1C73D1128A20 /* Sources/EventEngine/HighlightScoring.swift */; };
 		8D4EE4FFAE659D2DF09E354C /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
@@ -469,6 +475,7 @@
 		06A979E19DD290D75A2C640D /* Sources/JobEngine/JobWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/JobEngine/JobWorker.swift; sourceTree = SOURCE_ROOT; };
 		083B577AD34B770A41368CC8 /* ServerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = ServerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/ServerTests/ServerTests.swift; sourceTree = SOURCE_ROOT; };
+		A4C09DFE87512FFBBDB9533B /* Tests/ServerTests/PlayScopeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/ServerTests/PlayScopeTests.swift; sourceTree = SOURCE_ROOT; };
 		15C1E3D3DFB6AD83460076A5 /* Sources/MediaEngine/ImportPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/ImportPipeline.swift; sourceTree = SOURCE_ROOT; };
 		1ABFAC5536CBAC2666AD0F7D /* Sources/MediaIngestion/FolderNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaIngestion/FolderNotifications.swift; sourceTree = SOURCE_ROOT; };
 		1C98C3C47657D15FE3AEC4C9 /* Sources/SharedModels/Highlights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Highlights.swift; sourceTree = SOURCE_ROOT; };
@@ -509,8 +516,13 @@
 		8AFD553F4E58C97EDD55E94F /* APIClient.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = APIClient.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B308A37675BFFDD2784BCCE /* VisionEngine.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = VisionEngine.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A328775B7A56115C54A08000 /* Sources/SharedModels/MatchReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/MatchReview.swift; sourceTree = SOURCE_ROOT; };
+		D3856EFAFBDE8453F09C8385 /* Sources/SharedModels/Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Diagnostics.swift; sourceTree = SOURCE_ROOT; };
+		698308F3F0E0AF686CD71E94 /* Sources/SharedModels/PlayScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/PlayScope.swift; sourceTree = SOURCE_ROOT; };
+		2B6D5EB0EA90EE7499531B9E /* Sources/SharedModels/Instances.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Instances.swift; sourceTree = SOURCE_ROOT; };
 		A43349805DCC1E1CDEC6B0F9 /* Sources/ClipEngine/ClipBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ClipEngine/ClipBuilder.swift; sourceTree = SOURCE_ROOT; };
 		A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/ArenyzeMatches.swift; sourceTree = SOURCE_ROOT; };
+		DF998F124D490449F3327D2A /* Sources/MediaEngine/PlayScopeMatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/PlayScopeMatches.swift; sourceTree = SOURCE_ROOT; };
+		A80A0AE62A5237C98CB205B1 /* Sources/MediaEngine/InstanceHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/InstanceHub.swift; sourceTree = SOURCE_ROOT; };
 		AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = GamePluginKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		B26BAC7BF581A20B72B8DAF9 /* Sources/VisionEngine/HUDInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VisionEngine/HUDInspector.swift; sourceTree = SOURCE_ROOT; };
 		B6DABE8A60136DDEF5634983 /* Highlighter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Highlighter.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -750,6 +762,9 @@
 				4395631EBC0DC3A41F16E1F5 /* Sources/SharedModels/HUDProfile.swift */,
 				1C98C3C47657D15FE3AEC4C9 /* Sources/SharedModels/Highlights.swift */,
 				A328775B7A56115C54A08000 /* Sources/SharedModels/MatchReview.swift */,
+				D3856EFAFBDE8453F09C8385 /* Sources/SharedModels/Diagnostics.swift */,
+				698308F3F0E0AF686CD71E94 /* Sources/SharedModels/PlayScope.swift */,
+				2B6D5EB0EA90EE7499531B9E /* Sources/SharedModels/Instances.swift */,
 				3F091D0A8593A385CD4CDB5F /* Sources/SharedModels/Models.swift */,
 				38EA35530E5783F5B048603E /* Sources/SharedModels/Montages.swift */,
 				C32E39D5729E4AAEDCC1211D /* Sources/SharedModels/Publishing.swift */,
@@ -898,6 +913,7 @@
 			isa = PBXGroup;
 			children = (
 				0D5E92757A7CD45A2602B6ED /* Tests/ServerTests/ServerTests.swift */,
+				A4C09DFE87512FFBBDB9533B /* Tests/ServerTests/PlayScopeTests.swift */,
 				27DF8B646D0DF5F78EF50006,
 			);
 			name = ServerTests;
@@ -915,6 +931,8 @@
 			isa = PBXGroup;
 			children = (
 				A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */,
+				DF998F124D490449F3327D2A /* Sources/MediaEngine/PlayScopeMatches.swift */,
+				A80A0AE62A5237C98CB205B1 /* Sources/MediaEngine/InstanceHub.swift */,
 				BD2C340B56AEC380ABFA90C3 /* Sources/MediaEngine/DailyMontagePipeline.swift */,
 				48254C76E5874BCC432205B3 /* Sources/MediaEngine/DiscordPublisher.swift */,
 				5E745DC0A03075C902D883C2 /* Sources/MediaEngine/DiscordWebhook.swift */,
@@ -1434,6 +1452,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				85C66F9BB3200E9431F726D9 /* Sources/MediaEngine/ArenyzeMatches.swift in Sources */,
+				6C0788308AA9059143B47F4A /* Sources/MediaEngine/PlayScopeMatches.swift in Sources */,
+				6483D1F50B8E3ADFCBEE31D1 /* Sources/MediaEngine/InstanceHub.swift in Sources */,
 				1D9A5BEB83D3567D34115A7E /* Sources/MediaEngine/DailyMontagePipeline.swift in Sources */,
 				E133E621804947ECD8DADC9E /* Sources/MediaEngine/DiscordPublisher.swift in Sources */,
 				EA29789348B9485D90527EF9 /* Sources/MediaEngine/DiscordWebhook.swift in Sources */,
@@ -1514,6 +1534,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				30E5F1C7356ACA970D47B751 /* Tests/ServerTests/ServerTests.swift in Sources */,
+				0657720ED300ED9001BD3D02 /* Tests/ServerTests/PlayScopeTests.swift in Sources */,
 				F1E5BBDCF299601786A3100E,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1543,6 +1564,9 @@
 				389EA20DAC87DEF746222482 /* Sources/SharedModels/HUDProfile.swift in Sources */,
 				95C308E087EF8669DC5875A0 /* Sources/SharedModels/Highlights.swift in Sources */,
 				54C8094E7BA826DBAED431EE /* Sources/SharedModels/MatchReview.swift in Sources */,
+				6751973E34CC0E060CCD6B44 /* Sources/SharedModels/Diagnostics.swift in Sources */,
+				2A27596484A5292A9D1A9AA2 /* Sources/SharedModels/PlayScope.swift in Sources */,
+				34C351A4B216FC69DA919FE9 /* Sources/SharedModels/Instances.swift in Sources */,
 				6768374BF42E530B9EA4F494 /* Sources/SharedModels/Models.swift in Sources */,
 				16E2865658A2796FADBCC4A4 /* Sources/SharedModels/Montages.swift in Sources */,
 				BC93C47F08CC95DF7C5F362D /* Sources/SharedModels/Publishing.swift in Sources */,
@@ -2110,9 +2134,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "091220261336";
+				CURRENT_PROJECT_VERSION = "141220261151";
 				DEVELOPMENT_TEAM = FHXMYC956U;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.11;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/AppleClient/Info.plist;
@@ -2245,9 +2269,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "091220261336";
+				CURRENT_PROJECT_VERSION = "141220261151";
 				DEVELOPMENT_TEAM = FHXMYC956U;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.11;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;

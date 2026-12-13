@@ -5,6 +5,7 @@ import { VideoPlayer } from './VideoPlayer';
 import { PlaybackDetails } from './PlaybackDetails';
 import { playbackTimeline, playbackTitle } from './playback-events';
 import { DiscordReelButton } from './Publishing';
+import { CopyLogs } from './Diagnostics';
 import { bytes, duration, featuredReels, montageURL, recordingTitle, request } from './api';
 import type { DailyMontageRequest, DiscordStatus, Job, MontageReport, Recording } from './api';
 import './daily-reels.css';
@@ -61,8 +62,9 @@ function startingDraft(recordings: Recording[], saved?: DailyMontageRequest): Re
     maxSeconds: 90, titles: true, title: '', cueOverlays: true, players: ''};
 }
 
-export function DailyReels({recordings, jobs, linkedReelID, creating, canManage, refresh}: {
-  recordings: Recording[]; jobs: Job[]; linkedReelID?: string; creating: boolean; canManage: boolean; refresh: () => Promise<void>;
+export function DailyReels({recordings, jobs, linkedReelID, creating, canManage, refresh, includeChildSources, sourceDate}: {
+  recordings: Recording[]; jobs: Job[]; linkedReelID?: string; creating: boolean; canManage: boolean;
+  refresh: () => Promise<void>; includeChildSources: boolean; sourceDate?: string;
 }) {
   const [draft, setDraft] = useState<ReelDraft>();
   const [submitted, setSubmitted] = useState<Job>();
@@ -80,7 +82,10 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
   const showBuilder = creating && canEdit;
   const reportID = !showBuilder && selected?.state === 'completed' ? selected.id : undefined;
   const visibleReport = report?.jobID === reportID ? report : undefined;
-  const currentDraft = draft ?? startingDraft(available);
+  const initial = startingDraft(available);
+  const linkedDate = sourceDate ? new Date(sourceDate) : undefined;
+  const currentDraft = draft ?? (linkedDate && !isNaN(linkedDate.getTime())
+    ? {...initial, day: localStamp(clockFor(initial.timeZone), linkedDate).day} : initial);
 
   useEffect(() => { window.scrollTo({top: 0, behavior: 'instant'}); }, [creating, linkedReelID]);
 
@@ -135,13 +140,16 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
         : <h2>Saved reels <span>{history.length}</span></h2>}
       {!showBuilder && canEdit && <button className="primary-button" type="button" onClick={() => begin()}><Plus size={17}/> New reel</button>}
     </div>
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <div><p className="error" role="alert">{error}</p>
+      {canManage && <CopyLogs area={includeChildSources ? 'instances' : 'processing'} reference={showBuilder ? undefined : selected?.id}
+        message={error}/>}
+    </div>}
     {showBuilder ? <ReelBuilder draft={currentDraft} change={value => { setDraft(value); setError(''); }}
-      recordings={recordings} available={available} busy={busy} build={build}/>
+      recordings={recordings} available={available} busy={busy} build={build} includeChildSources={includeChildSources}/>
     : !history.length ? <section className="empty">
       <Film size={30}/><h2>No reels yet</h2>
-      <p>{available.length ? 'Choose a date range to turn existing highlights into a reel.' : 'Build some individual highlights to use in your first reel.'}</p>
-      {!available.length && <a className="secondary-button" href="#highlights">Go to Highlights</a>}
+      <p>{available.length || includeChildSources ? 'Choose a date range to build a reel from finished highlights.' : 'Build some individual highlights to use in your first reel.'}</p>
+      {!available.length && !includeChildSources && <a className="secondary-button" href="#highlights">Go to Highlights</a>}
     </section> : <div className="reels-content">
       <label className="reels-mobile-history">Saved reel
         <select value={selected?.id ?? ''} onChange={event => { setError(''); location.hash = reelLink(event.target.value); }}>
@@ -180,7 +188,10 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
           : selected.state === 'completed' && !reportError ? <p role="status">Opening reel…</p>
           : selected.state === 'running' ? <ReelProcessing job={selected}/>
           : selected.state === 'queued' ? <p role="status">Waiting for the media worker.</p>
-          : selected.error && <p className="media-error" role="alert">{selected.error}</p>}
+          : selected.error && <div>
+            <p className="media-error" role="alert">{selected.error}</p>
+            {canManage && <CopyLogs area="processing" reference={selected.id} message={selected.error}/>}
+          </div>}
       </section> : <section className="empty"><h2>Reel unavailable</h2><p>Select a saved reel to continue.</p></section>}
     </div>}
   </div>;
@@ -196,7 +207,7 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
   }));
   const edited = playbackTimeline(withActivity, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
   const {artifact} = report;
-  const sources = new Map(clips.map(clip => [clip.recordingID, clip.recordingTitle]));
+  const sources = new Map(clips.map(clip => [(clip.child?.instanceID ?? 'local') + '/' + clip.recordingID, clip]));
   const finalsCredit = options.cueOverlays !== false && clips.some(({caption}) =>
     caption?.rankedPlayer?.source === 'finalsID' || caption?.matchRank || caption?.rankedElimination);
 
@@ -215,7 +226,9 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
       }}/>
     <PlaybackDetails chapters={clips.map((clip, index) => ({
       id: index, time: duration(edited.starts[index]), jump: () => jump(edited.starts[index]),
-      title: playbackTitle(index, clip.caption, clip.streak, withActivity[index].activity[0]?.kind),
+      title: clip.alternateAngle ? 'Alternate angle · ' + (clip.playerCard?.name ?? clip.child?.name ?? clip.recordingTitle)
+        : (clip.child ? (clip.playerCard?.name ?? clip.child.name) + ' · ' : '') +
+          playbackTitle(index, clip.caption, clip.streak, withActivity[index].activity[0]?.kind),
     }))} actions={<a href={montageURL(report.jobID, true)} aria-label="Download MP4"><Download size={15}/> Download</a>}
     details={<>
       <dl className="playback-facts">
@@ -225,7 +238,9 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
       {finalsCredit && <p>Rank data from <a href="https://finals.id/" target="_blank" rel="noreferrer">Finals.ID</a>.</p>}
       {sources.size > 0 && <div className="playback-sources">
         <strong>{sources.size === 1 ? 'Source recording' : 'Source recordings'}</strong>
-        <ul>{Array.from(sources, ([id, title]) => <li key={id}><a href={`#highlights?recording=${encodeURIComponent(id)}`}>{title}</a></li>)}</ul>
+        <ul>{Array.from(sources, ([key, clip]) => <li key={key}>{clip.child
+          ? clip.child.name + ' · ' + clip.recordingTitle
+          : <a href={'#highlights?recording=' + encodeURIComponent(clip.recordingID)}>{clip.recordingTitle}</a>}</li>)}</ul>
       </div>}
       {(canManage || reuse) && <div className="playback-detail-actions">
         {canManage && <DiscordReelButton reelID={report.jobID}/>}
@@ -235,9 +250,10 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
   </div>;
 }
 
-function ReelBuilder({draft, change, recordings, available, busy, build}: {
+function ReelBuilder({draft, change, recordings, available, busy, build, includeChildSources}: {
   draft: ReelDraft; change: (draft: ReelDraft) => void; recordings: Recording[];
   available: Recording[]; busy: boolean; build: (payload: DailyMontageRequest) => Promise<void>;
+  includeChildSources: boolean;
 }) {
   const [savedPlayers, setSavedPlayers] = useState<string[]>([]);
   useEffect(() => {
@@ -266,6 +282,8 @@ function ReelBuilder({draft, change, recordings, available, busy, build}: {
   }
   const included = available.filter(inRange);
   const total = recordings.filter(item => item.game === 'the-finals' && inRange(item)).length;
+  const useChildren = includeChildSources && draft.includeChildren !== false;
+  const canBuild = rangeValid && (included.length > 0 || useChildren);
   const usefulDays = [...new Set(available.map(item => dayOf(item).day))].sort().reverse().slice(0, 4);
   const scope = {...draft, throughDay: endDay === draft.day ? undefined : endDay};
   const fallbackTitle = defaultTitle(scope);
@@ -273,7 +291,7 @@ function ReelBuilder({draft, change, recordings, available, busy, build}: {
   function update(changes: Partial<ReelDraft>) { change({...draft, ...changes}); }
 
   function submit() {
-    if (!rangeValid || included.length === 0) return;
+    if (!canBuild) return;
     const {title, titles, players, ...settings} = scope;
     const roster = players.split(',').map(player => player.trim()).filter(Boolean);
     void build({...settings, title: titles ? title.trim() || fallbackTitle : undefined, players: roster.length ? roster : undefined});
@@ -309,6 +327,8 @@ function ReelBuilder({draft, change, recordings, available, busy, build}: {
         <label>End time<input type="time" required value={endTime} onInput={event => update({throughTime: event.currentTarget.value})}/></label>
       </div>}
       <p className="reels-help">{usesHours ? 'For an overnight session, set the end date to the following day. ' : ''}Dates use {draft.timeZone}.</p>
+      {includeChildSources && <label className="reels-check"><input type="checkbox" checked={useChildren}
+        onChange={event => update({includeChildren: event.target.checked ? undefined : false})}/> Include child instances</label>}
       {rangeValid && included.length > 0 && <details className="reels-source-summary">
         <summary>{included.length} {included.length === 1 ? 'recording has' : 'recordings have'} highlights</summary>
         <ul>{included.map(item => <li key={item.id}>{recordingTitle(item)}</li>)}</ul>
@@ -347,9 +367,9 @@ function ReelBuilder({draft, change, recordings, available, busy, build}: {
     <div className="reels-build-footer">
       <div role="status">{!rangeValid ? 'Choose a valid date range and session time.'
         : included.length > 0 ? `${included.length} of ${total} recordings have highlights`
-        : 'No recordings with highlights in this range.'}
-        {rangeValid && included.length === 0 && <a href="#highlights" className="text-button">Go to Highlights</a>}</div>
-      <button type="submit" className="primary-button" disabled={busy || !rangeValid || included.length === 0}>
+        : useChildren ? 'Child highlights are checked when you build.' : 'No recordings with highlights in this range.'}
+        {rangeValid && included.length === 0 && !useChildren && <a href="#highlights" className="text-button">Go to Highlights</a>}</div>
+      <button type="submit" className="primary-button" disabled={busy || !canBuild}>
         <Film size={16}/> {busy ? 'Queuing…' : 'Build reel'}
       </button>
     </div>
