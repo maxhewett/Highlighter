@@ -243,6 +243,15 @@ summary::-webkit-details-marker { display: none; }
 .media-card:has(.library-child-actions) .recording-card-action { height: auto; }
 .library-child-actions small { color: var(--colors-secondary-text); }
 .library-older { margin-top: 12px; }
+.peer-recording-viewer header small, .peer-job-status small, .instance-report-jobs time { color: var(--colors-secondary-text); }
+.peer-player-options, .peer-recording-health { padding: 12px 15px; }
+.peer-recording-health { display: grid; gap: 10px; }
+.peer-job-status { display: grid; gap: 4px; }
+.peer-job-status progress { width: 100%; max-width: 460px; accent-color: var(--colors-primary); }
+.peer-job-status p { margin: 2px 0; }
+.instance-reports { display: grid; gap: 12px; margin-top: 12px; }
+.instance-report-jobs { list-style: none; display: grid; gap: 8px; padding: 0; margin: 10px 0; }
+.instance-report-jobs li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
 
 .media-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .media-list { display: grid; gap: 8px; }

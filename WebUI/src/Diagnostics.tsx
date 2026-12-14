@@ -104,13 +104,17 @@ export function DiagnosticsPanel() {
       {Boolean(entries?.length) && <CopyLogs entries={entries}/>}
     </div>
     {error ? <p className="media-error" role="alert">{error}</p> : !entries ? <p role="status">Loading logs…</p>
-      : entries.length === 0 ? <p role="status">No log entries in this view.</p>
-        : <ul className="diagnostics-list">{entries.map(entry => <li key={entry.id}>
-          <div className="diagnostics-meta"><span className={'diagnostics-' + entry.level}>{entry.level}</span>
-            <strong>{areaNames[entry.area]}</strong>
-            <time dateTime={entry.time}>{new Date(entry.time).toLocaleString()}</time></div>
-          <p>{entry.message}</p>
-          {entry.reference && <small>{entry.reference}</small>}
-        </li>)}</ul>}
+      : <DiagnosticList entries={entries}/>}
   </section>;
+}
+
+export function DiagnosticList({entries}: {entries: DiagnosticEntry[]}) {
+  if (!entries.length) return <p role="status">No log entries in this view.</p>;
+  return <ul className="diagnostics-list">{entries.map(entry => <li key={entry.id}>
+    <div className="diagnostics-meta"><span className={'diagnostics-' + entry.level}>{entry.level}</span>
+      <strong>{areaNames[entry.area]}</strong>
+      <time dateTime={entry.time}>{new Date(entry.time).toLocaleString()}</time></div>
+    <p>{entry.message}</p>
+    {entry.reference && <small>{entry.reference}</small>}
+  </li>)}</ul>;
 }

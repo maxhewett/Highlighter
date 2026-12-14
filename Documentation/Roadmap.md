@@ -115,6 +115,8 @@
 - [x] E32 Build framed daily reels with contributed gameplay, player cards and labeled alternate-angle replays.
 - [x] E33 Show child contributions and the Discord action or delivery state beside saved daily reels.
 - [x] E34 Browse the combined library and request folder scans or highlight rechecks using the existing child pairing.
+- [x] E35 Play paired recordings from the parent and inspect, cancel, or retry the selected processing job.
+- [x] E36 Share structured parent and child troubleshooting reports through Activity and the read-only command-line client.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

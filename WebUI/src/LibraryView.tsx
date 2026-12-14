@@ -6,7 +6,7 @@ import { HighlightBadges, highlightDescription } from './HighlightBadges';
 import { RecordingTitle } from './RecordingTitle';
 import { VideoPlayer } from './VideoPlayer';
 import { PlaybackDetails } from './PlaybackDetails';
-import { ChildRecordingCard, LibraryActions, useConnectedLibrary } from './ConnectedLibrary';
+import { ChildRecordingCard, ChildRecordingViewer, LibraryActions, useConnectedLibrary } from './ConnectedLibrary';
 
 export const initialFilters = {query: '', favorite: false, ready: false, folder: '', sort: 'newest', layout: 'grid'} as const;
 export type Filters = {
@@ -15,14 +15,16 @@ export type Filters = {
 };
 
 export function LibraryView({library, reels, filters, setFilters, openRecording, toggleFavorite, favoritePending,
-  includeChildren, canManage, refreshLocal}: {
+  includeChildren, canManage, refreshLocal, linkedChildID, linkedRecordingID}: {
   library: Library; reels: Map<string, Job>; filters: Filters; setFilters: (filters: Filters) => void;
   openRecording: (recording: Recording) => void; toggleFavorite: (recording: Recording) => void; favoritePending: string | null;
   includeChildren: boolean; canManage: boolean; refreshLocal: () => Promise<void>;
+  linkedChildID?: string; linkedRecordingID?: string;
 }) {
   const search = filters.query.trim().toLowerCase();
   const [source, setSource] = useState('all');
-  const {peers, problem, refresh, older, queued} = useConnectedLibrary(includeChildren);
+  const {peers, problem, refresh, older, queued, updateRecording} = useConnectedLibrary(includeChildren);
+  const linkedPeer = peers.find(peer => peer.child.id === linkedChildID);
   const local = library.recordings.filter(recording =>
     (source === 'all' || source === 'local') &&
     (!filters.favorite || recording.favorite) && (!filters.ready || recording.state === 'ready') &&
@@ -109,6 +111,9 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
     <div className="settings-actions library-older">{peers.filter(peer =>
       peer.page?.next && !filters.favorite && !filters.folder && (source === 'all' || source === peer.child.id)).map(peer =>
       <button className="secondary-button" type="button" key={peer.child.id} onClick={() => void older(peer)}>Older recordings from {peer.child.name}</button>)}</div>
+    {linkedPeer && linkedRecordingID && <ChildRecordingViewer key={linkedPeer.child.id + '/' + linkedRecordingID}
+      child={linkedPeer.child} id={linkedRecordingID} initial={linkedPeer.page?.recordings.find(row => row.id === linkedRecordingID)}
+      updateRecording={updateRecording} close={() => { location.hash = 'library'; }}/>}
   </>;
 }
 

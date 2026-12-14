@@ -714,6 +714,9 @@ import JobEngine
         try await app.testing().test(.GET, "/api/v1/logs", headers: host, afterResponse: {
             #expect($0.status == .forbidden)
         })
+        try await app.testing().test(.GET, "/api/v1/troubleshooting", headers: host, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
         try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: localWrite,
                                      body: ByteBuffer(string: #"{"role":"parent"}"#), afterResponse: {
             #expect($0.status == .forbidden)
@@ -1107,6 +1110,8 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
                       worker: JobWorker(store: childStore) { _ in }, sharedInstances: childHub)
         try await app.testing().test(.GET, "/api/v1/instance-share/reels/\(remoteJob)", headers: ["Host": "127.0.0.1:8797"],
                                      afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.GET, "/api/v1/instance-share/library/recordings/\(remote.id)/video",
+                                     headers: ["Host": "127.0.0.1:8797"], afterResponse: { #expect($0.status == .unauthorized) })
         try await app.asyncBoot()
         try await app.server.start(address: .hostname("127.0.0.1", port: 0))
         listening = true
@@ -1145,7 +1150,61 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         try await publisher.tick(now: post)
         #expect(try await publisher.status(now: post).waiting?.contains("Bob’s Mac") == true)
         #expect(try await parentStore.discordDeliveries().isEmpty)
-        try await childStore.cancelQueuedJob(pending.id)
+        try await childStore.appendDiagnostic(.init(area: .processing, level: .warning, reference: pending.id.uuidString,
+            message: "Synthetic diagnostic at \(remote.sourcePath) with Bearer synthetic-support-key."))
+        let parentApp = try await Application.make(.testing)
+        do {
+            var parentConfig = ServerConfiguration()
+            parentConfig.storagePath = parent.path
+            parentConfig.webRoot = web.path
+            try configure(parentApp, configuration: parentConfig, store: parentStore,
+                          ingestor: FolderIngestor(store: parentStore, configuration: parentConfig),
+                          worker: JobWorker(store: parentStore) { _ in }, sharedInstances: parentHub)
+            let path = "/api/v1/instances/\(connected.id)/recordings/\(remote.id)"
+            let host: HTTPHeaders = ["Host": "127.0.0.1:8797"]
+            try await parentApp.testing().test(.GET, "/api/v1/troubleshooting", headers: host, afterResponse: {
+                let support = try $0.content.decode(TroubleshootingReport.self)
+                #expect(support.schemaVersion == 1 && support.local.role == .parent)
+                #expect(support.children.first?.status?.queuedJobs == 1)
+                #expect(support.children.first?.status?.recentJobs.first?.id == pending.id)
+                #expect(!$0.body.string.contains(remote.sourcePath) && !$0.body.string.contains(key))
+            })
+            try await parentApp.testing().test(.GET, path, headers: host, afterResponse: {
+                let detail = try $0.content.decode(SharedRecordingDetail.self)
+                #expect(detail.job?.id == pending.id && detail.highlightID == remoteJob)
+                #expect(detail.logs.first?.message.contains("[local path]") == true)
+                #expect(!$0.body.string.contains("synthetic-support-key"))
+            })
+            let original = try Data(contentsOf: URL(fileURLWithPath: remote.sourcePath))
+            for resource in ["/video", "/highlights/\(remoteJob)"] {
+                try await parentApp.testing().test(.GET, path + resource,
+                    headers: ["Host": "127.0.0.1:8797", "Range": "bytes=4-23"], afterResponse: {
+                    #expect($0.status == .partialContent)
+                    #expect($0.headers.first(name: .contentRange) == "bytes 4-23/\(original.count)")
+                    #expect(Array($0.body.readableBytesView) == Array(original[4..<24]))
+                })
+            }
+            try await parentApp.testing().test(.GET, path + "/video",
+                headers: ["Host": "127.0.0.1:8797", "Range": "bytes=\(original.count)-"], afterResponse: {
+                #expect($0.status == .rangeNotSatisfiable)
+                #expect($0.headers.first(name: .contentRange) == "bytes */\(original.count)")
+            })
+            let wrong = "/api/v1/instances/\(connected.id)/recordings/\(local.id)"
+            try await parentApp.testing().test(.POST, wrong + "/jobs/\(pending.id)/cancel", headers: host, afterResponse: {
+                #expect($0.status == .badGateway)
+            })
+            #expect(try await childStore.job(pending.id)?.state == .queued)
+            for action in ["cancel", "retry", "cancel"] {
+                try await parentApp.testing().test(.POST, path + "/jobs/\(pending.id)/" + action, headers: host, afterResponse: {
+                    #expect($0.status == .accepted)
+                })
+            }
+            try await parentApp.asyncShutdown()
+        } catch {
+            try await parentApp.asyncShutdown()
+            throw error
+        }
+        #expect(try await childStore.job(pending.id)?.state == .cancelled)
         try await publisher.tick(now: post.addingTimeInterval(20))
         let queued = try #require(await parentStore.discordDeliveries().first)
         let plan = try #require(await parentStore.montagePlan(queued.reelID))

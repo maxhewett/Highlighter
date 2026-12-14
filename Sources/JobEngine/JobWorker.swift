@@ -46,5 +46,6 @@ public actor JobWorker {
         if let active, active.0 == id { active.1.cancel(); return }
         try await store.cancelQueuedJob(id)
     }
+    public func activeJobID() -> UUID? { active?.0 }
     public func shutdown() async { stopping = true; if let active { active.1.cancel(); _ = await active.1.result } }
 }

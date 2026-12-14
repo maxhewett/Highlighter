@@ -140,7 +140,7 @@ Webhook settings are stored in a private, owner-only file in configured storage,
 
 Select Parent or Child under **Settings → Instances** on each Mac. A child generates a share key that its parent saves with the child’s address. The child keeps the key’s digest and can replace it at any time. The parent stores the key in the server’s private instance settings. Pairing uses a trusted HTTPS origin or a private network or VPN IP. The key grants the session manifest, registered highlight MP4s, recording list and the scan and recheck commands.
 
-The parent’s full-access sessions get a paginated list of each paired child’s recordings, including those without highlights. Shared entries contain the display title, recording date, duration, import and highlight state. Existing thumbnails are retrieved by recording ID through the same pairing. A recording opens on the Mac that owns it using that instance’s WebUI sign-in. The existing pairing can request a scan of configured watch folders or fresh highlight checks for one recording or one recording date. Rechecks preserve existing exports, respect processing skips and reuse the active job for a recording.
+The parent’s full-access sessions get a paginated list of each paired child’s recordings, including those without highlights. The paired recording player streams originals and highlights through the parent. The child validates the recording or export ID against its configured media roots. The parent forwards single byte ranges over the paired connection and streams the result with backpressure. Playback requests reject redirects and the parent retains the pairing key. The same pairing can request a folder scan, a fresh recheck for one recording or date, or cancellation and retry of a specific job on its owning Mac.
 
 When a parent builds a daily reel, it asks each child for finished highlights from the same date basis and session window. This applies to scheduled, run-now and manual builds. A manual build can select local footage only. The scheduled build waits if a child is unreachable or still processing known recordings. An available child can contribute an empty session. A child stops initiating Discord deliveries while its instance role is Child. The parent’s durable session delivery ID applies to both the schedule and the run-now action.
 
@@ -153,6 +153,8 @@ Daily reels use the framed presentation by default. A child export that identifi
 ## Diagnostics
 
 **Activity → Logs** shows recent structured processing, watched-folder, publishing, instance and worker events. Full-access clients can filter by area and copy entries or use the copy button beside an error. SQLite retains the latest 1,200 entries across app restarts. Job retry and Discord delivery history provide context alongside failures. Credential patterns are redacted in diagnostic messages. The Mac menu bar’s **Open Server Log** remains available for startup failures before the HTTP server starts.
+
+**Activity → Troubleshoot** reads a snapshot from the current server and each paired child. The report includes app version, worker job ID, queue depth, recent job state and progress timestamps, folder scan state, and recent redacted logs. A disconnected or older child contributes a connection error. The recording viewer polls active jobs and exposes their specific logs. The same versioned JSON is available to operators and agents over the existing authenticated parent API. [Troubleshooting the parent and children](Deployment.md#troubleshooting-the-parent-and-children)
 
 ## Mac app updates
 

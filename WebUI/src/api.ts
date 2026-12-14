@@ -13,6 +13,21 @@ export interface InstanceChild { id:string; name:string; address:string }
 export interface InstanceStatus { role:InstanceRole; children:InstanceChild[]; hasShareKey:boolean }
 export interface SharedRecording { id:string; title:string; recordedAt:string; duration?:number; state:RecordingState; highlightState?:Job['state']; highlightOutcome?:Job['reelOutcome']; canRecheck:boolean; thumbnail?:boolean }
 export interface ChildRecordingPage { child:InstanceChild; page?:{recordings:SharedRecording[]; next?:string}; detail?:string }
+export interface SharedRecordingDetail { recording:SharedRecording; job?:TroubleshootingJob; highlightID?:string; logs:DiagnosticEntry[] }
+export interface TroubleshootingJob {
+  id:string; recordingID?:string; type:Job['type']; state:Job['state']; createdAt:string; startedAt?:string;
+  completedAt?:string; progressUpdatedAt?:string; progress:number; phase?:ReelProcessingProgress['phase'];
+  phaseFraction?:number; frameTime?:number; error?:string; retryCount:number; renderReady?:boolean;
+}
+export interface InstanceTroubleshooting {
+  version:string; role:InstanceRole; capturedAt:string; workerJobID?:string; queuedJobs:number;
+  recentJobs:TroubleshootingJob[]; folders:{id:string; state:string; lastScanAt?:string; waitingForStability:number; issueCount:number}[];
+  logs:DiagnosticEntry[];
+}
+export interface TroubleshootingReport {
+  schemaVersion:number; local:InstanceTroubleshooting;
+  children:{id:string; name:string; status?:InstanceTroubleshooting; detail?:string}[];
+}
 export interface RecordingRecheckResult { queued:number; alreadyQueued:number; skipped:number; unavailable:number }
 export type DiagnosticArea = 'processing' | 'folders' | 'publishing' | 'instances' | 'server';
 export interface DiagnosticEntry {

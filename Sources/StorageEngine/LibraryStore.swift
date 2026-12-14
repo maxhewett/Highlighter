@@ -309,14 +309,36 @@ public actor LibraryStore {
         }
         let recordings = try rows.prefix(limit).map { data in
             let recording = try decoder.decode(Recording.self, from: data)
-            let highlight = try query("""
-                SELECT json FROM jobs WHERE recording_id=? AND json_extract(json,'$.type')='highlightReel'
-                AND json_extract(json,'$.reelRemovedAt') IS NULL
-                ORDER BY json_extract(json,'$.state') IN ('queued','running') DESC,rowid DESC LIMIT 1
-                """, [recording.id.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) }
-            return SharedRecording(recording: recording, highlight: highlight)
+            return SharedRecording(recording: recording, highlight: try currentHighlight(recording.id))
         }
         return SharedRecordingPage(recordings: recordings, next: rows.count > limit ? recordings.last?.id : nil)
+    }
+
+    private func currentHighlight(_ recordingID: UUID) throws -> PersistentJob? {
+        try query("""
+            SELECT json FROM jobs WHERE recording_id=? AND json_extract(json,'$.type')='highlightReel'
+            AND json_extract(json,'$.reelRemovedAt') IS NULL
+            ORDER BY json_extract(json,'$.state') IN ('queued','running') DESC,rowid DESC LIMIT 1
+            """, [recordingID.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) }
+    }
+
+    public func sharedRecordingDetail(_ id: UUID, hiding paths: [String]) throws -> SharedRecordingDetail? {
+        guard let recording = try recording(id) else { return nil }
+        let highlight = try currentHighlight(id)
+        let job = try highlight ?? query("""
+            SELECT json FROM jobs WHERE recording_id=? AND json_extract(json,'$.type')='mediaImport'
+            ORDER BY rowid DESC LIMIT 1
+            """, [id.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) }
+        let latestExport = try query("""
+            SELECT jobs.id FROM jobs JOIN clip_exports ON clip_exports.job_id=jobs.id
+            WHERE jobs.recording_id=? AND json_extract(jobs.json,'$.type')='highlightReel'
+              AND json_extract(jobs.json,'$.state')='completed' AND json_extract(jobs.json,'$.reelRemovedAt') IS NULL
+            ORDER BY json_extract(jobs.json,'$.scanRange') IS NULL DESC, jobs.rowid DESC LIMIT 1
+            """, [id.uuidString]).first.flatMap { UUID(uuidString: String(decoding: $0, as: UTF8.self)) }
+        let logs = try job.map { try diagnostics(area: .processing, reference: $0.id.uuidString) } ?? []
+        return SharedRecordingDetail(recording: .init(recording: recording, highlight: highlight),
+                                     job: job.map { TroubleshootingJob($0, hiding: paths) },
+                                     highlightID: latestExport, logs: logs.prefix(30).map { $0.forSupport(hiding: paths) })
     }
     public func job(_ id: UUID) throws -> PersistentJob? { try query("SELECT json FROM jobs WHERE id=?", [id.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) } }
     public func contains(path: String) throws -> Bool { !(try query("SELECT id FROM recordings WHERE path=?", [path])).isEmpty }
@@ -606,6 +628,7 @@ public actor LibraryStore {
                                             previewTime: previewTime ?? previous?.previewTime)
         guard update != previous else { return }
         job.reelProgress = update
+        job.progressUpdatedAt = Date()
         switch phase {
         case .recovering: job.progress = 0
         case .scanning: job.progress = (value ?? 0) * 0.8
@@ -1159,7 +1182,9 @@ public actor LibraryStore {
     public func claimNext() throws -> PersistentJob? {
         guard let data = try query("SELECT json FROM jobs WHERE json_extract(json, '$.state')='queued' ORDER BY CAST(json_extract(json, '$.priority') AS INTEGER) DESC, json_extract(json, '$.createdAt') ASC, rowid ASC LIMIT 1").first else { return nil }
         var job = try decoder.decode(PersistentJob.self, from: data)
-        job.state = .running; job.startedAt = Date(); job.error = nil; job.reelProgress = nil; try save(job); return job
+        job.state = .running; job.startedAt = Date(); job.error = nil; job.reelProgress = nil; job.progressUpdatedAt = nil
+        try save(job)
+        return job
     }
     public func recover() throws {
         for var job in try jobs() where job.state == .running { job.state = .queued; job.progress = 0; job.startedAt = nil; try save(job) }

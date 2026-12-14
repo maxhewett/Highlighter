@@ -127,17 +127,34 @@ public actor InstanceHub {
     }
 
     public func childLibraries() async throws -> [ChildRecordingPage] {
+        try await readChildren { link in
+            do { return try await self.childLibrary(link, before: nil) }
+            catch { return ChildRecordingPage(child: link.child, detail: error.localizedDescription) }
+        }
+    }
+
+    public func childTroubleshooting() async throws -> [ChildTroubleshooting] {
+        try await readChildren { link in
+            do {
+                let data = try await self.requestLibrary(link, path: "troubleshooting")
+                let status = try JSONCoding.decoder().decode(InstanceTroubleshooting.self, from: data)
+                return ChildTroubleshooting(child: link.child, status: status)
+            } catch {
+                let detail = (error as? ConnectionIssue)?.localizedDescription ?? "The child returned an unreadable report."
+                return ChildTroubleshooting(child: link.child, detail: detail)
+            }
+        }
+    }
+
+    private func readChildren<Value: Sendable>(_ read: @escaping @Sendable (Link) async -> Value) async throws -> [Value] {
         let settings = try preferences()
         guard settings.role == .parent else { return [] }
         let currentRevision = revision
-        let pages = await withTaskGroup(of: (Int, ChildRecordingPage).self) { group in
+        let pages = await withTaskGroup(of: (Int, Value).self) { group in
             for (index, link) in settings.links.enumerated() {
-                group.addTask {
-                    do { return (index, try await self.childLibrary(link, before: nil)) }
-                    catch { return (index, ChildRecordingPage(child: link.child, detail: error.localizedDescription)) }
-                }
+                group.addTask { (index, await read(link)) }
             }
-            var results: [(Int, ChildRecordingPage)] = []
+            var results: [(Int, Value)] = []
             for await result in group { results.append(result) }
             return results.sorted { $0.0 < $1.0 }.map(\.1)
         }
@@ -169,6 +186,22 @@ public actor InstanceHub {
         let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)/thumbnail")
         guard data.starts(with: [0xff, 0xd8, 0xff]) else { throw ConnectionIssue("The child returned an invalid recording thumbnail.") }
         return data
+    }
+
+    public func childRecordingDetail(_ id: UUID, recordingID: UUID) async throws -> SharedRecordingDetail {
+        let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)")
+        return try JSONCoding.decoder().decode(SharedRecordingDetail.self, from: data)
+    }
+
+    public func manageChildJob(_ id: UUID, recordingID: UUID, jobID: UUID, action: SharedJobAction) async throws {
+        _ = try await requestLibrary(childLink(id),
+            path: "recordings/\(recordingID.uuidString)/jobs/\(jobID.uuidString)/\(action.rawValue)", post: true)
+    }
+
+    public func childPlaybackRequest(_ id: UUID, recordingID: UUID, highlightID: UUID?) throws -> URLRequest {
+        let link = try childLink(id)
+        let media = highlightID.map { "highlights/\($0.uuidString)" } ?? "video"
+        return try link.request("library/recordings/\(recordingID.uuidString)/\(media)")
     }
 
     public func recheckChildRecording(_ id: UUID, recordingID: UUID) async throws -> RecordingRecheckResult {
@@ -207,6 +240,7 @@ public actor InstanceHub {
             case 401: throw ConnectionIssue("\(link.child.name) refused its share key. Check the saved key.")
             case 403: throw ConnectionIssue("\(link.child.name) refused the library request. Check its address and network access.")
             case 404: throw ConnectionIssue("The recording or library controls are unavailable on \(link.child.name). Check its app version.")
+            case 409: throw ConnectionIssue("The recording or job changed on \(link.child.name). Refresh its status and try again.")
             default: throw ConnectionIssue("\(link.child.name) returned HTTP \(response.statusCode) for the library request.")
             }
         } catch {

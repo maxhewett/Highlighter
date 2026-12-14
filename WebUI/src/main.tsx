@@ -14,6 +14,7 @@ import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
 import { DiagnosticsPanel } from './Diagnostics';
 import { LibraryView, RecordingViewer, initialFilters } from './LibraryView';
+import { TroubleshootingPanel } from './Troubleshooting';
 import type { Filters } from './LibraryView';
 import './tokens.css';
 import './styles.css';
@@ -150,7 +151,7 @@ function App() {
   const reels = featuredReels(library.jobs);
   const running = library.jobs.find(job => job.state === 'running');
   const queued = library.jobs.filter(job => job.state === 'queued').length;
-  const selected = library.recordings.find(item => item.id === (selectedID ?? (page.id === 'library' ? recordingID : null)));
+  const selected = library.recordings.find(item => item.id === (selectedID ?? (page.id === 'library' && !params.has('child') ? recordingID : null)));
   const watch = (recording: Recording) => setSelectedID(recording.id);
   const connection = error ? 'Disconnected' : online ? 'Live updates' : loaded ? 'Polling for updates' : 'Connecting';
 
@@ -171,7 +172,8 @@ function App() {
           {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}/>}
           {page.id === 'library' && <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
             openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending} refreshLocal={refresh}
-            canManage={canManage} includeChildren={status?.instanceRole === 'parent'}/>}
+            canManage={canManage} includeChildren={status?.instanceRole === 'parent'}
+            linkedChildID={params.get('child') ?? undefined} linkedRecordingID={recordingID ?? undefined}/>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             includeChildSources={status?.instanceRole === 'parent'}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
@@ -180,10 +182,12 @@ function App() {
             linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
           {page.id === 'activity' && <>
             {canManage && <nav className="activity-tabs" aria-label="Activity views">
-              <a className="secondary-button" href="#activity" aria-current={params.get('view') !== 'logs' ? 'page' : undefined}>Jobs</a>
+              <a className="secondary-button" href="#activity" aria-current={!params.get('view') ? 'page' : undefined}>Jobs</a>
               <a className="secondary-button" href="#activity?view=logs" aria-current={params.get('view') === 'logs' ? 'page' : undefined}>Logs</a>
+              <a className="secondary-button" href="#activity?view=troubleshoot" aria-current={params.get('view') === 'troubleshoot' ? 'page' : undefined}>Troubleshoot</a>
             </nav>}
             {canManage && params.get('view') === 'logs' ? <DiagnosticsPanel/> :
+              canManage && params.get('view') === 'troubleshoot' ? <TroubleshootingPanel/> :
               <ActivityView jobs={library.jobs} recordings={library.recordings} refresh={refresh} canManage={canManage}/>}
           </>}
           {page.id === 'folders' && <WatchFolders recordings={library.recordings} refreshLibrary={refresh} canManage={canManage}/>}

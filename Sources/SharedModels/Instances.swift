@@ -83,6 +83,22 @@ public struct SharedRecordingPage: Codable, Sendable {
     }
 }
 
+public struct SharedRecordingDetail: Codable, Sendable {
+    public let recording: SharedRecording
+    public let job: TroubleshootingJob?
+    public let highlightID: UUID?
+    public let logs: [DiagnosticEntry]
+
+    public init(recording: SharedRecording, job: TroubleshootingJob?, highlightID: UUID?, logs: [DiagnosticEntry]) {
+        self.recording = recording
+        self.job = job
+        self.highlightID = highlightID
+        self.logs = logs
+    }
+}
+
+public enum SharedJobAction: String, Codable, Sendable { case cancel, retry }
+
 public struct ChildRecordingPage: Codable, Sendable {
     public let child: InstanceChild
     public let page: SharedRecordingPage?

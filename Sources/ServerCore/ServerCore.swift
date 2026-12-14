@@ -1,4 +1,5 @@
 import Foundation
+import AsyncHTTPClient
 import Vapor
 import SharedModels
 import StorageEngine
@@ -48,6 +49,9 @@ extension SharedRecordingPage: @retroactive Content {}
 extension ChildRecordingPage: @retroactive Content {}
 extension RecordingRecheckDay: @retroactive Content {}
 extension RecordingRecheckResult: @retroactive Content {}
+extension SharedRecordingDetail: @retroactive Content {}
+extension InstanceTroubleshooting: @retroactive Content {}
+extension TroubleshootingReport: @retroactive Content {}
 extension DiagnosticEntry: @retroactive Content {}
 extension RecordingMatchSpan: @retroactive Content {}
 extension NetworkAccessOptions: @retroactive Content {}
@@ -325,6 +329,56 @@ private func streamExport(_ req: Request, outputs: ClipOutputs, id: UUID, size e
     return response
 }
 
+private func streamChildVideo(_ req: Request, upstream: URLRequest) async throws -> Response {
+    guard let url = upstream.url else { throw Abort(.badGateway, reason: "The child playback address is unavailable.") }
+    var outgoing = HTTPClientRequest(url: url.absoluteString)
+    if let authorization = upstream.value(forHTTPHeaderField: "Authorization") {
+        outgoing.headers.replaceOrAdd(name: .authorization, value: authorization)
+    }
+    for name in [HTTPHeaders.Name.range, .ifRange] {
+        if let value = req.headers.first(name: name) { outgoing.headers.replaceOrAdd(name: name, value: value) }
+    }
+    outgoing.headers.replaceOrAdd(name: .acceptEncoding, value: "identity")
+    let response: HTTPClientResponse
+    do { response = try await req.application.http.client.shared.execute(outgoing, timeout: .seconds(7_200)) }
+    catch {
+        try Task.checkCancellation()
+        throw Abort(.badGateway, reason: "The child did not respond to the playback request.")
+    }
+    var headers: HTTPHeaders = ["Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"]
+    for name in [HTTPHeaders.Name.acceptRanges, .contentRange, .eTag, .lastModified] {
+        if let value = response.headers.first(name: name) { headers.replaceOrAdd(name: name, value: value) }
+    }
+    switch response.status {
+    case .rangeNotSatisfiable: return Response(status: .rangeNotSatisfiable, headers: headers)
+    case .notFound: throw Abort(.notFound, reason: "This video is unavailable on the child. Check its Highlighter version and recording status.")
+    case .conflict: throw Abort(.conflict, reason: "The child could not open the recording. Check its file or watched folder.")
+    case .ok, .partialContent: break
+    default: throw Abort(.badGateway, reason: "The child refused playback (HTTP \(response.status.code)).")
+    }
+    let type = response.headers.first(name: .contentType)?.split(separator: ";").first?.lowercased()
+    guard let type, type.hasPrefix("video/") || type == "application/octet-stream" else {
+        throw Abort(.badGateway, reason: "The child returned a non-video response.")
+    }
+    headers.replaceOrAdd(name: .contentType, value: type)
+    let byteCount = response.headers.first(name: .contentLength).flatMap(Int.init)
+    if response.status == .partialContent, (byteCount ?? 0) <= 0 || headers.first(name: .contentRange) == nil {
+        throw Abort(.badGateway, reason: "The child returned an incomplete video range.")
+    }
+    let body = Response.Body(managedAsyncStream: { writer in
+        for try await chunk in response.body {
+            try await writer.writeBuffer(chunk)
+        }
+    }, count: byteCount.flatMap { $0 >= 0 ? $0 : nil } ?? -1)
+    return Response(status: response.status, headers: headers, body: body)
+}
+
+private func privateJSON<Value: Content>(_ value: Value) throws -> Response {
+    let response = Response(headers: ["Cache-Control": "private, no-store"])
+    try response.content.encode(value)
+    return response
+}
+
 private func highlightName(recording: Recording?, report: ReelReport) -> String {
     func component(_ label: String?, limit: Int) -> String? {
         guard let label else { return nil }
@@ -363,6 +417,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     app.http.server.configuration.hostname = phone.map { $0.settings.address == "auto" ? "0.0.0.0" : $0.settings.address } ?? c.host
     app.http.server.configuration.port = phone?.settings.port ?? c.port
     app.http.server.configuration.tlsConfiguration = phone?.tls
+    app.http.client.configuration = .init(redirectConfiguration: .disallow,
+                                         timeout: .init(connect: .seconds(8), read: .seconds(25)))
     app.routes.defaultMaxBodySize = "16kb"
     app.middleware.use(AccessMiddleware(phone: phone, store: store, instances: instances))
     app.middleware.use(FileMiddleware(publicDirectory: URL(fileURLWithPath: c.webRoot).standardizedFileURL.path))
@@ -611,15 +667,41 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         return try await instances.shareSession(window: DateInterval(start: Date(timeIntervalSince1970: start),
             end: Date(timeIntervalSince1970: end)), dateBasis: basis)
     }
-    share.get("reels", ":id") { req async throws -> Response in
-        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
-        let reelID = try id(req)
+    @Sendable func sharedHighlightVideo(_ req: Request, reelID: UUID, recordingID: UUID? = nil) async throws -> Response {
         guard let job = try await store.job(reelID), job.type == .highlightReel, job.state == .completed,
+              recordingID == nil || job.recordingID == recordingID,
               job.reelRemovedAt == nil, let export = try await store.publishedClip(reelID),
               let artifact = try await store.reel(reelID)?.artifact, artifact.fileSize == export.artifact.fileSize else {
             throw Abort(.notFound, reason: "The finished highlight is unavailable.")
         }
         return try await streamExport(req, outputs: outputs, id: reelID, size: artifact.fileSize, downloadName: "highlight")
+    }
+    share.get("reels", ":id") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await sharedHighlightVideo(req, reelID: id(req))
+    }
+    @Sendable func supportPaths() async throws -> [String] {
+        try await ingestor.folders().map(\.path) + [c.storagePath, NSHomeDirectory()]
+    }
+    @Sendable func localTroubleshooting() async throws -> InstanceTroubleshooting {
+        let jobs = try await store.jobs()
+        let workerJobID = await worker.activeJobID()
+        let pending = jobs.filter { $0.state == .queued }
+        let running = jobs.filter { $0.state == .running }
+        let failed = jobs.filter { $0.state == .failed }
+        let paths = try await supportPaths()
+        let logs = try await store.diagnostics(area: nil, reference: nil)
+        return try await InstanceTroubleshooting(role: instances.status().role, workerJobID: workerJobID,
+            queuedJobs: pending.count, recentJobs: (running + pending.prefix(8) + failed.prefix(8)).map {
+                TroubleshootingJob($0, hiding: paths)
+            }, folders: ingestor.status().prefix(32).map(TroubleshootingFolder.init),
+            logs: logs.prefix(20).map { $0.forSupport(hiding: paths) })
+    }
+    api.get("troubleshooting") { req async throws -> Response in
+        try requireManagementAccess(req)
+        async let local = localTroubleshooting()
+        async let children = instances.childTroubleshooting()
+        return try await privateJSON(TroubleshootingReport(local: local, children: children))
     }
     @Sendable func recheck(_ recordings: [Recording]) async throws -> RecordingRecheckResult {
         var result = RecordingRecheckResult()
@@ -654,9 +736,13 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let cursor = UUID(uuidString: text) else { throw Abort(.badRequest, reason: "Invalid recording cursor.") }
         return cursor
     }
-    @Sendable func childRecordingID(_ req: Request) throws -> UUID {
-        guard let value = req.parameters.get("recordingID"), let recordingID = UUID(uuidString: value) else { throw Abort(.badRequest) }
-        return recordingID
+    @Sendable func childRecordingID(_ req: Request, named parameter: String = "recordingID") throws -> UUID {
+        guard let value = req.parameters.get(parameter), let id = UUID(uuidString: value) else { throw Abort(.badRequest) }
+        return id
+    }
+    @Sendable func sharedJobAction(_ req: Request) throws -> SharedJobAction {
+        guard let raw = req.parameters.get("action"), let action = SharedJobAction(rawValue: raw) else { throw Abort(.notFound) }
+        return action
     }
     @Sendable func childError(_ error: any Error) -> Abort {
         switch error {
@@ -680,6 +766,34 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let before = try beforeRecording(req)
         do { return try await instances.childLibrary(child, before: before) }
         catch { throw childError(error) }
+    }
+    let childRecording = childLibrary.grouped(":id", "recordings", ":recordingID")
+    childRecording.get { req async throws -> Response in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        let recordingID = try childRecordingID(req)
+        do { return try await privateJSON(instances.childRecordingDetail(child, recordingID: recordingID)) }
+        catch { throw childError(error) }
+    }
+    childRecording.post("jobs", ":jobID", ":action") { req async throws -> HTTPStatus in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        let recordingID = try childRecordingID(req)
+        let jobID = try childRecordingID(req, named: "jobID")
+        let action = try sharedJobAction(req)
+        do {
+            try await instances.manageChildJob(child, recordingID: recordingID, jobID: jobID, action: action)
+            return .accepted
+        } catch { throw childError(error) }
+    }
+    @Sendable func pairedVideo(_ req: Request, highlightID: UUID? = nil) async throws -> Response {
+        try requireManagementAccess(req)
+        let upstream = try await instances.childPlaybackRequest(id(req), recordingID: childRecordingID(req), highlightID: highlightID)
+        return try await streamChildVideo(req, upstream: upstream)
+    }
+    childRecording.get("video") { req in try await pairedVideo(req) }
+    childRecording.get("highlights", ":highlightID") { req in
+        try await pairedVideo(req, highlightID: childRecordingID(req, named: "highlightID"))
     }
     childLibrary.post(":id", "scan") { req async throws -> HTTPStatus in
         try requireManagementAccess(req)
@@ -711,6 +825,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         catch { throw childError(error) }
     }
     let sharedLibrary = share.grouped("library")
+    sharedLibrary.get("troubleshooting") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await privateJSON(localTroubleshooting())
+    }
     sharedLibrary.get("recordings") { req async throws -> SharedRecordingPage in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
         return try await store.sharedRecordings(before: beforeRecording(req))
@@ -718,6 +836,35 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     sharedLibrary.get("recordings", ":id", "thumbnail") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
         return try await recordingThumbnail(req)
+    }
+    sharedLibrary.get("recordings", ":id") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        guard let detail = try await store.sharedRecordingDetail(id(req), hiding: supportPaths()) else { throw Abort(.notFound) }
+        return try privateJSON(detail)
+    }
+    sharedLibrary.get("recordings", ":id", "video") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        guard try await store.recording(id(req))?.state == .ready else { throw Abort(.notFound) }
+        return try await recordingVideo(req)
+    }
+    sharedLibrary.get("recordings", ":id", "highlights", ":highlightID") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await sharedHighlightVideo(req, reelID: childRecordingID(req, named: "highlightID"), recordingID: id(req))
+    }
+    sharedLibrary.post("recordings", ":id", "jobs", ":jobID", ":action") { req async throws -> HTTPStatus in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        let recordingID = try id(req)
+        let jobID = try childRecordingID(req, named: "jobID")
+        let action = try sharedJobAction(req)
+        guard let job = try await store.job(jobID), job.recordingID == recordingID, job.reelRemovedAt == nil,
+              job.type == .highlightReel || job.type == .mediaImport else { throw Abort(.notFound) }
+        do {
+            switch action {
+            case .cancel: try await worker.cancel(jobID)
+            case .retry: try await store.retry(jobID)
+            }
+            return .accepted
+        } catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
     }
     sharedLibrary.post("scan") { req async throws -> HTTPStatus in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
@@ -925,7 +1072,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     api.post("recordings", ":id", "favorite") { req async throws -> Recording in
         guard let value = req.query[Bool.self, at: "value"] else { throw Abort(.badRequest) }; return try await store.setFavorite(id(req), value: value)
     }
-    api.get("recordings", ":id", "stream") { req async throws -> Response in
+    @Sendable func recordingVideo(_ req: Request) async throws -> Response {
         guard let recording = try await store.recording(id(req)) else { throw Abort(.notFound) }
         let path: String
         do {
@@ -936,6 +1083,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let response = try await req.fileio.asyncStreamFile(at: path)
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
+    }
+    api.get("recordings", ":id", "stream") { req async throws -> Response in
+        try await recordingVideo(req)
     }
     @Sendable func recordingThumbnail(_ req: Request) async throws -> Response {
         guard let r = try await store.recording(id(req)), r.thumbnail else { throw Abort(.notFound) }

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowUpRight, Film, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Film, RotateCcw, X } from 'lucide-react';
 import { duration, request } from './api';
-import type { ChildRecordingPage, InstanceChild, RecordingRecheckResult, SharedRecording } from './api';
-import { CopyLogs } from './Diagnostics';
+import type { ChildRecordingPage, InstanceChild, RecordingRecheckResult, SharedRecording, SharedRecordingDetail } from './api';
+import { CopyLogs, DiagnosticList } from './Diagnostics';
+import { PeerJobStatus } from './Troubleshooting';
+import { VideoPlayer } from './VideoPlayer';
 
 const childPath = (id: string) => `instances/${encodeURIComponent(id)}`;
 
@@ -10,10 +12,17 @@ export function useConnectedLibrary(enabled: boolean) {
   const [peers, setPeers] = useState<ChildRecordingPage[]>([]);
   const [problem, setProblem] = useState('');
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const refresh = useCallback(async (signal?: AbortSignal, preserveOlder = false) => {
     try {
       const updated = await request<ChildRecordingPage[]>('instances/recordings', 'GET', undefined, signal);
-      setPeers(updated);
+      if (signal?.aborted) return;
+      setPeers(previous => updated.map(peer => {
+        const before = previous.find(entry => entry.child.id === peer.child.id)?.page;
+        if (!preserveOlder || !before || before.recordings.length <= 60 || !peer.page) return peer;
+        const ids = new Set(peer.page.recordings.map(recording => recording.id));
+        return {...peer, page: {recordings: [...peer.page.recordings, ...before.recordings.filter(recording => !ids.has(recording.id))],
+          next: before.next}};
+      }));
       setProblem('');
     } catch (error) {
       if (!signal?.aborted) setProblem(String(error));
@@ -26,6 +35,20 @@ export function useConnectedLibrary(enabled: boolean) {
     void refresh(abort.signal);
     return () => abort.abort();
   }, [enabled, refresh]);
+
+  const checking = enabled && peers.some(peer => peer.page?.recordings.slice(0, 60).some(
+    recording => recording.highlightState === 'queued' || recording.highlightState === 'running'));
+  useEffect(() => {
+    if (!checking) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      if (!document.hidden) await refresh(abort.signal, true);
+      if (!abort.signal.aborted) timer = setTimeout(() => void poll(), 10_000);
+    }
+    timer = setTimeout(() => void poll(), 10_000);
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [checking, refresh]);
 
   async function older(peer: ChildRecordingPage) {
     if (!peer.page?.next) return;
@@ -52,7 +75,14 @@ export function useConnectedLibrary(enabled: boolean) {
     }));
   }
 
-  return {peers: enabled ? peers : [], problem: enabled ? problem : '', refresh, older, queued};
+  const updateRecording = useCallback((childID: string, recording: SharedRecording) => {
+    setPeers(current => current.map(peer => {
+      if (peer.child.id !== childID || !peer.page) return peer;
+      return {...peer, page: {...peer.page, recordings: peer.page.recordings.map(row => row.id === recording.id ? recording : row)}};
+    }));
+  }, []);
+
+  return {peers: enabled ? peers : [], problem: enabled ? problem : '', refresh, older, queued, updateRecording};
 }
 
 function recheckSummary(result: RecordingRecheckResult) {
@@ -149,9 +179,9 @@ export function ChildRecordingCard({child, recording, canManage, onQueued}: {
     }
   }
 
-  const link = new URL('/#library?' + new URLSearchParams({recording: recording.id}), child.address);
+  const link = '#library?' + new URLSearchParams({child: child.id, recording: recording.id});
   return <article className="media-card">
-    <a className="recording-card-action" href={link.toString()} target="_blank" rel="noreferrer" aria-label={`Open ${recording.title} on ${child.name}`}>
+    <a className="recording-card-action" href={link} aria-label={`Open ${recording.title} from ${child.name}`}>
       <div className="thumbnail">
         {recording.thumbnail && !thumbnailUnavailable
           ? <img src={`/api/v1/${childPath(child.id)}/recordings/${encodeURIComponent(recording.id)}/thumbnail`}
@@ -162,7 +192,7 @@ export function ChildRecordingCard({child, recording, canManage, onQueued}: {
       </div>
       <div className="media-info">
         <strong className="media-title" title={recording.title}>{recording.title}</strong>
-        <span className="media-meta">{[highlight || new Date(recording.recordedAt).toLocaleDateString(), `Open on ${child.name}`].join(' · ')} <ArrowUpRight size={13}/></span>
+        <span className="media-meta">{highlight || new Date(recording.recordedAt).toLocaleDateString()}</span>
       </div>
     </a>
     {canManage && recording.canRecheck && <div className="library-child-actions">
@@ -172,4 +202,106 @@ export function ChildRecordingCard({child, recording, canManage, onQueued}: {
       {feedback && <small role="status">{feedback}</small>}
     </div>}
   </article>;
+}
+
+export function ChildRecordingViewer({child, id, initial, updateRecording, close}: {
+  child: InstanceChild; id: string; initial?: SharedRecording; close: () => void;
+  updateRecording: (childID: string, recording: SharedRecording) => void;
+}) {
+  const path = `${childPath(child.id)}/recordings/${encodeURIComponent(id)}`;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [detail, setDetail] = useState<SharedRecordingDetail>();
+  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [showLogs, setShowLogs] = useState(false);
+  const [media, setMedia] = useState<'original' | 'highlight'>('original');
+  const [generation, setGeneration] = useState(0);
+  const state = detail?.job?.state;
+  const active = state === 'running' || state === 'queued';
+
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const result = await request<SharedRecordingDetail>(path, 'GET', undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        setDetail(result);
+        setError('');
+        updateRecording(child.id, result.recording);
+        if (result.job?.state === 'queued' || result.job?.state === 'running') timer = setTimeout(() => void poll(), 4_000);
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(String(reason));
+      }
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [path, child.id, updateRecording, generation]);
+
+  async function act(action: 'cancel' | 'retry' | 'recheck') {
+    const job = detail?.job;
+    if (action !== 'recheck' && !job) return;
+    setBusy(true); setActionError('');
+    try {
+      if (action === 'recheck') {
+        const result = await request<RecordingRecheckResult>(path + '/recheck', 'POST');
+        if (!result.queued && !result.alreadyQueued) setActionError(recheckSummary(result));
+      } else {
+        await request(path + `/jobs/${encodeURIComponent(job!.id)}/${action}`, 'POST');
+      }
+    } catch (reason) {
+      setActionError(String(reason));
+    } finally {
+      setGeneration(value => value + 1);
+      setBusy(false);
+    }
+  }
+
+  const recording = detail?.recording ?? initial;
+  const showHighlight = media === 'highlight' && detail?.highlightID;
+  const source = showHighlight ? `/api/v1/${path}/highlights/${detail?.highlightID}` : `/api/v1/${path}/video`;
+  const job = detail?.job;
+  return <dialog ref={dialog} className="viewer peer-recording-viewer" aria-labelledby="peer-recording-title"
+    onCancel={event => {
+      event.preventDefault();
+      if (!event.currentTarget.querySelector("[data-expanded='true']")) close();
+    }}>
+    <header>
+      <div><h2 id="peer-recording-title">{recording?.title ?? 'Recording'}</h2><small>{child.name}</small></div>
+      <button className="icon-button" type="button" autoFocus onClick={close} aria-label="Close recording"><X size={20}/></button>
+    </header>
+    {detail && (recording?.state === 'ready' || showHighlight) && <>
+      {detail.highlightID && <div className="settings-actions peer-player-options">
+        <button className="secondary-button" type="button" aria-pressed={media === 'original'} onClick={() => setMedia('original')}>Original recording</button>
+        <button className="secondary-button" type="button" aria-pressed={media === 'highlight'} onClick={() => setMedia('highlight')}>Highlight</button>
+      </div>}
+      <VideoPlayer key={source} src={source} label={showHighlight ? 'Child highlight' : 'Child recording'}
+        poster={recording?.thumbnail ? `/api/v1/${path}/thumbnail` : undefined}/>
+    </>}
+    <section className="peer-recording-health" aria-label="Recording processing">
+      {error ? <p className="media-error" role="alert">{error}</p>
+        : !detail ? <p role="status">Reading recording status…</p>
+        : job ? <PeerJobStatus job={job}/> : <p>Ready for a highlight check.</p>}
+      <div className="settings-actions">
+        <button type="button" className="text-button" onClick={() => setGeneration(value => value + 1)}>Refresh status</button>
+        {detail && active && <button type="button" className="secondary-button" disabled={busy} onClick={() => void act('cancel')}>Cancel job</button>}
+        {detail && (state === 'failed' || state === 'cancelled') &&
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => void act('retry')}>Retry job</button>}
+        {detail && recording?.canRecheck && !active &&
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => void act('recheck')}>Recheck highlights</button>}
+        {detail && <button type="button" className="text-button" aria-expanded={showLogs} onClick={() => setShowLogs(value => !value)}>
+          {showLogs ? 'Hide job logs' : 'Show job logs'}</button>}
+        {detail && (detail.logs.length > 0 || job?.error) && <CopyLogs entries={detail.logs} reference={job?.id} message={job?.error}/>}
+      </div>
+      {showLogs && detail && <DiagnosticList entries={detail.logs}/>}
+      {actionError && <p role="alert" className="media-error">{actionError}</p>}
+    </section>
+  </dialog>;
 }
