@@ -182,7 +182,7 @@ export interface MontageReport {
    request: DailyMontageRequest;
    childSummaries?: {instanceID:string; name:string; availableHighlights:number; eligiblePlays:number}[];
    clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak;
-    activity?:ReelActivityCue[]; child?:{instanceID:string; name:string}; alternateAngle?:boolean;
+    activity?:ReelActivityCue[]; child?:{instanceID:string; name:string}; childRecording?:{instanceID:string; name:string}; alternateAngle?:boolean;
     playerCard?:{name:string; embarkID?:string}}[];
  };
  artifact: NonNullable<ReelReport['artifact']>;

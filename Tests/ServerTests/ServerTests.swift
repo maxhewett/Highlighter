@@ -1043,7 +1043,9 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     let capture = try Date.ISO8601FormatStyle().parse("2026-12-12T12:00:00Z")
     let post = try Date.ISO8601FormatStyle().parse("2026-12-13T08:00:00Z")
     // Synthetic media and synthetic HUD observations on two independent instances.
-    func finishSource(store: LibraryStore, storage: URL, player: String, targets: [(HUDCueKind, Double, String)]) async throws -> (Recording, UUID) {
+    func finishSource(store: LibraryStore, storage: URL, player: String, targets: [(HUDCueKind, Double, String)],
+                      publish: Bool = true) async throws -> (Recording, UUID) {
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         let original = storage.appendingPathComponent("synthetic-original.mp4")
         try await writeScheduledVideoFixture(original)
         try FileManager.default.setAttributes([.modificationDate: capture], ofItemAtPath: original.path)
@@ -1073,18 +1075,22 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
             if kind == .assist { cue.assistTarget = target } else { cue.eliminationTarget = target }
             return cue
         }
-        let name = PublishedClip.exportName(for: "fixture", jobID: job.id)
-        let export = storage.appendingPathComponent(name)
-        try FileManager.default.copyItem(at: original, to: export)
-        let digest = try MediaFingerprint.sha256(export)
-        let modified = try #require(export.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-        let artifact = ReelArtifact(duration: 2, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0, fileSize: Int64(size))
-        try await store.registerClip(.init(directory: storage.resolvingSymlinksInPath().path, filename: name,
-            fingerprint: digest, modified: modified.timeIntervalSince1970, artifact: artifact), jobID: job.id)
+        var artifact: ReelArtifact?
+        if publish {
+            let name = PublishedClip.exportName(for: "fixture", jobID: job.id)
+            let export = storage.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: original, to: export)
+            let digest = try MediaFingerprint.sha256(export)
+            let modified = try #require(export.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            let rendered = ReelArtifact(duration: 2, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0, fileSize: Int64(size))
+            try await store.registerClip(.init(directory: storage.resolvingSymlinksInPath().path, filename: name,
+                fingerprint: digest, modified: modified.timeIntervalSince1970, artifact: rendered), jobID: job.id)
+            artifact = rendered
+        }
         let segment = ReelSegment(start: 0, end: 2, cues: cues.map(\.id), activity: cues.map(ReelActivityCue.init))
         try await store.completeReel(ReelReport(jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
             detector: "synthetic", detectorVersion: 7, range: .init(start: 0, end: 2), decodedFrames: 0, sampledFrames: 0,
-            scanSeconds: 0, cues: cues, segments: [segment], artifact: artifact))
+            scanSeconds: 0, cues: cues, segments: publish ? [segment] : [], artifact: artifact))
         _ = try await store.linkMatch(.init(source: .finalsID, embarkID: player + "#0042", mode: "Ranked",
             startedAt: capture, endedAt: capture.addingTimeInterval(180), providerMatchID: "fixture-match",
             rounds: [.init(id: "fixture-round", startedAt: capture, endedAt: capture.addingTimeInterval(180))]), to: recording.id)
@@ -1218,7 +1224,7 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         #expect(angle.alternateAngle == true)
         let media = try #require(angle.child)
         let first = try await parentHub.stagedMedia(for: media, reelID: remoteJob, jobID: queued.reelID)
-        _ = try await childHub.rotateShareKey()
+        let replacementKey = try await childHub.rotateShareKey()
         let retry = try await parentHub.stagedMedia(for: media, reelID: remoteJob, jobID: queued.reelID)
         #expect(first == retry)
         let outputs = ClipOutputs(store: parentStore, storage: parent, webRoot: web)
@@ -1234,6 +1240,53 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         #expect(try await publisher.runLatestSession(now: post.addingTimeInterval(40)).id == queued.id)
         try await publisher.tick(now: post.addingTimeInterval(55))
         #expect(await fixture.count == 1)
+
+        let (raw, _) = try await finishSource(store: childStore, storage: child.appendingPathComponent("raw"),
+            player: "Charlie", targets: [(.assist, 1.35, "OPPONENTTWO")], publish: false)
+        _ = try await parentHub.saveChild(name: "Bob’s Mac", address: address, key: replacementKey)
+        let renderApp = try await Application.make(.testing)
+        var renderListening = false
+        do {
+            var parentConfig = ServerConfiguration()
+            parentConfig.storagePath = parent.path
+            parentConfig.webRoot = web.path
+            let liveWorker = JobWorker(store: parentStore) { _ in }
+            try configure(renderApp, configuration: parentConfig, store: parentStore,
+                          ingestor: FolderIngestor(store: parentStore, configuration: parentConfig),
+                          worker: liveWorker, sharedInstances: parentHub)
+            try await renderApp.asyncBoot()
+            try await renderApp.server.start(address: .hostname("127.0.0.1", port: 0))
+            renderListening = true
+            let port = try #require(renderApp.http.server.shared.localAddress?.port)
+            let localOrigin = try #require(URL(string: "http://127.0.0.1:\(port)"))
+            let rawRoute = "/api/v1/instances/\(connected.id)/recordings/\(raw.id)/video"
+            try await renderApp.testing().test(.GET, rawRoute + "?fingerprint=outdated",
+                headers: ["Host": "127.0.0.1:8797", "Range": "bytes=0-31"], afterResponse: {
+                    #expect($0.status == .conflict)
+                })
+            let request = DailyMontageRequest(day: "2026-12-12", timeZone: "UTC", dateBasis: .recorded,
+                transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 30)
+            let job = try await DailyMontagePipeline.enqueue(request, in: parentStore, instances: parentHub)
+            let plan = try #require(await parentStore.montagePlan(job.id))
+            #expect(plan.clips.map(\.recordingID) == [local.id, remote.id, raw.id])
+            let originalAngle = try #require(plan.clips.first { $0.childRecording != nil })
+            #expect(originalAngle.alternateAngle == true && originalAngle.playerCard?.name == "Charlie")
+            #expect(plan.childSummaries?.first?.availableHighlights == 1)
+            let renderer = DailyMontagePipeline(store: parentStore, outputs: outputs, instances: parentHub, localOrigin: localOrigin) {
+                URL(fileURLWithPath: $0.sourcePath)
+            }
+            try await JobWorker(store: parentStore) { try await renderer.process($0) }.tick()
+            let completed = try #require(await parentStore.job(job.id))
+            try #require(completed.state == .completed, "\(completed.error ?? "Missing result")")
+            #expect(try await parentStore.montage(job.id)?.plan.clips.count == 3)
+            await renderApp.server.shutdown()
+            renderListening = false
+            try await renderApp.asyncShutdown()
+        } catch {
+            if renderListening { await renderApp.server.shutdown() }
+            try await renderApp.asyncShutdown()
+            throw error
+        }
         await app.server.shutdown()
         listening = false
         try await app.asyncShutdown()

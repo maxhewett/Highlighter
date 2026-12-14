@@ -141,15 +141,18 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public let activity: [ReelActivityCue]?
     public let streak: ReelStreak?
     public let child: ChildMontageMedia?
+    public let childRecording: ChildMontageRecording?
     public var playerCard: MontagePlayerCard?
     public var angleCues: [MontageAngleCue]?
     public var alternateAngle: Bool?
+    public var contributorID: UUID? { child?.instanceID ?? childRecording?.instanceID }
     public var duration: Double { streak?.elapsed(at: end, from: start) ?? (end - start) }
 
     public init(recordingID: UUID, sourceFingerprint: String, sourceReelID: UUID, recordingTitle: String,
                 start: Double, end: Double, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
                 streak: ReelStreak? = nil, child: ChildMontageMedia? = nil, playerCard: MontagePlayerCard? = nil,
-                angleCues: [MontageAngleCue]? = nil, alternateAngle: Bool? = nil) {
+                angleCues: [MontageAngleCue]? = nil, alternateAngle: Bool? = nil,
+                childRecording: ChildMontageRecording? = nil) {
         self.recordingID = recordingID
         self.sourceFingerprint = sourceFingerprint
         self.sourceReelID = sourceReelID
@@ -160,6 +163,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
         self.activity = activity
         self.streak = streak
         self.child = child
+        self.childRecording = childRecording
         self.playerCard = playerCard
         self.angleCues = angleCues
         self.alternateAngle = alternateAngle

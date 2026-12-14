@@ -183,10 +183,47 @@ public struct SharedHighlight: Codable, Sendable {
 public struct SharedHighlightSession: Codable, Sendable {
     public let pending: Bool
     public let highlights: [SharedHighlight]
+    public let recordingAngles: [SharedRecordingAngles]?
 
-    public init(pending: Bool, highlights: [SharedHighlight]) {
+    public init(pending: Bool, highlights: [SharedHighlight], recordingAngles: [SharedRecordingAngles]? = nil) {
         self.pending = pending
         self.highlights = highlights
+        self.recordingAngles = recordingAngles
+    }
+}
+
+public struct SharedRecordingAngles: Codable, Sendable {
+    public let recordingID: UUID
+    public let recordingFingerprint: String
+    public let analysisID: UUID
+    public let title: String
+    public let range: ScanRange
+    public let duration: Double
+    public let playerCard: MontagePlayerCard
+    public let cues: [MontageAngleCue]
+
+    public init(recordingID: UUID, recordingFingerprint: String, analysisID: UUID, title: String, range: ScanRange,
+                duration: Double, playerCard: MontagePlayerCard, cues: [MontageAngleCue]) {
+        self.recordingID = recordingID
+        self.recordingFingerprint = recordingFingerprint
+        self.analysisID = analysisID
+        self.title = title
+        self.range = range
+        self.duration = duration
+        self.playerCard = playerCard
+        self.cues = cues
+    }
+}
+
+public struct ChildMontageRecording: Codable, Sendable, Equatable {
+    public let instanceID: UUID
+    public let name: String
+    public let duration: Double
+
+    public init(instanceID: UUID, name: String, duration: Double) {
+        self.instanceID = instanceID
+        self.name = name
+        self.duration = duration
     }
 }
 

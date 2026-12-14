@@ -9,6 +9,60 @@ import MediaIngestion
 import JobEngine
 import EventEngine
 import ClipEngine
+
+@Test func dailyReelUsesContributorTimeForSelection() throws {
+    // Synthetic reel candidates with local and paired events competing for the same time budget.
+    let origin = Date(timeIntervalSince1970: 0)
+    let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                     transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 90)
+    let child = ChildMontageMedia(instanceID: UUID(), name: "Child fixture", duration: 90, bytes: 1,
+                                  sha256: String(repeating: "a", count: 64))
+    let localID = UUID()
+    let childID = UUID()
+    func clip(id: UUID, start: Double, end: Double, kinds: [HUDCueKind], child: ChildMontageMedia? = nil) -> MontageClip {
+        MontageClip(recordingID: id, sourceFingerprint: id.uuidString, sourceReelID: id, recordingTitle: "Fixture",
+                    start: start, end: end, activity: kinds.enumerated().map {
+                        ReelActivityCue(time: start + Double($0.offset + 1), kind: $0.element)
+                    }, child: child)
+    }
+    let local = [clip(id: localID, start: 0, end: 64, kinds: Array(repeating: .elimination, count: 6)),
+                 clip(id: localID, start: 70, end: 89, kinds: [.elimination, .elimination])]
+    let remote = [clip(id: childID, start: 0, end: 12, kinds: [.elimination], child: child),
+                  clip(id: childID, start: 12, end: 35, kinds: [.elimination, .elimination, .teamWipe], child: child),
+                  clip(id: childID, start: 40, end: 59, kinds: [.cashoutSteal, .assist], child: child)]
+    let plan = DailyMontagePlanner.combine(.init(request: request, clips: local), localDates: [localID: origin],
+                                          remote: remote.map { ($0, origin.addingTimeInterval(1)) })
+    #expect(plan.clips.contains(remote[1]))
+    #expect(plan.clips.contains(remote[2]))
+    #expect(plan.clips.contains(local[1]))
+    #expect(plan.clips.reduce(0) { $0 + $1.duration } <= Double(request.maxSeconds))
+}
+
+@Test func dailyReelCanReplayTwoDifferentPlaysFromOneMatch() {
+    // Both original-recording angles are in the same fixture match and have no qualifying play of their own.
+    let origin = Date(timeIntervalSince1970: 0)
+    let match = "fixture-match"
+    let round = "fixture-round"
+    let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                     transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 60)
+    let primary = UUID()
+    let alternate = UUID()
+    func cue(_ time: Double, delayedBy delay: Double = 0, target: String) -> MontageAngleCue {
+        MontageAngleCue(matchID: match, roundID: round, captureTime: origin.addingTimeInterval(time + delay),
+                        time: time, target: target)
+    }
+    let plays = [cue(20, target: "OPPONENT1"), cue(40, target: "OPPONENT2")].map {
+        MontageClip(recordingID: primary, sourceFingerprint: "primary", sourceReelID: primary, recordingTitle: "Primary",
+                    start: $0.time - 4, end: $0.time + 4, playerCard: .init(name: "Alice"), angleCues: [$0])
+    }
+    let otherView = MontageClip(recordingID: alternate, sourceFingerprint: "alternate", sourceReelID: alternate,
+        recordingTitle: "Other view", start: 0, end: 60, playerCard: .init(name: "Bob"),
+        angleCues: [cue(20, delayedBy: 0.5, target: "OPPONENT1"), cue(40, delayedBy: 0.2, target: "OPPONENT2")])
+    let plan = DailyMontagePlanner.combine(.init(request: request, clips: plays), localDates: [primary: origin],
+                                          remote: [], angles: [otherView])
+    #expect(plan.clips.map(\.recordingID) == [primary, alternate, primary, alternate])
+    #expect(plan.clips.filter { $0.alternateAngle == true }.map(\.start) == [17.5, 37.5])
+}
 import GamePluginKit
 
 @Test func discordScheduleUsesPreviousLocalDayAndDoesNotBackdateActivation() throws {

@@ -198,10 +198,12 @@ public actor InstanceHub {
             path: "recordings/\(recordingID.uuidString)/jobs/\(jobID.uuidString)/\(action.rawValue)", post: true)
     }
 
-    public func childPlaybackRequest(_ id: UUID, recordingID: UUID, highlightID: UUID?) throws -> URLRequest {
+    public func childPlaybackRequest(_ id: UUID, recordingID: UUID, highlightID: UUID?,
+                                     fingerprint: String? = nil) throws -> URLRequest {
         let link = try childLink(id)
         let media = highlightID.map { "highlights/\($0.uuidString)" } ?? "video"
-        return try link.request("library/recordings/\(recordingID.uuidString)/\(media)")
+        let revision = fingerprint.map { [URLQueryItem(name: "fingerprint", value: $0)] } ?? []
+        return try link.request("library/recordings/\(recordingID.uuidString)/\(media)", query: revision)
     }
 
     public func recheckChildRecording(_ id: UUID, recordingID: UUID) async throws -> RecordingRecheckResult {
@@ -261,19 +263,46 @@ public actor InstanceHub {
         try await deliver()
     }
 
-    public func shareSession(window: DateInterval, dateBasis: MontageDateBasis) async throws -> SharedHighlightSession {
+    public func shareSession(window: DateInterval, dateBasis: MontageDateBasis,
+                             includeAngles: Bool = false) async throws -> SharedHighlightSession {
         if try await store.sessionProcessingPending(in: window, dateBasis: dateBasis) {
             return SharedHighlightSession(pending: true, highlights: [])
         }
         let sources = try await store.montageSources(in: window, dateBasis: dateBasis, publishedOnly: true)
+        var timelines: [UUID: [RecordingMatchSpan]] = [:]
         var highlights: [SharedHighlight] = []
         for source in sources.prefix(64) {
             guard let export = try await store.publishedClip(source.report.jobID) else { continue }
             let timeline = (try? await matchTimeline(recording: source.recording, cues: source.report.cues)) ?? []
+            timelines[source.report.jobID] = timeline
             guard let highlight = Self.sharedHighlight(source, export: export, timeline: timeline) else { continue }
             highlights.append(highlight)
         }
-        return SharedHighlightSession(pending: false, highlights: highlights)
+        var angles: [SharedRecordingAngles] = []
+        if includeAngles {
+            for source in try await store.montageAngleSources(in: window, dateBasis: dateBasis) {
+                if let recording = try await recordingAngles(source, timeline: timelines[source.report.jobID]) {
+                    angles.append(recording)
+                }
+            }
+        }
+        return SharedHighlightSession(pending: false, highlights: highlights, recordingAngles: includeAngles ? angles : nil)
+    }
+
+    func recordingAngles(_ source: MontageSource, timeline: [RecordingMatchSpan]? = nil) async throws -> SharedRecordingAngles? {
+        guard let duration = source.recording.metadata?.duration,
+              let range = try? source.report.range.validated(for: duration) else { return nil }
+        let spans: [RecordingMatchSpan]
+        if let timeline { spans = timeline }
+        else { spans = (try? await matchTimeline(recording: source.recording, cues: source.report.cues)) ?? [] }
+        try Task.checkCancellation()
+        let anchors = Self.angleCues(source.report.cues, range: range, timeline: spans, limit: 48)
+        guard let anchor = anchors.first,
+              let card = Self.playerCard(source, caption: nil, range: .init(start: anchor.time, end: anchor.time + 0.01),
+                                         timeline: spans) else { return nil }
+        return SharedRecordingAngles(recordingID: source.recording.id, recordingFingerprint: source.recording.fingerprint,
+            analysisID: source.report.jobID, title: String(source.recording.displayTitle.prefix(160)), range: range,
+            duration: duration, playerCard: card, cues: anchors)
     }
 
     private static func sharedHighlight(_ source: MontageSource, export: PublishedClip,
@@ -354,7 +383,7 @@ public actor InstanceHub {
         return MontagePlayerCard(name: name, embarkID: id, rank: rank, matchRank: matchRank)
     }
 
-    static func angleCues(_ cues: [HUDCue], range: ScanRange, timeline: [RecordingMatchSpan],
+    static func angleCues(_ cues: [HUDCue], range: ScanRange, timeline: [RecordingMatchSpan], limit: Int = 8,
                           mapTime: (Double) -> Double = { $0 }) -> [MontageAngleCue] {
         guard !timeline.isEmpty else { return [] }
         let evidence = cues.compactMap { cue -> MontageAngleCue? in
@@ -373,32 +402,74 @@ public actor InstanceHub {
             return MontageAngleCue(matchID: span.id, roundID: rounds.count == 1 ? rounds[0].id : nil, captureTime: absolute,
                                    time: mapTime(cue.firstSeen), target: target)
         }
-        return Array(evidence.prefix(8))
+        return Array(evidence.prefix(limit))
     }
 
     public func childClips(request: DailyMontageRequest, window: DateInterval, selection: HighlightSelection,
-                           localFingerprints: Set<String>) async throws -> (clips: [(clip: MontageClip, date: Date)], summaries: [MontageChildSummary]) {
+                           localFingerprints: Set<String>) async throws
+        -> (clips: [(clip: MontageClip, date: Date)], angles: [MontageClip], summaries: [MontageChildSummary]) {
         let settings = try preferences()
-        guard settings.role == .parent, request.includeChildren != false else { return ([], []) }
+        guard settings.role == .parent, request.includeChildren != false else { return ([], [], []) }
         let currentRevision = revision
         var fingerprints = localFingerprints
         var clips: [(MontageClip, Date)] = []
+        var angles: [MontageClip] = []
         var summaries: [MontageChildSummary] = []
+        let players = Set(request.players ?? [])
         for link in settings.links {
-            let response = try await readSession(from: link, window: window, dateBasis: request.dateBasis)
+            let response = try await readSession(from: link, window: window, dateBasis: request.dateBasis, includeAngles: true)
             guard !response.pending else { throw ConnectionIssue("Waiting for \(link.child.name) to finish analyzing this session’s recordings.") }
             let previousCount = clips.count
             for highlight in response.highlights {
-                let picks = Self.candidates(highlight, from: link.child, players: Set(request.players ?? []), selection: selection)
+                let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection)
                 if !picks.isEmpty, fingerprints.insert(highlight.recordingFingerprint).inserted {
                     clips += picks.map { ($0, highlight.recordedAt) }
                 }
+            }
+            for recording in (response.recordingAngles ?? []).prefix(64)
+                where !localFingerprints.contains(recording.recordingFingerprint) {
+                let child = ChildMontageRecording(instanceID: link.child.id, name: link.child.name, duration: recording.duration)
+                if let clip = Self.angleSource(recording, child: child, players: players) { angles.append(clip) }
             }
             summaries.append(.init(instanceID: link.child.id, name: link.child.name, availableHighlights: response.highlights.count,
                                    eligiblePlays: clips.count - previousCount))
         }
         guard currentRevision == revision else { throw ConnectionIssue("Instance settings changed. Try building the reel again.") }
-        return (clips, summaries)
+        return (clips, angles, summaries)
+    }
+
+    static func angleSource(_ recording: SharedRecordingAngles, child: ChildMontageRecording? = nil,
+                            players: Set<String>) -> MontageClip? {
+        guard !recording.recordingFingerprint.isEmpty, recording.recordingFingerprint.utf8.count <= 128,
+              let range = try? recording.range.validated(for: recording.duration),
+              let card = validatedPlayerCard(recording.playerCard),
+              let player = WatchRoster.handle(card.name), players.isEmpty || players.contains(player) else { return nil }
+        let cues = validAngleCues(recording.cues.prefix(48), within: range)
+        guard !cues.isEmpty else { return nil }
+        return MontageClip(recordingID: recording.recordingID, sourceFingerprint: recording.recordingFingerprint,
+            sourceReelID: recording.analysisID, recordingTitle: String(recording.title.prefix(160)),
+            start: range.start, end: range.end, playerCard: card, angleCues: cues, childRecording: child)
+    }
+
+    private static func validAngleCues(_ cues: ArraySlice<MontageAngleCue>, within range: ScanRange) -> [MontageAngleCue] {
+        cues.filter {
+            $0.time >= range.start && $0.time < range.end && (3...80).contains($0.target.utf8.count) &&
+                (1...128).contains($0.matchID.utf8.count) && ($0.roundID?.utf8.count ?? 0) <= 128
+        }
+    }
+
+    private static func validatedPlayerCard(_ card: MontagePlayerCard) -> MontagePlayerCard? {
+        guard let handle = WatchRoster.handle(card.name) else { return nil }
+        let id = card.embarkID.flatMap { try? MatchSnapshot.validatedEmbarkID($0) }
+            .flatMap { WatchRoster.handle($0) == handle ? $0 : nil }
+        let profile = card.rank.flatMap { try? $0.validated() }.flatMap { snapshot in
+            WatchRoster.handle(snapshot.hudName) == handle && WatchRoster.handle(snapshot.embarkID) == handle ? snapshot : nil
+        }
+        let matchRank = card.matchRank.flatMap { rank in
+            rank.embarkID == id && (rank.scoreAtStart.map { (0...999_999_999).contains($0) } ?? true) &&
+                (rank.delta.map { (-999_999_999...999_999_999).contains($0) } ?? true) ? rank : nil
+        }
+        return MontagePlayerCard(name: card.name, embarkID: id, rank: profile, matchRank: matchRank)
     }
 
     private static func candidates(_ highlight: SharedHighlight, from child: InstanceChild,
@@ -420,34 +491,21 @@ public actor InstanceHub {
             }
             guard !events.isEmpty else { return nil }
             let title = String(highlight.title.prefix(160))
-            let card = play.playerCard.flatMap { card -> MontagePlayerCard? in
-                guard let handle = WatchRoster.handle(card.name) else { return nil }
-                let id = card.embarkID.flatMap { try? MatchSnapshot.validatedEmbarkID($0) }
-                    .flatMap { WatchRoster.handle($0) == handle ? $0 : nil }
-                let profile = card.rank.flatMap { try? $0.validated() }.flatMap { snapshot in
-                    WatchRoster.handle(snapshot.hudName) == handle && WatchRoster.handle(snapshot.embarkID) == handle ? snapshot : nil
-                }
-                let matchRank = card.matchRank.flatMap { rank in
-                    rank.embarkID == id && (rank.scoreAtStart.map { (0...999_999_999).contains($0) } ?? true) &&
-                        (rank.delta.map { (-999_999_999...999_999_999).contains($0) } ?? true) ? rank : nil
-                }
-                return MontagePlayerCard(name: card.name, embarkID: id, rank: profile, matchRank: matchRank)
-            }
-            let angles = play.angleCues?.prefix(8).filter {
-                $0.time >= play.start && $0.time < play.end && (3...80).contains($0.target.utf8.count)
-            }
+            let card = play.playerCard.flatMap(validatedPlayerCard)
+            let angles = play.angleCues.map { validAngleCues($0.prefix(8), within: .init(start: play.start, end: play.end)) }
             return MontageClip(recordingID: highlight.recordingID, sourceFingerprint: highlight.recordingFingerprint,
                                sourceReelID: highlight.reelID, recordingTitle: title, start: play.start, end: play.end,
                                activity: events, child: media, playerCard: card, angleCues: angles)
         }
     }
 
-    private func readSession(from link: Link, window: DateInterval, dateBasis: MontageDateBasis) async throws -> SharedHighlightSession {
+    private func readSession(from link: Link, window: DateInterval, dateBasis: MontageDateBasis,
+                             includeAngles: Bool = false) async throws -> SharedHighlightSession {
         let request = try link.request("session", query: [
             URLQueryItem(name: "start", value: String(window.start.timeIntervalSince1970)),
             URLQueryItem(name: "end", value: String(window.end.timeIntervalSince1970)),
             URLQueryItem(name: "dateBasis", value: dateBasis.rawValue),
-        ])
+        ] + (includeAngles ? [URLQueryItem(name: "angles", value: "true")] : []))
         do {
             let (data, response) = try await fetch(request)
             if response.statusCode == 401 || response.statusCode == 403 {

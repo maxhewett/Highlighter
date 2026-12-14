@@ -337,3 +337,7 @@ The first live update requires a Developer ID Application certificate and notari
 Run only one build/test command at a time using `python3 Scripts/xcode.py`. The wrapper locks concurrent wrapper invocations, uses one shared DerivedData directory and limits Xcode to two jobs. Project schemes disable parallel independent target builds. Stop media work before compiling. Initial concurrent builds caused excessive memory pressure; an earlier build also failed when the startup volume ran out of disk space. The subsequent sequential builds and tests reported above completed successfully.
 
 Runtime JSON reports in ignored var/ contain local measurements and library state. Source transfer archives intentionally omit those reports, media, configuration, node_modules and build caches.
+
+## Contributor balance and original recording angles
+
+The Server suite uses synthetic cues to verify that a child’s stronger plays survive a tight reel budget alongside local clips. A paired server test renders a daily reel with a child’s exported highlight and an alternate angle from a different child recording that produced no export. Both angles use evidence from the same match. The test exercises the actual HTTP video route and rejects a stale recording fingerprint. Confirmation against live gameplay still depends on usable match timing and recognized opponent names from each camera.

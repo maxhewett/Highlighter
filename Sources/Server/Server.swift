@@ -68,8 +68,12 @@ import ServerCore
                                           previews: storage.appendingPathComponent("reel-scan-previews"), theme: theme,
                                           finalsLookup: finalsLookup, finalsRoster: { try await discord.finalsRoster() },
                                           video: video, validateSource: validateSource)
-        let montages = DailyMontagePipeline(store: store, outputs: outputs,
-                                            theme: theme, instances: instances, validateSource: validateSource)
+        var localOrigin = URLComponents()
+        localOrigin.scheme = "http"
+        localOrigin.host = c.host == "::1" ? "[::1]" : c.host
+        localOrigin.port = c.port
+        let montages = DailyMontagePipeline(store: store, outputs: outputs, theme: theme, instances: instances,
+                                            localOrigin: localOrigin.url, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
             do {
                 switch job.type {

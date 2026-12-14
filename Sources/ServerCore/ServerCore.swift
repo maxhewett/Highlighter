@@ -665,7 +665,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             throw Abort(.badRequest, reason: "Supply a valid session window and date basis.")
         }
         return try await instances.shareSession(window: DateInterval(start: Date(timeIntervalSince1970: start),
-            end: Date(timeIntervalSince1970: end)), dateBasis: basis)
+            end: Date(timeIntervalSince1970: end)), dateBasis: basis, includeAngles: req.query[Bool.self, at: "angles"] == true)
     }
     @Sendable func sharedHighlightVideo(_ req: Request, reelID: UUID, recordingID: UUID? = nil) async throws -> Response {
         guard let job = try await store.job(reelID), job.type == .highlightReel, job.state == .completed,
@@ -788,7 +788,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     @Sendable func pairedVideo(_ req: Request, highlightID: UUID? = nil) async throws -> Response {
         try requireManagementAccess(req)
-        let upstream = try await instances.childPlaybackRequest(id(req), recordingID: childRecordingID(req), highlightID: highlightID)
+        let fingerprint = req.query[String.self, at: "fingerprint"]
+        if let fingerprint, !(1...128).contains(fingerprint.utf8.count) { throw Abort(.badRequest) }
+        let upstream = try await instances.childPlaybackRequest(id(req), recordingID: childRecordingID(req), highlightID: highlightID,
+                                                                fingerprint: fingerprint)
         return try await streamChildVideo(req, upstream: upstream)
     }
     childRecording.get("video") { req in try await pairedVideo(req) }
@@ -844,8 +847,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     sharedLibrary.get("recordings", ":id", "video") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
-        guard try await store.recording(id(req))?.state == .ready else { throw Abort(.notFound) }
-        return try await recordingVideo(req)
+        return try await recordingVideo(req, shared: true)
     }
     sharedLibrary.get("recordings", ":id", "highlights", ":highlightID") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
@@ -1072,8 +1074,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     api.post("recordings", ":id", "favorite") { req async throws -> Recording in
         guard let value = req.query[Bool.self, at: "value"] else { throw Abort(.badRequest) }; return try await store.setFavorite(id(req), value: value)
     }
-    @Sendable func recordingVideo(_ req: Request) async throws -> Response {
+    @Sendable func recordingVideo(_ req: Request, shared: Bool = false) async throws -> Response {
         guard let recording = try await store.recording(id(req)) else { throw Abort(.notFound) }
+        if shared {
+            guard recording.state == .ready else { throw Abort(.notFound) }
+            if let expected = req.query[String.self, at: "fingerprint"], expected != recording.fingerprint {
+                throw Abort(.conflict, reason: "The paired recording changed after the reel was planned.")
+            }
+        }
         let path: String
         do {
             path = try await MediaPaths.authorized(recording, folders: ingestor.folders()).path

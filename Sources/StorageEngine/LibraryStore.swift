@@ -968,6 +968,13 @@ public actor LibraryStore {
         }
     }
 
+    public func montageAngleSources(in window: DateInterval, dateBasis: MontageDateBasis) throws -> [MontageSource] {
+        try sessionRecordings(in: window, dateBasis: dateBasis).prefix(64).compactMap { recording in
+            guard recording.state == .ready, let report = try latestRecordingAnalysis(recording) else { return nil }
+            return MontageSource(recording: recording, report: report)
+        }
+    }
+
     public func enqueueMontage(_ plan: DailyMontagePlan) throws -> PersistentJob {
         try enqueueMontage(plan, schedule: nil)
     }

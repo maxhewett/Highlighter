@@ -204,11 +204,12 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
   const {request: options, clips} = report.plan;
   const withActivity = clips.map(clip => ({
     ...clip,
+    contributor: clip.child ?? clip.childRecording,
     activity: clip.activity ?? (clip.caption ? [{time: clip.caption.timestamp, kind: clip.caption.kind}] : []),
   }));
   const edited = playbackTimeline(withActivity, options.title ? 1.25 : 0, options.transition === 'cut' ? 0 : options.transitionSeconds);
   const {artifact} = report;
-  const sources = new Map(clips.map(clip => [(clip.child?.instanceID ?? 'local') + '/' + clip.recordingID, clip]));
+  const sources = new Map(withActivity.map(clip => [(clip.contributor?.instanceID ?? 'local') + '/' + clip.recordingID, clip]));
   const finalsCredit = options.cueOverlays !== false && clips.some(({caption}) =>
     caption?.rankedPlayer?.source === 'finalsID' || caption?.matchRank || caption?.rankedElimination);
 
@@ -221,9 +222,14 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
   return <div className="reels-playback">
     {Boolean(report.plan.childSummaries?.length) && <ul className="reels-child-summary" aria-label="Child highlights">
       {report.plan.childSummaries?.map(child => {
-        const used = clips.filter(clip => clip.child?.instanceID === child.instanceID).length;
+        const included = withActivity.filter(clip => clip.contributor?.instanceID === child.instanceID);
+        const angles = included.filter(clip => clip.alternateAngle).length;
+        const plays = included.length - angles;
         const basis = options.dateBasis === 'recorded' ? 'recording' : 'import';
-        const outcome = used ? used + (used === 1 ? ' play included' : ' plays included')
+        const outcome = included.length ? [
+          plays ? plays + (plays === 1 ? ' play' : ' plays') : '',
+          angles ? angles + (angles === 1 ? ' alternate angle' : ' alternate angles') : '',
+        ].filter(Boolean).join(' · ')
           : child.availableHighlights === 0 ? 'No finished highlights in the selected ' + basis + ' dates'
           : child.eligiblePlays === 0 ? 'No available plays matched the reel settings'
           : 'No eligible plays selected within the reel length';
@@ -236,11 +242,11 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
         event.currentTarget.currentTime = pending.current;
         pending.current = null;
       }}/>
-    <PlaybackDetails chapters={clips.map((clip, index) => ({
+    <PlaybackDetails chapters={withActivity.map((clip, index) => ({
       id: index, time: duration(edited.starts[index]), jump: () => jump(edited.starts[index]),
-      title: clip.alternateAngle ? 'Alternate angle · ' + (clip.playerCard?.name ?? clip.child?.name ?? clip.recordingTitle)
-        : (clip.child ? (clip.playerCard?.name ?? clip.child.name) + ' · ' : '') +
-          playbackTitle(index, clip.caption, clip.streak, withActivity[index].activity[0]?.kind),
+      title: clip.alternateAngle ? 'Alternate angle · ' + (clip.playerCard?.name ?? clip.contributor?.name ?? clip.recordingTitle)
+        : (clip.contributor ? (clip.playerCard?.name ?? clip.contributor.name) + ' · ' : '') +
+          playbackTitle(index, clip.caption, clip.streak, clip.activity[0]?.kind),
     }))} actions={<a href={montageURL(report.jobID, true)} aria-label="Download MP4"><Download size={15}/> Download</a>}
     details={<>
       <dl className="playback-facts">
@@ -250,8 +256,8 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
       {finalsCredit && <p>Rank data from <a href="https://finals.id/" target="_blank" rel="noreferrer">Finals.ID</a>.</p>}
       {sources.size > 0 && <div className="playback-sources">
         <strong>{sources.size === 1 ? 'Source recording' : 'Source recordings'}</strong>
-        <ul>{Array.from(sources, ([key, clip]) => <li key={key}>{clip.child
-          ? clip.child.name + ' · ' + clip.recordingTitle
+        <ul>{Array.from(sources, ([key, clip]) => <li key={key}>{clip.contributor
+          ? clip.contributor.name + ' · ' + clip.recordingTitle
           : <a href={'#highlights?recording=' + encodeURIComponent(clip.recordingID)}>{clip.recordingTitle}</a>}</li>)}</ul>
       </div>}
       {reuse && <div className="playback-detail-actions">

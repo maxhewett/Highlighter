@@ -140,6 +140,7 @@
 - [ ] U04 Investigate synchronized multi-perspective edits.
 - [x] U04a Combine finished highlights from child instances for one parent’s scheduled or manual session delivery.
 - [x] U04b Align visible finals.id matches and round windows with the recording clock and first-person HUD activity.
+- [x] U04c Balance the session reel by contributor and include verified alternate angles from recordings that produced no export.
 - [x] U05 Persist recent operational diagnostics and copy contextual logs from errors in the WebUI.
 
 Checkboxes mean implementation and relevant verification completed; partial work remains unchecked. See Verification.md for evidence and limits.

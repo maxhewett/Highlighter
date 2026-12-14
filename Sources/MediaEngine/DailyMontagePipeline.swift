@@ -9,14 +9,17 @@ public struct DailyMontagePipeline: Sendable {
     private let outputs: ClipOutputs
     private let theme: ReelTheme
     private let instances: InstanceHub?
+    private let localOrigin: URL?
     private let validateSource: @Sendable (Recording) async throws -> URL
 
     public init(store: LibraryStore, outputs: ClipOutputs, theme: ReelTheme = .init(), instances: InstanceHub? = nil,
+                localOrigin: URL? = nil,
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
         self.outputs = outputs
         self.theme = theme
         self.instances = instances
+        self.localOrigin = localOrigin
         self.validateSource = validateSource
     }
 
@@ -58,8 +61,19 @@ public struct DailyMontagePipeline: Sendable {
         guard let instances else { return local }
         let remote = try await instances.childClips(request: request, window: window, selection: selection,
                                                     localFingerprints: Set(local.clips.map(\.sourceFingerprint)))
+        var angles = remote.angles
+        if role == .parent, request.includeChildren != false, !remote.summaries.isEmpty {
+            let players = Set(request.players ?? [])
+            for source in try await store.montageAngleSources(in: window, dateBasis: request.dateBasis) {
+                // The accepted-play report may differ from the latest analysis for this recording.
+                let timeline = sourceByID[source.recording.id]?.report.jobID == source.report.jobID
+                    ? timelines[source.recording.id] : nil
+                if let recording = try await instances.recordingAngles(source, timeline: timeline),
+                   let clip = InstanceHub.angleSource(recording, players: players) { angles.append(clip) }
+            }
+        }
         let dates = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0.recording.recordedAt) })
-        let combined = DailyMontagePlanner.combine(local, localDates: dates, remote: remote.clips)
+        let combined = DailyMontagePlanner.combine(local, localDates: dates, remote: remote.clips, angles: angles)
         return DailyMontagePlan(request: combined.request, clips: combined.clips, presentation: combined.presentation,
                                 childSummaries: remote.summaries.isEmpty ? nil : remote.summaries)
     }
@@ -80,6 +94,20 @@ public struct DailyMontagePipeline: Sendable {
         var inputs: [MontageInput] = []
         for clip in plan.clips {
             try Task.checkCancellation()
+            if let media = clip.childRecording {
+                guard clip.alternateAngle == true, clip.duration <= 6.001, let localOrigin,
+                      let range = try? ScanRange(start: clip.start, end: clip.end).validated(for: media.duration) else {
+                    throw PlatformError.media("The alternate recording range is unavailable.")
+                }
+                var url = URLComponents()
+                url.path = "/api/v1/instances/\(media.instanceID.uuidString)/recordings/\(clip.recordingID.uuidString)/video"
+                url.queryItems = [.init(name: "fingerprint", value: clip.sourceFingerprint)]
+                guard let original = url.url(relativeTo: localOrigin)?.absoluteURL else {
+                    throw PlatformError.media("The paired recording playback address is unavailable.")
+                }
+                inputs.append(MontageInput(source: original, range: range, playerCard: clip.playerCard, alternateAngle: true))
+                continue
+            }
             if let media = clip.child {
                 guard let instances else { throw PlatformError.media("This reel needs a connected child instance.") }
                 if downloads[media.sha256] == nil {
