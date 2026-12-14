@@ -61,7 +61,9 @@ import ServerCore
             artwork: webRoot.appendingPathComponent("reel-theme/stinger.jpg"),
             logo: storage.appendingPathComponent("branding/logo.png"),
             wordmark: webRoot.appendingPathComponent("brand/wordmark.png"),
-            glyph: webRoot.appendingPathComponent("brand/glyph.png")
+            glyph: webRoot.appendingPathComponent("brand/glyph.png"),
+            embarkArtwork: webRoot.appendingPathComponent("embark"),
+            thumbnails: storage.appendingPathComponent("thumbnails")
         )
         let highlights = HighlightPipeline(store: store, outputs: outputs,
                                           posters: storage.appendingPathComponent("reel-posters"),

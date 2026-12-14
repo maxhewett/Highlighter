@@ -451,14 +451,20 @@ public actor InstanceHub {
             let players = Set((evidence.compactMap(\.player) + [segment.caption?.player].compactMap { $0 }).compactMap(WatchRoster.handle))
             if end - start >= 1, !markers.isEmpty {
                 let card = playerCard(source, caption: segment.caption, range: range, timeline: timeline)
-                let angles = angleCues(source.report.cues, range: range, timeline: timeline, mapTime: displayTime).filter { $0.time < end }
-                let pending = angles.isEmpty ? source.report.cues.lazy.filter {
+                // An exported fast-forward breaks the one-to-one mapping from its play time to the recording clock.
+                let continuous = segment.streak?.fastForwards.contains { $0.start < range.end && $0.end > range.start } != true
+                let angles = continuous ? angleCues(source.report.cues, range: range, timeline: timeline,
+                                                    mapTime: displayTime).filter { $0.time < end } : []
+                let pending = continuous && angles.isEmpty ? source.report.cues.lazy.filter {
                     $0.firstSeen >= range.start && $0.firstSeen < range.end
                 }.compactMap { RecordingAngleObservation(cue: $0, displayTime: displayTime($0.firstSeen)) }.prefix(16).map { $0 } : []
+                let arena = ReelArena.at(segment.caption?.timestamp ?? (range.start + range.end) / 2, in: timeline,
+                                         fallbackMode: source.recording.gameMode)
                 plays.append(SharedHighlightPlay(start: start, end: end, players: players.sorted(), activity: Array(markers.prefix(60)),
                     playerCard: card, angleCues: angles.isEmpty ? nil : angles,
                     angleObservations: pending.isEmpty ? nil : pending,
-                    capturedAt: timeline.first?.captureStart.addingTimeInterval(range.start)))
+                    capturedAt: timeline.first?.captureStart.addingTimeInterval(range.start),
+                    arena: ReelArena(map: arena?.map ?? segment.arena?.map, mode: arena?.mode ?? segment.arena?.mode)))
             }
         }
         guard !plays.isEmpty, abs(offset - artifact.duration) < 0.5 else { return nil }
@@ -649,10 +655,14 @@ public actor InstanceHub {
                 observation.displayTime.flatMap { observation.angle(in: timeline, displayTime: $0) }
             }
             let angles = validAngleCues((play.angleCues ?? projected).prefix(8), within: .init(start: play.start, end: play.end))
+            let verified = (play.angleObservations ?? []).first.flatMap {
+                ReelArena.at($0.time, in: timeline)
+            }
             return MontageClip(recordingID: highlight.recordingID, sourceFingerprint: highlight.recordingFingerprint,
                                sourceReelID: highlight.reelID, recordingTitle: title, start: play.start, end: play.end,
                                activity: events, child: media, playerCard: card, angleCues: angles,
-                               capturedAt: play.capturedAt)
+                               capturedAt: play.capturedAt,
+                               arena: ReelArena(map: verified?.map ?? play.arena?.map, mode: verified?.mode ?? play.arena?.mode))
         }
     }
 

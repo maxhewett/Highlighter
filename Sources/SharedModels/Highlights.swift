@@ -413,11 +413,12 @@ public struct ReelSegment: Codable, Sendable, Equatable {
     public var caption: ReelCaption?
     public var activity: [ReelActivityCue]?
     public var streak: ReelStreak?
+    public var arena: ReelArena?
     public let endReason: ReelEndReason?
     public var duration: Double { end - start }
 
     public init(start: Double, end: Double, cues: [UUID], caption: ReelCaption? = nil, endReason: ReelEndReason? = nil,
-                activity: [ReelActivityCue]? = nil, streak: ReelStreak? = nil) {
+                activity: [ReelActivityCue]? = nil, streak: ReelStreak? = nil, arena: ReelArena? = nil) {
         self.start = start
         self.end = end
         self.cues = cues
@@ -425,6 +426,44 @@ public struct ReelSegment: Codable, Sendable, Equatable {
         self.endReason = endReason
         self.activity = activity
         self.streak = streak
+        self.arena = arena
+    }
+}
+
+public struct ReelArena: Codable, Equatable, Sendable {
+    public let map: String?
+    public let mode: String?
+
+    public init?(map: String?, mode: String?) {
+        self.map = Self.label(map)
+        self.mode = Self.label(mode)
+        guard self.map != nil || self.mode != nil else { return nil }
+    }
+
+    private static func label(_ value: String?) -> String? {
+        guard let value, value.utf8.count <= 96,
+              !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+        let text = value.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
+    public static func at(_ timestamp: Double, in timeline: [RecordingMatchSpan],
+                          linked: MatchSnapshot? = nil, fallbackMode: String? = nil) -> Self? {
+        let matches = timeline.filter { timestamp >= $0.range.start && timestamp < $0.range.end }
+        if matches.count == 1, let match = matches.first {
+            let shot = match.captureStart.addingTimeInterval(timestamp)
+            let rounds = match.rounds.filter { shot >= $0.startedAt && shot < $0.endedAt }
+            let map = rounds.count == 1 ? rounds.first?.map : nil
+            return Self(map: map ?? singleMap(match.map, rounds: match.rounds), mode: match.mode ?? fallbackMode)
+        }
+        let fallback = timeline.isEmpty ? linked : nil
+        return Self(map: singleMap(fallback?.map, rounds: fallback?.rounds ?? []), mode: fallback?.mode ?? fallbackMode)
+    }
+
+    private static func singleMap(_ map: String?, rounds: [FinalsRoundWindow]) -> String? {
+        let names = Set(rounds.compactMap(\.map))
+        if names.isEmpty { return map }
+        return names.count == 1 && rounds.allSatisfy { $0.map != nil } ? names.first : nil
     }
 }
 

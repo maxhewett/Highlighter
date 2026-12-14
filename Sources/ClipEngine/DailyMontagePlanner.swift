@@ -76,7 +76,8 @@ public enum DailyMontagePlanner {
                 let clip = MontageClip(
                     recordingID: source.recording.id, sourceFingerprint: source.recording.fingerprint,
                     sourceReelID: source.report.jobID, recordingTitle: source.recording.displayTitle,
-                    start: start, end: end, streak: segment.streak?.within(ScanRange(start: start, end: end))
+                    start: start, end: end, streak: segment.streak?.within(ScanRange(start: start, end: end)),
+                    arena: segment.arena
                 )
                 return Candidate(clip: clip, recordedAt: source.recording.recordedAt,
                                  score: moment.score, cues: evidence, qualifying: scoped.filter { evidence.contains($0) },
@@ -140,7 +141,7 @@ public enum DailyMontagePlanner {
                 activity: candidate.cues.filter {
                     $0.firstSeen >= start && $0.firstSeen < end
                 }.map(ReelActivityCue.init),
-                streak: streak
+                streak: streak, arena: clip.arena
             )
             guard trimmed.duration <= remaining + 0.001 else { continue }
             selected.append(Candidate(clip: trimmed, recordedAt: candidate.recordedAt,
@@ -204,13 +205,7 @@ public enum DailyMontagePlanner {
 
         let selected = selectedClips(budget: budget)
         let pool = priority.map { picks[$0].clip } + angles
-        var edited = arrangePerspectives(selected, pool: pool, budget: budget)
-        if !edited.contains(where: { $0.alternateAngle == true }),
-           selected.contains(where: { play in pool.contains { sharedEvent(play, $0) != nil } }) {
-            let shorter = selectedClips(budget: budget - 6)
-            let withRoom = arrangePerspectives(shorter, pool: pool, budget: budget)
-            if withRoom.contains(where: { $0.alternateAngle == true }) { edited = withRoom }
-        }
+        let edited = arrangePerspectives(selected, pool: pool, budget: budget)
         return DailyMontagePlan(request: local.request, clips: edited, presentation: local.presentation)
     }
 
@@ -271,57 +266,119 @@ public enum DailyMontagePlanner {
     private static func arrangePerspectives(_ clips: [MontageClip], pool: [MontageClip], budget: Double) -> [MontageClip] {
         var remaining = Set(clips.indices)
         var edited: [MontageClip] = []
-        var free = budget - clips.reduce(0) { $0 + $1.duration }
+        var free = max(0, budget - clips.reduce(0) { $0 + $1.duration })
         var extraSlots = 24 - clips.count
         for index in clips.indices where remaining.remove(index) != nil {
             let play = clips[index]
-            var primary = play
-            var pairedReplay: MontageClip?
-            if let other = remaining.sorted().first(where: { sharedEvent(play, clips[$0]) != nil }),
-               let (here, there) = sharedEvent(play, clips[other]) {
-                let second = clips[other]
-                let primaryIsFirst = editorialScore(play) >= editorialScore(second)
-                let replaySource = primaryIsFirst ? second : play
-                let anchor = primaryIsFirst ? there : here
-                let hasIndependentAction = replaySource.activity?.contains {
-                    abs($0.time - anchor.time) > 6 && ($0.kind == .elimination || $0.kind == .assist || $0.kind.isObjective)
-                } == true
-                if let replay = alternate(replaySource, at: anchor, preserveContext: hasIndependentAction) {
-                    remaining.remove(other)
-                    primary = primaryIsFirst ? play : second
-                    pairedReplay = replay
-                    free += replaySource.duration - replay.duration
-                }
+            let paired = remaining.sorted().lazy.compactMap { other -> (Int, [MontageClip])? in
+                let next = clips[other]
+                guard let (here, there) = sharedEvent(play, next) else { return nil }
+                let keepFirst = editorialScore(play) >= editorialScore(next)
+                let main = keepFirst ? play : next
+                let second = keepFirst ? next : play
+                let common = keepFirst ? here : there
+                let alternate = keepFirst ? there : here
+                let offset = alternate.time - common.time
+                let before = independentShot(second, within: .init(start: second.start, end: min(second.end, main.start + offset)))
+                let after = independentShot(second, within: .init(start: max(second.start, main.end + offset), end: second.end))
+                let cut = cameraHandoff(main, to: second, shared: common, alternate: alternate)
+                let ordered = [before].compactMap { $0 } + (cut ?? [main]) + [after].compactMap { $0 }
+                let limit = main.duration + second.duration + free
+                if ordered.count - 2 <= extraSlots, duration(of: ordered) <= limit + 0.001 { return (other, ordered) }
+                if let cut, cut.count - 2 <= extraSlots, duration(of: cut) <= limit + 0.001 { return (other, cut) }
+                return (other, [main])
+            }.first
+            if let (other, cut) = paired {
+                remaining.remove(other)
+                free += play.duration + clips[other].duration - duration(of: cut)
+                extraSlots += 2 - cut.count
+                edited += cut
+                continue
             }
-            edited.append(primary)
-            if let pairedReplay { edited.append(pairedReplay) }
-            guard extraSlots > 0, free >= 1 else { continue }
-            for source in pool {
-                guard let (_, anchor) = sharedEvent(primary, source), let replay = alternate(source, at: anchor),
-                      replay.duration <= free,
-                      !(clips + edited).contains(where: { existing in
-                          existing.sourceFingerprint == replay.sourceFingerprint && sharedEvent(primary, existing) != nil
-                      }) else { continue }
-                edited.append(replay)
-                extraSlots -= 1
-                free -= replay.duration
-                break
+            let cut = extraSlots > 0 ? pool.lazy.compactMap { source -> [MontageClip]? in
+                guard let (here, there) = sharedEvent(play, source),
+                      !clips.contains(where: {
+                          $0.sourceFingerprint == source.sourceFingerprint && sharedEvent(play, $0) != nil
+                      }),
+                      let cut = cameraHandoff(play, to: source, shared: here, alternate: there),
+                      cut.count - 1 <= extraSlots, duration(of: cut) - play.duration <= free + 0.001 else { return nil }
+                return cut
+            }.first : nil
+            if let cut {
+                edited += cut
+                extraSlots -= cut.count - 1
+                free += play.duration - duration(of: cut)
+            } else {
+                edited.append(play)
             }
         }
         return edited
     }
 
-    private static func alternate(_ source: MontageClip, at anchor: MontageAngleCue,
-                                  preserveContext: Bool = false) -> MontageClip? {
-        let start = preserveContext ? source.start : max(source.start, anchor.time - 2.5)
-        let end = preserveContext ? source.end : min(source.end, anchor.time + 3.5)
-        guard end - start >= 1 else { return nil }
+    private static func duration(of clips: [MontageClip]) -> Double {
+        clips.reduce(0) { $0 + $1.duration }
+    }
+
+    private static func independentShot(_ source: MontageClip, within range: ScanRange) -> MontageClip? {
+        guard range.duration >= 2, source.activity?.contains(where: {
+            $0.time >= range.start + 0.2 && $0.time < range.end - 0.2 &&
+                ($0.kind == .elimination || $0.kind == .assist || $0.kind.isObjective)
+        }) == true else { return nil }
+        return shot(source, keeping: range)
+    }
+
+    private static func cameraHandoff(_ primary: MontageClip, to secondary: MontageClip, shared: MontageAngleCue,
+                                      alternate: MontageAngleCue) -> [MontageClip]? {
+        // Map the incoming camera onto the outgoing recording's clock using the corroborated event.
+        let offset = alternate.time - shared.time
+        let useFinisher = shared.kind == .assist && alternate.kind == .elimination
+        let start = max(primary.start + 1, secondary.start - offset, shared.time + (useFinisher ? -1 : 0.85))
+        let nextAction = primary.activity?.filter {
+            $0.time >= start && !(useFinisher && $0.kind == .assist && abs($0.time - shared.time) <= 0.35) &&
+                ($0.kind == .elimination || $0.kind.isObjective || $0.kind == .assist)
+        }.map(\.time).min()
+        let end = min(primary.end, secondary.end - offset, start + 6, (nextAction ?? .infinity) - 0.65)
+        let covered = ScanRange(start: start, end: end)
+        let incoming = ScanRange(start: start + offset, end: end + offset)
+        let tail = primary.end - end
+        let canFinishOnSecond = tail <= 0.35 && primary.activity?.contains(where: { $0.time >= end }) != true
+        guard covered.duration >= 1, canFinishOnSecond || tail >= 1,
+              !useFinisher || (start <= shared.time - 0.35 && end >= shared.time + 0.5),
+              primary.caption?.story?.requiredWindow.map({ $0.end <= start || $0.start >= end }) ?? true,
+              primary.streak?.fastForwards.contains(where: { $0.start < end && $0.end > start }) != true,
+              secondary.streak?.fastForwards.contains(where: { $0.start < incoming.end && $0.end > incoming.start }) != true else {
+            return nil
+        }
+        let arena = ReelArena(map: primary.arena?.map ?? secondary.arena?.map,
+                              mode: primary.arena?.mode ?? secondary.arena?.mode)
+        var cut = [
+            shot(primary, keeping: .init(start: primary.start, end: start), arena: arena),
+            shot(secondary, keeping: incoming, cameraCut: true, alternate: true, arena: arena)
+        ]
+        if !canFinishOnSecond {
+            cut.append(shot(primary, keeping: .init(start: end, end: primary.end), cameraCut: true, arena: arena))
+        }
+        return cut
+    }
+
+    private static func shot(_ source: MontageClip, keeping range: ScanRange,
+                             cameraCut: Bool? = nil, alternate: Bool? = nil, arena: ReelArena? = nil) -> MontageClip {
+        let activity = source.activity?.filter { $0.time >= range.start && $0.time < range.end }
+        let caption = source.caption.flatMap { caption in
+            activity.flatMap { events in
+                let objectives = source.activity?.filter { $0.kind.isObjective } ?? []
+                return caption.withVisibleActivity(events, includesAllObjectives: objectives.allSatisfy(events.contains),
+                                                   visibleSource: range)
+            }
+        }
         return MontageClip(recordingID: source.recordingID, sourceFingerprint: source.sourceFingerprint,
-            sourceReelID: source.sourceReelID, recordingTitle: source.recordingTitle, start: start, end: end,
-            activity: source.activity?.filter { $0.time >= start && $0.time < end },
-            streak: source.streak?.within(.init(start: start, end: end)), child: source.child,
-            playerCard: source.playerCard, angleCues: [anchor], alternateAngle: true, childRecording: source.childRecording,
-            capturedAt: anchor.captureTime.addingTimeInterval(start - anchor.time))
+            sourceReelID: source.sourceReelID, recordingTitle: source.recordingTitle, start: range.start, end: range.end,
+            caption: caption, activity: activity, streak: source.streak?.within(range), child: source.child,
+            playerCard: source.playerCard,
+            angleCues: source.angleCues?.filter { $0.time >= range.start && $0.time < range.end },
+            alternateAngle: alternate, childRecording: source.childRecording,
+            capturedAt: source.capturedAt?.addingTimeInterval(range.start - source.start), cameraCut: cameraCut,
+            arena: arena ?? source.arena)
     }
 
     private static func sharedEvent(_ first: MontageClip, _ second: MontageClip) -> (MontageAngleCue, MontageAngleCue)? {

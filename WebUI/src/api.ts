@@ -183,6 +183,7 @@ export interface MontageReport {
    childSummaries?: {instanceID:string; name:string; availableHighlights:number; eligiblePlays:number}[];
    clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak;
     activity?:ReelActivityCue[]; child?:{instanceID:string; name:string}; childRecording?:{instanceID:string; name:string}; alternateAngle?:boolean;
+    cameraCut?:boolean;
     playerCard?:{name:string; embarkID?:string}}[];
  };
  artifact: NonNullable<ReelReport['artifact']>;

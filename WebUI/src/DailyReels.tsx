@@ -224,7 +224,7 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
       {report.plan.childSummaries?.map(child => {
         const included = withActivity.filter(clip => clip.contributor?.instanceID === child.instanceID);
         const angles = included.filter(clip => clip.alternateAngle).length;
-        const plays = included.length - angles;
+        const plays = included.filter(clip => !clip.alternateAngle && !clip.cameraCut).length;
         const basis = options.dateBasis === 'recorded' ? 'recording' : 'import';
         const outcome = included.length ? [
           plays ? plays + (plays === 1 ? ' play' : ' plays') : '',
@@ -244,7 +244,8 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
       }}/>
     <PlaybackDetails chapters={withActivity.map((clip, index) => ({
       id: index, time: duration(edited.starts[index]), jump: () => jump(edited.starts[index]),
-      title: clip.alternateAngle ? 'Alternate angle · ' + (clip.playerCard?.name ?? clip.contributor?.name ?? clip.recordingTitle)
+      title: clip.cameraCut ? 'Switch to ' + (clip.playerCard?.name ?? clip.contributor?.name ?? clip.recordingTitle)
+        : clip.alternateAngle ? 'Alternate angle · ' + (clip.playerCard?.name ?? clip.contributor?.name ?? clip.recordingTitle)
         : (clip.contributor ? (clip.playerCard?.name ?? clip.contributor.name) + ' · ' : '') +
           playbackTitle(index, clip.caption, clip.streak, clip.activity[0]?.kind),
     }))} actions={<a href={montageURL(report.jobID, true)} aria-label="Download MP4"><Download size={15}/> Download</a>}

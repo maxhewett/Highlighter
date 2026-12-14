@@ -141,10 +141,11 @@ public struct SharedHighlightPlay: Codable, Sendable {
     public let angleCues: [MontageAngleCue]?
     public let angleObservations: [RecordingAngleObservation]?
     public let capturedAt: Date?
+    public let arena: ReelArena?
 
     public init(start: Double, end: Double, players: [String], activity: [ReelActivityCue],
                 playerCard: MontagePlayerCard? = nil, angleCues: [MontageAngleCue]? = nil,
-                angleObservations: [RecordingAngleObservation]? = nil, capturedAt: Date? = nil) {
+                angleObservations: [RecordingAngleObservation]? = nil, capturedAt: Date? = nil, arena: ReelArena? = nil) {
         self.start = start
         self.end = end
         self.players = players
@@ -153,6 +154,7 @@ public struct SharedHighlightPlay: Codable, Sendable {
         self.angleCues = angleCues
         self.angleObservations = angleObservations
         self.capturedAt = capturedAt
+        self.arena = arena
     }
 }
 

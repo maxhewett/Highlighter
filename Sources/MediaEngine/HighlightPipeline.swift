@@ -130,6 +130,10 @@ public struct HighlightPipeline: Sendable {
         }
         let cuesByID = Dictionary(cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let snapshots = recording.rankedPlayers ?? []
+        let match = finals?.match ?? linkedMatch
+        let timeline = RecordingMatchTimeline.infer(clock: RecordingMatchClock(recording: recording),
+            matches: [match].compactMap { $0 }, cues: cues, confirmedMatchID: linkedMatch?.providerMatchID)
+        let mode = identifiedRecording.gameMode ?? HUDCue.inferredFinalsMode(from: cues)
         let segments = cuts.map { cut in
             var segment = cut
             let activity = cut.cues.compactMap { cuesByID[$0] }
@@ -146,6 +150,8 @@ public struct HighlightPipeline: Sendable {
                 if finals.contains(caption.timestamp) { caption.matchRank = finals.matchRank }
                 segment.caption = caption
             }
+            segment.arena = ReelArena.at(segment.caption?.timestamp ?? (cut.start + cut.end) / 2,
+                                         in: timeline, linked: linkedMatch, fallbackMode: mode)
             return segment
         }
         let identity = segments.isEmpty ? nil : ReelIdentity(recording: identifiedRecording, cues: cues, segments: segments)
@@ -164,7 +170,8 @@ public struct HighlightPipeline: Sendable {
             try await store.setReelProgress(job.id, phase: .rendering)
             let local = try outputs.beginRender(job.id)
             rendered = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
-                destination: local, theme: theme, presentation: presentation) { fraction in
+                destination: local, theme: theme, presentation: presentation,
+                thumbnail: presentation == .framed ? theme.recordingThumbnail(recording.id) : nil) { fraction in
                     try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
                 }
             _ = try await validateSource(recording)
@@ -182,7 +189,7 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 14,
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 15,
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
             finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation
         )
@@ -201,6 +208,7 @@ public struct HighlightPipeline: Sendable {
         var embarkID: String?
         var profile: RankedPlayerSnapshot?
         var mode: String?
+        var match: MatchSnapshot?
         var recordingWindow: ScanRange?
         var bracket: FinalsRankedBracket?
         var matchRank: ReelMatchRank?
@@ -275,6 +283,7 @@ public struct HighlightPipeline: Sendable {
             if pointBreakHUD, match.mode?.lowercased().filter(\.isLetter) != "pointbreak" { return context }
             context.state = .matched
             context.mode = match.mode
+            context.match = match
             if match.isRanked, lookup.scoreHidden != true {
                 context.bracket = try? await finalsLookup.bracket(for: match)
                 let starting = context.bracket?.startScore(for: embarkID)

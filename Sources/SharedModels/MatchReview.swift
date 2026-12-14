@@ -220,14 +220,17 @@ public struct FinalsRoundWindow: Codable, Sendable, Equatable {
 public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let mode: String?
+    public let map: String?
     public let embarkID: String
     public let captureStart: Date
     public let range: ScanRange
     public let rounds: [FinalsRoundWindow]
 
-    public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow]) {
+    public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow],
+                map: String? = nil) {
         self.id = id
         self.mode = mode
+        self.map = map
         self.embarkID = embarkID
         self.captureStart = captureStart
         self.range = range
@@ -271,7 +274,8 @@ public enum RecordingMatchTimeline {
                         WatchRoster.handle($0.player) == WatchRoster.handle(match.embarkID)
                 }) else { return nil }
                 return RecordingMatchSpan(id: id, mode: match.mode, embarkID: match.embarkID,
-                                          captureStart: origin, range: .init(start: start, end: end), rounds: match.rounds ?? [])
+                                          captureStart: origin, range: .init(start: start, end: end), rounds: match.rounds ?? [],
+                                          map: match.map)
             }
             let supported = activity.filter { cue in spans.contains { cue.time >= $0.range.start && cue.time < $0.range.end } }.count
             return (spans, supported, spans.reduce(0) { $0 + $1.range.end - $1.range.start })

@@ -66,7 +66,7 @@ import ClipEngine
     #expect(plan.clips.reduce(0) { $0 + $1.duration } <= 148.05)
 }
 
-@Test func dailyReelCanReplayTwoDifferentPlaysFromOneMatch() {
+@Test func dailyReelCanSwitchCamerasInTwoDifferentPlaysFromOneMatch() {
     // Both original-recording angles are in the same fixture match and have no qualifying play of their own.
     let origin = Date(timeIntervalSince1970: 0)
     let match = "fixture-match"
@@ -85,11 +85,16 @@ import ClipEngine
     }
     let otherView = MontageClip(recordingID: alternate, sourceFingerprint: "alternate", sourceReelID: alternate,
         recordingTitle: "Other view", start: 0, end: 60, playerCard: .init(name: "Bob"),
-        angleCues: [cue(20, delayedBy: 0.5, target: "OPPONENT1"), cue(40, delayedBy: 0.2, target: "OPPONENT2")])
+        angleCues: [cue(22, delayedBy: -1.5, target: "OPPONENT1"), cue(42, delayedBy: -1.8, target: "OPPONENT2")])
     let plan = DailyMontagePlanner.combine(.init(request: request, clips: plays), localDates: [primary: origin],
                                           remote: [], angles: [otherView])
     #expect(plan.clips.map(\.recordingID) == [primary, alternate, primary, alternate])
-    #expect(plan.clips.filter { $0.alternateAngle == true }.map(\.start) == [17.5, 37.5])
+    #expect(plan.clips.filter { $0.alternateAngle == true }.map(\.start) == [22.85, 42.85])
+    #expect(plan.clips.filter { $0.cameraCut == true }.count == 2)
+    for (outgoing, incoming) in [(plan.clips[0], plan.clips[1]), (plan.clips[2], plan.clips[3])] {
+        #expect(abs(incoming.start - outgoing.end - 2) < 0.001)
+        #expect(abs(outgoing.duration + incoming.duration - 8) < 0.001)
+    }
 }
 
 @Test func dailyReelGroupsTwoQualifiedPlaysWithTheSameRoundClock() throws {
@@ -100,8 +105,11 @@ import ClipEngine
     let alice = UUID(), bob = UUID(), other = UUID()
     func clip(_ id: UUID, name: String, start: Double, time: Double, kind: HUDCueKind, clock: Int,
               capture: Date = timestamp) -> MontageClip {
-        MontageClip(recordingID: id, sourceFingerprint: id.uuidString, sourceReelID: id, recordingTitle: "Fixture",
-                    start: start, end: start + 12, activity: [.init(time: time, kind: kind), .init(time: time + 3, kind: .elimination)],
+        let activity = [ReelActivityCue(time: time, kind: kind)] +
+            (name == "Alice" ? [.init(time: time + 3, kind: .elimination)] : []) +
+            (name == "Bob" ? [.init(time: time + 9, kind: .elimination)] : [])
+        return MontageClip(recordingID: id, sourceFingerprint: id.uuidString, sourceReelID: id, recordingTitle: "Fixture",
+                    start: start, end: start + (name == "Bob" ? 18 : 12), activity: activity,
                     playerCard: .init(name: name), angleCues: [.init(matchID: id.uuidString, roundID: "fixture-round",
                         captureTime: capture, time: time, target: "", kind: kind, roundSecondsRemaining: clock)])
     }
@@ -111,9 +119,49 @@ import ClipEngine
     let independent = clip(other, name: "Casey", start: 7, time: 12, kind: .assist, clock: 73)
     let plan = DailyMontagePlanner.combine(.init(request: request, clips: [first, independent, second]),
                                             localDates: [:], remote: [])
-    #expect(plan.clips.map(\.recordingID) == [alice, bob, other])
-    #expect(plan.clips[1].alternateAngle == true)
-    #expect(plan.clips[2].alternateAngle != true)
+    #expect(plan.clips.map(\.recordingID) == [alice, bob, alice, bob, other])
+    #expect(plan.clips.filter { $0.cameraCut == true }.map(\.recordingID) == [bob, alice])
+    #expect(plan.clips.filter { $0.alternateAngle == true }.map(\.recordingID) == [bob])
+    #expect(plan.clips.flatMap { $0.activity ?? [] }.map(\.time) == [25, 28, 19, 12])
+    #expect(abs(plan.clips[1].start + 15 - plan.clips[0].end) < 0.001)
+    #expect(abs(plan.clips[1].end + 15 - plan.clips[2].start) < 0.001)
+}
+
+@Test func dailyReelSwitchesToTheFinisherBeforeTheSharedElimination() {
+    let instant = Date(timeIntervalSince1970: 100)
+    let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                     transition: .stinger, transitionSeconds: 0.75, title: nil, maxSeconds: 30)
+    let alice = UUID(), bob = UUID()
+    func cue(_ kind: HUDCueKind, at time: Double) -> MontageAngleCue {
+        .init(matchID: "fixture-match", roundID: "fixture-round", captureTime: instant, time: time, target: "OPPONENT", kind: kind)
+    }
+    let main = MontageClip(recordingID: alice, sourceFingerprint: "alice", sourceReelID: alice, recordingTitle: "Fixture",
+        start: 5, end: 18, activity: [.init(time: 10, kind: .assist), .init(time: 14, kind: .elimination)],
+        playerCard: .init(name: "Alice"), angleCues: [cue(.assist, at: 10)])
+    let other = MontageClip(recordingID: bob, sourceFingerprint: "bob", sourceReelID: bob, recordingTitle: "Fixture",
+        start: 40, end: 60, activity: [.init(time: 50, kind: .elimination)],
+        playerCard: .init(name: "Bob"), angleCues: [cue(.elimination, at: 50)])
+    let plan = DailyMontagePlanner.combine(.init(request: request, clips: [main]), localDates: [:], remote: [], angles: [other])
+    #expect(plan.clips.map(\.recordingID) == [alice, bob, alice])
+    #expect(plan.clips[0].end == 9 && plan.clips[1].start == 49)
+    #expect(plan.clips[1].activity == [.init(time: 50, kind: .elimination)])
+    #expect(plan.clips[2].activity == [.init(time: 14, kind: .elimination)])
+    #expect(abs(plan.clips.reduce(0) { $0 + $1.duration } - main.duration) < 0.001)
+}
+
+@Test func reelArenaUsesTheEditedRoundMap() {
+    let opening = Date(timeIntervalSince1970: 1_800_000_000)
+    let first = FinalsRoundWindow(id: "one", startedAt: opening,
+                                 endedAt: opening.addingTimeInterval(90), map: "Monaco")
+    let second = FinalsRoundWindow(id: "two", startedAt: opening.addingTimeInterval(100),
+                                  endedAt: opening.addingTimeInterval(190), map: "Seoul")
+    let span = RecordingMatchSpan(id: "fixture", mode: "Ranked", embarkID: "Fixture#0001",
+                                  captureStart: opening, range: .init(start: 0, end: 190), rounds: [first, second],
+                                  map: "Monaco")
+    #expect(ReelArena.at(40, in: [span]) == ReelArena(map: "Monaco", mode: "Ranked"))
+    #expect(ReelArena.at(125, in: [span]) == ReelArena(map: "Seoul", mode: "Ranked"))
+    #expect(ReelArena.at(95, in: [span]) == ReelArena(map: nil, mode: "Ranked"))
+    #expect(ReelArena.at(200, in: [span]) == nil)
 }
 import GamePluginKit
 
@@ -215,12 +263,12 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
     let childOptions = DailyMontageRequest(day: "2026-12-04", timeZone: "UTC", dateBasis: .recorded,
                                            transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 30)
     _ = try await MontageExporter.render(inputs: [.init(source: large, range: range)], options: childOptions, destination: framed)
-    let inputs = [MontageInput(source: small, range: range),
-                  MontageInput(source: framed, range: range, playerCard: .init(name: "Synthetic#0042", embarkID: "Synthetic#0042"),
-                               alternateAngle: true, sourceFramed: true)]
-
-    for transition: MontageTransition in [.cut, .crossfade, .slide, .stinger] {
-        let output = root.appendingPathComponent("synthetic-\(transition.rawValue).mp4")
+    let modes: [(MontageTransition, Bool)] = [(.cut, false), (.crossfade, false), (.slide, false), (.stinger, false), (.stinger, true)]
+    for (transition, cameraCut) in modes {
+        let inputs = [MontageInput(source: small, range: range),
+                      MontageInput(source: framed, range: range, playerCard: .init(name: "Synthetic#0042", embarkID: "Synthetic#0042"),
+                                   alternateAngle: true, sourceFramed: true, cameraCut: cameraCut)]
+        let output = root.appendingPathComponent("synthetic-\(transition.rawValue)-\(cameraCut).mp4")
         let options = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
                                           transition: transition, transitionSeconds: 0.5,
                                           title: transition == .cut ? nil : "Synthetic test title", maxSeconds: 45)
@@ -233,6 +281,13 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         let offset = options.title == nil ? 0 : DailyMontageRequest.openingSeconds
+        if cameraCut {
+            #expect(abs(artifact.duration - offset - 3 - DailyMontageRequest.closingSeconds) < 0.05)
+            let before = try await generator.image(at: CMTime(seconds: offset + 1.4, preferredTimescale: 600)).image
+            let after = try await generator.image(at: CMTime(seconds: offset + 1.6, preferredTimescale: 600)).image
+            #expect(try centerPixel(before)[0] > 160)
+            #expect(try centerPixel(after)[1] > 160)
+        }
         let first = try await generator.image(at: CMTime(seconds: offset + 0.5, preferredTimescale: 600)).image
         let second = try await generator.image(at: CMTime(seconds: offset + 2.1, preferredTimescale: 600)).image
         let red = try centerPixel(first)

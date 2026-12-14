@@ -13,10 +13,14 @@ public struct MontageInput: Sendable {
     public let playerCard: MontagePlayerCard?
     public let alternateAngle: Bool
     public let sourceFramed: Bool
+    public let cameraCut: Bool
+    public let arena: ReelArena?
+    public let thumbnail: Data?
 
     public init(source: URL, range: ScanRange, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
                 streak: ReelStreak? = nil, playerCard: MontagePlayerCard? = nil,
-                alternateAngle: Bool = false, sourceFramed: Bool = false) {
+                alternateAngle: Bool = false, sourceFramed: Bool = false, cameraCut: Bool = false,
+                arena: ReelArena? = nil, thumbnail: Data? = nil) {
         self.source = source
         self.range = range
         self.caption = caption
@@ -25,6 +29,9 @@ public struct MontageInput: Sendable {
         self.playerCard = playerCard
         self.alternateAngle = alternateAngle
         self.sourceFramed = sourceFramed
+        self.cameraCut = cameraCut
+        self.arena = arena
+        self.thumbnail = thumbnail
     }
 }
 
@@ -63,6 +70,9 @@ public enum MontageExporter {
         let streak: ReelStreak?
         let playerCard: MontagePlayerCard?
         let alternateAngle: Bool
+        let cameraCut: Bool
+        let arena: ReelArena?
+        let thumbnail: Data?
         var end: CMTime { start + length }
 
         func editTime(_ source: Double) -> Double {
@@ -80,11 +90,17 @@ public enum MontageExporter {
     }
 
     public static func renderHighlight(source: URL, segments: [ReelSegment], identity: ReelIdentity, destination: URL,
-                                       theme: ReelTheme = .init(), presentation: ReelPresentation = .framed,
+                                       theme: ReelTheme = .init(), presentation: ReelPresentation = .framed, thumbnail: Data? = nil,
                                        progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
-        let inputs = segments.map {
-            MontageInput(source: source, range: ScanRange(start: $0.start, end: $0.end),
-                         caption: $0.caption, activity: $0.activity ?? [], streak: $0.streak)
+        let inputs = segments.map { segment in
+            let player = presentation == .framed ? segment.caption.flatMap { caption in
+                caption.player.map { name in MontagePlayerCard(name: name,
+                    embarkID: caption.matchRank?.embarkID ?? caption.rankedPlayer?.embarkID,
+                    rank: caption.rankedPlayer, matchRank: caption.matchRank) }
+            } : nil
+            return MontageInput(source: source, range: ScanRange(start: segment.start, end: segment.end),
+                                caption: segment.caption, activity: segment.activity ?? [], streak: segment.streak,
+                                playerCard: player, arena: segment.arena, thumbnail: thumbnail)
         }
         let track = try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first
         let nominalRate = try await track?.load(.nominalFrameRate) ?? 0
@@ -138,8 +154,9 @@ public enum MontageExporter {
             try Task.checkCancellation()
             let lane = index % 2
             guard let source = sources[input.source] else { throw PlatformError.media("A montage source is unavailable.") }
-            let fadeIn = overlap(before: index, durations: durations, seconds: transitionSeconds)
-            let fadeOut = overlap(before: index + 1, durations: durations, seconds: transitionSeconds)
+            let fadeIn = input.cameraCut ? .zero : overlap(before: index, durations: durations, seconds: transitionSeconds)
+            let fadeOut = index + 1 < inputs.count && inputs[index + 1].cameraCut ? .zero
+                : overlap(before: index + 1, durations: durations, seconds: transitionSeconds)
             let start = (pieces.last?.end ?? opening) - fadeIn
             let streak = streaks[index]
             let hasAudio = try insert(source: source, slices: slicesByClip[index], at: start,
@@ -151,7 +168,8 @@ public enum MontageExporter {
             pieces.append(Piece(track: videoTracks[lane], start: start, length: durations[index], fadeIn: fadeIn,
                                 transform: fit(source, in: viewport, fromFramedExport: input.sourceFramed && presentation == .framed),
                                 caption: input.caption, activity: input.activity, sourceStart: ranges[index].start.seconds,
-                                streak: streak, playerCard: input.playerCard, alternateAngle: input.alternateAngle))
+                                streak: streak, playerCard: input.playerCard, alternateAngle: input.alternateAngle,
+                                cameraCut: input.cameraCut, arena: input.arena, thumbnail: input.thumbnail))
         }
 
         let videoComposition = AVMutableVideoComposition()
@@ -354,15 +372,38 @@ public enum MontageExporter {
         let (parent, video) = ReelGraphics.animationLayers(canvas: size)
         let transitions: CALayer
         if framed {
-            ReelGraphics.addFrame(to: parent, canvas: size, theme: theme)
+            let backdrops = ReelGraphics.addFrame(to: parent, canvas: size, theme: theme)
+            var previousURL: URL?
+            var previousThumbnail: Data?
+            var backdrop: CGImage?
+            for (index, piece) in pieces.enumerated() {
+                let url = theme.arenaArtwork(piece.arena)
+                if index == 0 || (!piece.cameraCut && (url != previousURL || piece.thumbnail != previousThumbnail)) {
+                    backdrop = ReelGraphics.arenaBackdrop(url, thumbnail: piece.thumbnail)
+                    previousURL = url
+                    previousThumbnail = piece.thumbnail
+                }
+                let end = index < boundaries.count ? boundaries[index].start.seconds : piece.end.seconds
+                if let backdrop {
+                    ReelGraphics.addArenaBackdrop(backdrop, to: backdrops, begin: piece.start.seconds,
+                                                  duration: end - piece.start.seconds)
+                }
+                if let arena = piece.arena {
+                    ReelGraphics.addArenaLabel(arena, to: parent, canvas: size,
+                                               begin: piece.start.seconds, duration: end - piece.start.seconds)
+                }
+            }
             transitions = ReelGraphics.frameTransitionLayer(in: parent, canvas: size)
         } else {
             transitions = parent
         }
         if transition == .slide {
-            for slide in boundaries { addSlideAccent(to: transitions, canvas: size, range: slide) }
+            for slide in boundaries where slide.duration > .zero {
+                addSlideAccent(to: transitions, canvas: size, range: slide)
+            }
         } else if transition == .stinger {
-            ReelGraphics.addStingers(to: transitions, canvas: size, ranges: boundaries, theme: theme)
+            ReelGraphics.addStingers(to: transitions, canvas: size,
+                                    ranges: boundaries.filter { $0.duration > .zero }, theme: theme)
         } else if openingIdentity != nil {
             ReelGraphics.addPlayCuts(to: transitions, canvas: size, times: boundaries.map { $0.start.seconds })
         }
@@ -392,19 +433,24 @@ public enum MontageExporter {
                 ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last, framed: framed)
             }
             if let player = piece.playerCard {
-                ReelGraphics.addPlayerCard(player, alternate: piece.alternateAngle, to: parent, canvas: size,
-                                           begin: first, duration: last - first, framed: framed)
+                let changedPlayer = index > 0 && pieces[index - 1].playerCard?.name != player.name
+                ReelGraphics.addPlayerCard(player, alternate: piece.alternateAngle && !piece.cameraCut, to: parent, canvas: size,
+                                           begin: first, duration: last - first, framed: framed, theme: theme,
+                                           switching: changedPlayer, spectating: piece.caption?.perspective == .spectator)
             }
             if framed {
                 let panelEnd = index + 1 < pieces.count ? (pieces[index + 1].start + pieces[index + 1].fadeIn).seconds : last
-                ReelGraphics.addFrameEntry(to: transitions, canvas: size, kind: visible.caption?.kind, begin: first, duration: last - first)
+                if !piece.cameraCut {
+                    ReelGraphics.addFrameEntry(to: transitions, canvas: size, kind: visible.caption?.kind, begin: first, duration: last - first)
+                }
                 if piece.activity != nil || piece.caption != nil {
                     ReelGraphics.addFramedCaption(visible.caption, activity: visible.activity, to: parent, canvas: size,
-                                                  begin: first, duration: panelEnd - first, showsPlayerCard: piece.playerCard != nil)
+                                                  begin: first, duration: panelEnd - first, showsPlayerCard: piece.playerCard != nil,
+                                                  theme: theme)
                 }
                 continue
             }
-            guard let caption = visible.caption else { continue }
+            guard !piece.cameraCut, let caption = visible.caption else { continue }
             let pacedStreak = piece.streak?.fastForwards.isEmpty == false
             if (pacedStreak && !caption.kind.isObjective) || (index == 0 && openingIdentity != nil) { continue }
             let defendedCashout = caption.cashoutSequence != nil && caption.story != nil
@@ -428,7 +474,8 @@ public enum MontageExporter {
         }
         let openingLength = min(duration, boundaries.first?.start.seconds ?? duration)
         if let title {
-            let subtitle = openingStory != nil ? title : (pieces.count == 1 ? "1 PLAY" : "\(pieces.count) PLAYS")
+            let count = pieces.filter { !$0.cameraCut && !$0.alternateAngle }.count
+            let subtitle = openingStory != nil ? title : (count == 1 ? "1 PLAY" : "\(count) PLAYS")
             ReelGraphics.addMotionCard(openingStory ?? title, subtitle: subtitle,
                                        to: parent, canvas: size, begin: 0, duration: DailyMontageRequest.openingSeconds,
                                        role: .opening, theme: theme)

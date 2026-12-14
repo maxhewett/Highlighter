@@ -59,6 +59,10 @@ public struct DailyMontagePipeline: Sendable {
             if let source = sourceByID[clip.recordingID] {
                 let range = ScanRange(start: clip.start, end: clip.end)
                 let timeline = timelines[clip.recordingID] ?? []
+                let linked = try await store.recordingMatch(clip.recordingID)
+                let arena = ReelArena.at(clip.caption?.timestamp ?? (clip.start + clip.end) / 2,
+                    in: timeline, linked: linked, fallbackMode: source.recording.gameMode ?? source.report.identity?.mode)
+                clip.arena = ReelArena(map: arena?.map ?? clip.arena?.map, mode: arena?.mode ?? clip.arena?.mode)
                 clip.playerCard = InstanceHub.playerCard(source, caption: clip.caption, range: range, timeline: timeline)
                 let anchors = InstanceHub.angleCues(source.report.cues, range: range, timeline: timeline)
                 clip.angleCues = anchors.isEmpty ? nil : anchors
@@ -99,10 +103,24 @@ public struct DailyMontagePipeline: Sendable {
         var recordings: [UUID: Recording] = [:]
         var paths: [UUID: URL] = [:]
         var downloads: [String: URL] = [:]
+        var thumbnails: [UUID: Data?] = [:]
         var transferBytes: Int64 = 0
         var inputs: [MontageInput] = []
         for clip in plan.clips {
             try Task.checkCancellation()
+            let thumbnail: Data?
+            if plan.presentation != .fullFrame, clip.cameraCut != true, theme.arenaArtwork(clip.arena) == nil {
+                if let cached = thumbnails[clip.recordingID] {
+                    thumbnail = cached
+                } else {
+                    if let childID = clip.contributorID {
+                        thumbnail = try? await instances?.childRecordingThumbnail(childID, recordingID: clip.recordingID)
+                    } else {
+                        thumbnail = theme.recordingThumbnail(clip.recordingID)
+                    }
+                    thumbnails.updateValue(thumbnail, forKey: clip.recordingID)
+                }
+            } else { thumbnail = nil }
             if let media = clip.childRecording {
                 guard clip.alternateAngle == true, clip.duration <= 6.001, let localOrigin,
                       let range = try? ScanRange(start: clip.start, end: clip.end).validated(for: media.duration) else {
@@ -114,7 +132,8 @@ public struct DailyMontagePipeline: Sendable {
                 guard let original = url.url(relativeTo: localOrigin)?.absoluteURL else {
                     throw PlatformError.media("The paired recording playback address is unavailable.")
                 }
-                inputs.append(MontageInput(source: original, range: range, playerCard: clip.playerCard, alternateAngle: true))
+                inputs.append(MontageInput(source: original, range: range, playerCard: clip.playerCard, alternateAngle: true,
+                                           cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail))
                 continue
             }
             if let media = clip.child {
@@ -131,7 +150,8 @@ public struct DailyMontagePipeline: Sendable {
                 let reframing = media.presentation == .framed && plan.presentation != .fullFrame
                 inputs.append(MontageInput(source: url, range: range,
                     activity: reframing && plan.request.cueOverlays != false ? clip.activity : nil,
-                    playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true, sourceFramed: media.presentation == .framed))
+                    playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true, sourceFramed: media.presentation == .framed,
+                    cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail))
                 continue
             }
             if recordings[clip.recordingID] == nil {
@@ -146,7 +166,8 @@ public struct DailyMontagePipeline: Sendable {
             let range = try ScanRange(start: clip.start, end: clip.end).validated(for: metadata.duration)
             inputs.append(MontageInput(source: url, range: range, caption: plan.request.cueOverlays == false ? nil : clip.caption,
                                        activity: plan.request.cueOverlays == false ? nil : clip.activity,
-                                       streak: clip.streak, playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true))
+                                       streak: clip.streak, playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true,
+                                       cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail))
         }
 
         let local = try outputs.beginRender(job.id)
@@ -159,8 +180,9 @@ public struct DailyMontagePipeline: Sendable {
             try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
         }
         for recording in recordings.values { _ = try await validateSource(recording) }
+        let combinesInstances = plan.clips.contains { $0.contributorID != nil }
         let checkpoint = try await outputs.retainRender(rendered, jobID: job.id,
-            title: plan.request.title ?? plan.request.defaultTitle, sources: downloads.isEmpty ? Array(paths.values) : [])
+            title: plan.request.title ?? plan.request.defaultTitle, sources: combinesInstances ? [] : Array(paths.values))
         retained = true
         try await finish(checkpoint, jobID: job.id, plan: plan)
     }

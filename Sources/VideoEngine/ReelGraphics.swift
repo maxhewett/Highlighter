@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreImage
 import CoreText
 import DesignTokens
 import Foundation
@@ -12,18 +13,41 @@ public struct ReelTheme: Sendable {
     public let logo: URL?
     public let wordmark: URL?
     public let glyph: URL?
+    public let embarkArtwork: URL?
+    public let thumbnails: URL?
 
-    public init(artwork: URL? = nil, logo: URL? = nil, wordmark: URL? = nil, glyph: URL? = nil) {
+    public init(artwork: URL? = nil, logo: URL? = nil, wordmark: URL? = nil, glyph: URL? = nil,
+                embarkArtwork: URL? = nil, thumbnails: URL? = nil) {
         self.artwork = artwork
         self.logo = logo
         self.wordmark = wordmark
         self.glyph = glyph
+        self.embarkArtwork = embarkArtwork
+        self.thumbnails = thumbnails
+    }
+
+    public func arenaArtwork(_ arena: ReelArena?) -> URL? {
+        guard let map = arena?.map, let embarkArtwork else { return nil }
+        var slug = map.lowercased().split { !$0.isASCII || (!$0.isLetter && !$0.isNumber) }.joined(separator: "-")
+        if slug == "kyoto-1568" { slug = "kyoto" }
+        guard !slug.isEmpty else { return nil }
+        let file = embarkArtwork.appendingPathComponent("arenas").appendingPathComponent(slug + ".jpg")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    public func recordingThumbnail(_ id: UUID) -> Data? {
+        guard let file = thumbnails?.appendingPathComponent(id.uuidString + ".jpg"),
+              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 2_097_153), data.count <= 2_097_152 else { return nil }
+        return data
     }
 }
 
 enum ReelGraphics {
     private static let accent = CGColor(red: 0.95, green: 0.12, blue: 0.26, alpha: 1)
     private static let charcoal = CGColor(red: 0.065, green: 0.055, blue: 0.065, alpha: 1)
+    private static let frameAccent = CGColor(red: 0.64, green: 1, blue: 0.81, alpha: 1)
 
     enum CardRole { case opening, closing }
 
@@ -470,7 +494,9 @@ enum ReelGraphics {
                                     keys: [0, 0.29, 0.48, 1], begin: begin, duration: duration), forKey: "underline")
             addMetrics(metrics, to: layer, at: CGPoint(x: 126, y: 235), unit: unit, compact: false)
             if let rank = rankLine(caption) {
-                addText(rank, to: layer, x: 125, y: 170, width: 1200, height: 46, size: 32, unit: unit)
+                let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart, theme: theme)
+                addRankBadge(badge, to: layer, x: 124, y: 169, size: 47, unit: unit)
+                addText(rank, to: layer, x: badge == nil ? 125 : 178, y: 170, width: 1140, height: 46, size: 32, unit: unit)
             }
         } else {
             let width = layer.bounds.width
@@ -500,7 +526,9 @@ enum ReelGraphics {
                 }
             }
             if let rank = rankLine(caption) {
-                addText(rank, to: layer, x: 60, y: 3, width: 490, height: 29, size: 25, unit: unit)
+                let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart, theme: theme)
+                addRankBadge(badge, to: layer, x: 60, y: 3, size: 29, unit: unit)
+                addText(rank, to: layer, x: badge == nil ? 60 : 96, y: 3, width: 452, height: 29, size: 25, unit: unit)
             }
             let compact = metrics.count > 3 ? metrics.filter { $0.icon != .squad } : metrics
             if caption.cashoutSequence == nil || caption.story == nil {
@@ -560,7 +588,6 @@ enum ReelGraphics {
         }
         guard let stats = caption.rankedPlayer else { return nil }
         var parts = ["\(formatted(stats.score)) RS"]
-        if let league = stats.league { parts.append(league.uppercased()) }
         if let date = stats.capturedAt {
             let stamp = date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_NZ")))
             parts.append("AS OF \(stamp.uppercased())")
@@ -706,128 +733,133 @@ enum ReelGraphics {
         return layer
     }
 
-    static func addFrame(to parent: CALayer, canvas: CGSize, theme: ReelTheme) {
+    @discardableResult
+    static func addFrame(to parent: CALayer, canvas: CGSize, theme: ReelTheme) -> CALayer {
         let unit = canvas.width / 1920
         let frame = gameplayFrame(canvas)
         let shell = frameTransitionLayer(in: parent, canvas: canvas)
-        func shape(_ vertices: [(CGFloat, CGFloat)]) -> CGPath {
-            polygon(vertices.map { CGPoint(x: $0.0 * unit, y: $0.1 * unit) })
-        }
-        func textureLayer(_ image: CGImage, opacity: Float) -> CALayer {
-            let texture = CALayer()
-            texture.frame = shell.bounds
-            texture.contents = image
-            texture.contentsGravity = .resizeAspectFill
-            texture.opacity = opacity
-            return texture
-        }
+        shell.backgroundColor = CGColor(red: 0.055, green: 0.092, blue: 0.13, alpha: 1)
+        let backdrops = CALayer()
+        backdrops.frame = shell.bounds
+        shell.addSublayer(backdrops)
 
-        let chrome = CAGradientLayer()
-        chrome.frame = shell.bounds
-        chrome.startPoint = CGPoint(x: 0, y: 0.8)
-        chrome.endPoint = CGPoint(x: 1, y: 0.15)
-        chrome.colors = [CGColor(red: 0.23, green: 0.035, blue: 0.085, alpha: 1),
-                         NSColor(DesignTokens.secondaryBackground).cgColor,
-                         CGColor(red: 0.18, green: 0.045, blue: 0.10, alpha: 1)]
-        chrome.locations = [0, 0.52, 1]
-        shell.addSublayer(chrome)
-        if let grid = texture("opening-grid", theme: theme) {
-            shell.addSublayer(textureLayer(grid, opacity: 0.38))
-        }
+        let shade = CAGradientLayer()
+        shade.frame = shell.bounds
+        shade.colors = [CGColor(red: 0.03, green: 0.06, blue: 0.10, alpha: 0.62),
+                        CGColor(red: 0.04, green: 0.09, blue: 0.13, alpha: 0.18),
+                        CGColor(red: 0.04, green: 0.08, blue: 0.12, alpha: 0.46)]
+        shade.locations = [0, 0.57, 1]
+        shell.addSublayer(shade)
 
-        // Angled red plates live in the gutters and carry the existing motion pack's print texture.
-        let plates = CGMutablePath()
-        plates.addPath(shape([(0, 182), (42, 270), (42, 574), (122, 720), (122, 1008), (71, 1080), (0, 1080)]))
-        plates.addPath(shape([(1920, 0), (1888, 0), (1804, 130), (1804, 444), (1878, 573), (1920, 688)]))
-        func plateMask() -> CAShapeLayer {
-            let mask = CAShapeLayer()
-            mask.frame = shell.bounds
-            mask.path = plates
-            return mask
+        let guides = CGMutablePath()
+        for offset in [CGFloat(0), 13, 32] {
+            guides.addLines(between: [CGPoint(x: (21 + offset) * unit, y: 190 * unit),
+                                      CGPoint(x: (122 + offset) * unit, y: 422 * unit),
+                                      CGPoint(x: (122 + offset) * unit, y: 766 * unit)])
+            guides.addLines(between: [CGPoint(x: (1769 + offset) * unit, y: 272 * unit),
+                                      CGPoint(x: (1769 + offset) * unit, y: 615 * unit),
+                                      CGPoint(x: (1908 + offset) * unit, y: 955 * unit)])
         }
-        let red = CAGradientLayer()
-        red.frame = shell.bounds
-        red.startPoint = CGPoint(x: 0, y: 0.96)
-        red.endPoint = CGPoint(x: 1, y: 0.04)
-        red.colors = [accent, CGColor(red: 0.48, green: 0.067, blue: 0.16, alpha: 1),
-                      CGColor(red: 0.72, green: 0.10, blue: 0.21, alpha: 1)]
-        red.locations = [0, 0.42, 1]
-        red.mask = plateMask()
-        shell.addSublayer(red)
-        if let halftone = texture("impact-halftone", theme: theme) {
-            let print = textureLayer(halftone, opacity: 0.45)
-            print.mask = plateMask()
-            shell.addSublayer(print)
-        }
+        let rails = CAShapeLayer()
+        rails.frame = shell.bounds
+        rails.path = guides
+        rails.fillColor = nil
+        rails.strokeColor = frameAccent.copy(alpha: 0.30)
+        rails.lineWidth = 1.6 * unit
+        shell.addSublayer(rails)
 
-        let seams = CGMutablePath()
-        let seamsVertices: [[(CGFloat, CGFloat)]] = [
-            [(23, 226), (65, 312), (65, 566), (143, 709), (143, 1016)],
-            [(1915, 650), (1858, 558), (1787, 440), (1787, 134), (1864, 21)],
-            [(166, 1057), (402, 1057), (419, 1073), (682, 1073)],
-            [(1232, 1057), (1658, 1057), (1679, 1072), (1810, 1072)],
-        ]
-        for vertices in seamsVertices {
-            seams.addLines(between: vertices.map { CGPoint(x: $0.0 * unit, y: $0.1 * unit) })
+        let swashes = CGMutablePath()
+        for (x, y) in [(31.0, 214.0), (1824.0, 732.0)] {
+            swashes.addPath(polygon([CGPoint(x: x * unit, y: y * unit),
+                                     CGPoint(x: (x + 14) * unit, y: y * unit),
+                                     CGPoint(x: (x + 62) * unit, y: (y + 112) * unit),
+                                     CGPoint(x: (x + 49) * unit, y: (y + 112) * unit)]))
         }
-        let edge = CAShapeLayer()
-        edge.frame = shell.bounds
-        edge.path = seams
-        edge.fillColor = nil
-        edge.strokeColor = CGColor(red: 1, green: 0.66, blue: 0.71, alpha: 0.55)
-        edge.lineWidth = 1.6 * unit
-        shell.addSublayer(edge)
+        let marker = CAShapeLayer()
+        marker.frame = shell.bounds
+        marker.path = swashes
+        marker.fillColor = frameAccent.copy(alpha: 0.66)
+        shell.addSublayer(marker)
 
         let trim = CAShapeLayer()
         trim.frame = shell.bounds
         trim.path = CGPath(rect: frame.insetBy(dx: -1.75 * unit, dy: -1.75 * unit), transform: nil)
         trim.fillColor = nil
-        trim.strokeColor = CGColor(gray: 1, alpha: 0.28)
+        trim.strokeColor = CGColor(gray: 1, alpha: 0.47)
         trim.lineWidth = 1.5 * unit
         shell.addSublayer(trim)
 
         let footer = CAGradientLayer()
-        footer.frame = shell.bounds
-        footer.startPoint = CGPoint(x: 0, y: 0)
-        footer.endPoint = CGPoint(x: 0.84, y: 0.18)
-        footer.colors = [CGColor(red: 0.30, green: 0.061, blue: 0.115, alpha: 1),
-                         NSColor(DesignTokens.surface).cgColor, charcoal]
-        footer.locations = [0, 0.27, 0.93]
-        let footerVertices: [(CGFloat, CGFloat)] = [(102, 12), (169, 130), (1734, 130), (1800, 12)]
-        let footerMask = CAShapeLayer()
-        footerMask.frame = shell.bounds
-        footerMask.path = shape(footerVertices)
-        footer.mask = footerMask
+        footer.frame = CGRect(x: 0, y: 0, width: canvas.width, height: frame.minY)
+        footer.colors = [CGColor(red: 0.031, green: 0.047, blue: 0.068, alpha: 0.98),
+                         CGColor(red: 0.055, green: 0.086, blue: 0.120, alpha: 0.90)]
         shell.addSublayer(footer)
-        let footerEdge = CAShapeLayer()
-        footerEdge.frame = shell.bounds
-        let cut = CGMutablePath()
-        cut.addLines(between: footerVertices.map {
-            CGPoint(x: $0.0 * unit, y: $0.1 * unit)
-        })
-        footerEdge.path = cut
-        footerEdge.fillColor = nil
-        footerEdge.strokeColor = CGColor(gray: 1, alpha: 0.20)
-        footerEdge.lineWidth = unit
-        shell.addSublayer(footerEdge)
 
-        let brand = CAShapeLayer()
-        brand.frame = shell.bounds
-        brand.path = shape([(24, 15), (22, 104), (50, 134), (142, 134), (142, 61), (110, 15)])
-        brand.fillColor = CGColor(red: 0.65, green: 0.058, blue: 0.15, alpha: 1)
-        brand.strokeColor = CGColor(red: 1, green: 0.62, blue: 0.68, alpha: 0.69)
-        brand.lineWidth = unit
+        let brand = CALayer()
+        brand.frame = CGRect(x: 52 * unit, y: 20 * unit, width: 75 * unit, height: 99 * unit)
+        brand.backgroundColor = charcoal
+        brand.cornerRadius = 8 * unit
+        brand.borderColor = CGColor(gray: 1, alpha: 0.20)
+        brand.borderWidth = unit
         shell.addSublayer(brand)
         let mark = CALayer()
-        mark.frame = CGRect(x: 47 * unit, y: 45 * unit, width: 70 * unit, height: 69 * unit)
+        mark.frame = CGRect(x: 14 * unit, y: 25 * unit, width: 47 * unit, height: 60 * unit)
         mark.contentsGravity = .resizeAspect
         mark.contents = loadImage(theme.logo, maxPixels: 300) ?? cornerGlyph(theme)
         if mark.contents == nil {
-            addText("H", to: mark, x: 0, y: 0, width: 70, height: 69, size: 55, unit: unit, centered: true)
+            addText("H", to: mark, x: 0, y: 0, width: 47, height: 60, size: 49, unit: unit, centered: true)
         }
-        shell.addSublayer(mark)
-        addText("v\(HighlighterVersion.current)", to: shell, x: 46, y: 25, width: 65, height: 16, size: 14,
-                unit: unit, centered: true, color: CGColor(gray: 1, alpha: 0.78))
+        brand.addSublayer(mark)
+        let underline = CALayer()
+        underline.frame = CGRect(x: 20 * unit, y: 22 * unit, width: 35 * unit, height: 2.5 * unit)
+        underline.backgroundColor = accent
+        brand.addSublayer(underline)
+        addText("v\(HighlighterVersion.current)", to: brand, x: 4, y: 3, width: 67, height: 16, size: 13,
+                unit: unit, centered: true, color: CGColor(gray: 1, alpha: 0.72))
+        return backdrops
+    }
+
+    static func arenaBackdrop(_ artwork: URL?, thumbnail: Data?) -> CGImage? {
+        let source = loadImage(artwork, maxPixels: 1000) ?? thumbnail
+            .flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+            .flatMap { decodedImage($0, maxPixels: 960) }
+        guard let source else { return nil }
+        let image = CIImage(cgImage: source)
+        let blur = image.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 8.5])
+            .cropped(to: image.extent)
+        return CIContext().createCGImage(blur, from: image.extent) ?? source
+    }
+
+    static func addArenaBackdrop(_ image: CGImage, to parent: CALayer, begin: Double, duration: Double) {
+        guard duration > 0 else { return }
+        let layer = CALayer()
+        layer.frame = parent.bounds
+        layer.contents = image
+        layer.contentsGravity = .resizeAspectFill
+        layer.opacity = 0
+        parent.addSublayer(layer)
+        layer.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: duration), forKey: "arena")
+    }
+
+    static func addArenaLabel(_ arena: ReelArena, to parent: CALayer, canvas: CGSize, begin: Double, duration: Double) {
+        let mode = arena.mode == "THE FINALS" ? nil : arena.mode
+        let fields = [arena.map, mode].compactMap { $0 }
+        guard duration > 0, !fields.isEmpty else { return }
+        let unit = canvas.width / 1920
+        let label = fields.joined(separator: "  /  ").uppercased()
+        let width = min(498, max(150, CGFloat(label.count) * 12 + 28))
+        let strip = CALayer()
+        strip.frame = CGRect(x: 153 * unit, y: 1048 * unit, width: width * unit, height: 29 * unit)
+        strip.backgroundColor = CGColor(red: 0.045, green: 0.071, blue: 0.099, alpha: 0.88)
+        strip.cornerRadius = 4 * unit
+        strip.opacity = 0
+        parent.addSublayer(strip)
+        let rule = CALayer()
+        rule.frame = CGRect(x: 5 * unit, y: 6 * unit, width: 3 * unit, height: 17 * unit)
+        rule.backgroundColor = frameAccent
+        strip.addSublayer(rule)
+        addText(label, to: strip, x: 17, y: 0, width: width - 26, height: 29, size: 21, unit: unit)
+        strip.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: duration), forKey: "arena")
     }
 
     static func addFrameEntry(to parent: CALayer, canvas: CGSize, kind: HUDCueKind?, begin: Double, duration: Double) {
@@ -869,46 +901,73 @@ enum ReelGraphics {
     }
 
     static func addPlayerCard(_ player: MontagePlayerCard, alternate: Bool, to parent: CALayer,
-                              canvas: CGSize, begin: Double, duration: Double, framed: Bool) {
+                              canvas: CGSize, begin: Double, duration: Double, framed: Bool, theme: ReelTheme,
+                              switching: Bool, spectating: Bool) {
         let unit = canvas.width / 1920
         let card = CALayer()
         card.frame = CGRect(x: 153 * unit, y: (framed ? 15 : 54) * unit, width: 535 * unit, height: 115 * unit)
-        card.cornerRadius = 13 * unit
-        card.backgroundColor = charcoal.copy(alpha: 0.96)
-        card.borderWidth = 1.5 * unit
-        let tint = alternate ? NSColor(DesignTokens.eventsFastForward).cgColor : accent
-        card.borderColor = tint.copy(alpha: 0.72)
+        card.cornerRadius = 8 * unit
+        card.backgroundColor = CGColor(red: 0.047, green: 0.075, blue: 0.104, alpha: 0.96)
+        card.borderWidth = unit
+        let tint = frameAccent
+        card.borderColor = tint.copy(alpha: 0.38)
+        card.masksToBounds = true
         card.opacity = 0
         parent.addSublayer(card)
-        let reveal = min(0.2 / duration, 0.35)
-        card.add(animation("opacity", values: [0.15, 1, 1], keys: [0, NSNumber(value: reveal), 1],
+        let reveal = min((switching ? 0.13 : 0.18) / duration, 0.35)
+        card.add(animation("opacity", values: [0.28, 1, 1], keys: [0, NSNumber(value: reveal), 1],
                            begin: begin, duration: duration), forKey: "player")
-        addText(alternate ? "ALTERNATE ANGLE" : "PLAYER VIEW", to: card, x: 18, y: 89, width: 291, height: 19,
-                size: 17, unit: unit, color: tint)
+        if switching {
+            let span = min(0.34, duration)
+            card.add(animation("transform.translation.x", values: [-26 * unit, 3 * unit, 0],
+                               keys: [0, 0.72, 1], begin: begin, duration: span), forKey: "camera")
+            let scan = CAGradientLayer()
+            scan.frame = CGRect(x: -110 * unit, y: 0, width: 105 * unit, height: card.bounds.height)
+            scan.startPoint = CGPoint(x: 0, y: 0.5)
+            scan.endPoint = CGPoint(x: 1, y: 0.5)
+            scan.colors = [tint.copy(alpha: 0) ?? tint, tint.copy(alpha: 0.35) ?? tint, tint.copy(alpha: 0) ?? tint]
+            scan.opacity = 0
+            card.addSublayer(scan)
+            scan.add(animation("transform.translation.x", values: [0, 655 * unit], keys: [0, 1], begin: begin,
+                               duration: span), forKey: "sweep")
+            scan.add(animation("opacity", values: [0.85, 0.75, 0], keys: [0, 0.55, 1],
+                               begin: begin, duration: span), forKey: "visibility")
+        }
+        let view = spectating ? "SPECTATING" : (alternate ? "ALTERNATE ANGLE" : "PLAYER VIEW")
+        addText(view, to: card, x: 18, y: 89, width: 277, height: 19, size: 17, unit: unit, color: tint)
         addText(player.name, to: card, x: 18, y: 41, width: 291, height: 44, size: 37, unit: unit)
         if let id = player.embarkID {
             addText(id, to: card, x: 18, y: 13, width: 291, height: 29, size: 21, unit: unit,
                     color: NSColor(DesignTokens.secondaryText).cgColor)
         }
-        if let score = player.matchRank?.scoreAtStart ?? player.rank?.score {
-            let league = player.matchRank?.scoreAtStart == nil ? player.rank?.league : nil
-            addText("\(formatted(score)) RS", to: card, x: 323, y: 48, width: 199, height: 34, size: 29, unit: unit,
-                    color: rankColor(league))
-            addText(league ?? (player.matchRank?.scoreAtStart != nil ? "At match start" : "Profile RS"),
-                    to: card, x: 323, y: 18, width: 199, height: 25, size: 18, unit: unit)
-            if player.matchRank?.delta == nil && (player.rank?.source == .finalsID || player.matchRank != nil) {
-                addText("finals.id", to: card, x: 323, y: 86, width: 199, height: 19, size: 16, unit: unit,
-                        color: NSColor(DesignTokens.secondaryText).cgColor)
-            }
+        let match = player.matchRank
+        let score = match?.scoreAtStart ?? player.rank?.score
+        guard score != nil || match?.delta != nil else { return }
+        let divider = CALayer()
+        divider.frame = CGRect(x: 305 * unit, y: 16 * unit, width: unit, height: 83 * unit)
+        divider.backgroundColor = CGColor(gray: 1, alpha: 0.22)
+        card.addSublayer(divider)
+        let badge = rankBadge(player.rank, displayedScore: score, theme: theme)
+        addRankBadge(badge, to: card, x: 313, y: 23, size: 71, unit: unit)
+        let x: CGFloat = badge == nil ? 325 : 386
+        let width = 519 - x
+        if let score {
+            addText("\(formatted(score)) RS", to: card, x: x, y: 38, width: width, height: 44, size: 31, unit: unit)
         }
-        if let delta = player.matchRank?.delta {
-            let deltaText = delta < 0 ? "−\(formatted(-delta)) RS" : "+\(formatted(delta)) RS"
-            addText(deltaText + " · finals.id", to: card, x: 323, y: 86, width: 199, height: 19, size: 16, unit: unit)
+        if let delta = match?.delta {
+            addText(signedScore(delta), to: card, x: x, y: score == nil ? 38 : 17, width: width, height: 23, size: 19, unit: unit)
+        } else if match?.scoreAtStart != nil {
+            addText("At match start", to: card, x: x, y: 17, width: width, height: 23, size: 18, unit: unit)
+        }
+        if player.rank?.source == .finalsID || match != nil {
+            addText("finals.id", to: card, x: x, y: 84, width: width, height: 19, size: 16, unit: unit,
+                    color: NSColor(DesignTokens.secondaryText).cgColor)
         }
     }
 
     static func addFramedCaption(_ caption: ReelCaption?, activity: [ReelActivityCue], to parent: CALayer,
-                                 canvas: CGSize, begin: Double, duration: Double, showsPlayerCard: Bool = false) {
+                                 canvas: CGSize, begin: Double, duration: Double, showsPlayerCard: Bool = false,
+                                 theme: ReelTheme) {
         guard duration > 0 else { return }
         let unit = canvas.width / 1920
         let panel = CALayer()
@@ -959,33 +1018,19 @@ enum ReelGraphics {
             divider.frame = CGRect(x: 917 * unit, y: 29 * unit, width: unit, height: 80 * unit)
             divider.backgroundColor = CGColor(gray: 1, alpha: 0.2)
             panel.addSublayer(divider)
-            let league = matchScore == nil ? profile?.league : nil
-            let tint = rankColor(league)
-            let mark = CAShapeLayer()
-            mark.frame = CGRect(x: 940 * unit, y: 78 * unit, width: 30 * unit, height: 30 * unit)
-            let side = mark.bounds.width
-            mark.path = polygon([CGPoint(x: 0.5 * side, y: side), CGPoint(x: 0.96 * side, y: 0.76 * side),
-                                 CGPoint(x: 0.86 * side, y: 0.28 * side), CGPoint(x: 0.5 * side, y: 0.03 * side),
-                                 CGPoint(x: 0.14 * side, y: 0.28 * side), CGPoint(x: 0.04 * side, y: 0.76 * side)])
-            mark.strokeColor = tint
-            mark.lineWidth = 2.5 * unit
-            mark.fillColor = tint.copy(alpha: 0.3)
-            panel.addSublayer(mark)
+            let badge = rankBadge(profile, displayedScore: score, theme: theme)
+            addRankBadge(badge, to: panel, x: 933, y: 70, size: 45, unit: unit)
             let text = score.map { "\(formatted($0)) RS" } ?? "Ranked result"
-            addText(text, to: panel, x: 978, y: 71, width: 313, height: 48, size: 38, unit: unit)
+            addText(text, to: panel, x: badge == nil ? 940 : 982, y: 71, width: 313, height: 48, size: 38, unit: unit)
             let markContext: String
             if let delta = rankedMatch?.delta {
-                let signed = delta < 0 ? "−\(formatted(-delta))" : "+\(formatted(delta))"
-                markContext = "\(signed) RS this match"
+                markContext = signedScore(delta) + " this match"
             } else if matchScore != nil {
                 markContext = "At match start"
             } else {
-                markContext = league.map { "\($0) · profile RS" } ?? "Profile RS"
+                markContext = "Profile RS"
             }
-            let color = rankedMatch?.delta.map {
-                NSColor($0 < 0 ? DesignTokens.accent : $0 > 0 ? DesignTokens.success : DesignTokens.text).cgColor
-            }
-            addText(markContext, to: panel, x: 940, y: 39, width: 345, height: 33, size: 25, unit: unit, color: color)
+            addText(markContext, to: panel, x: 940, y: 39, width: 345, height: 33, size: 25, unit: unit)
             if rankedMatch != nil || profile?.source == .finalsID || caption?.rankedElimination != nil {
                 addText("Finals.ID · finals.id", to: panel, x: 940, y: 19, width: 285, height: 21, size: 19,
                         unit: unit, color: NSColor(DesignTokens.secondaryText).cgColor)
@@ -993,16 +1038,31 @@ enum ReelGraphics {
         }
     }
 
-    private static func rankColor(_ league: String?) -> CGColor {
-        let color: NSColor
-        switch league?.lowercased().split(separator: " ").first {
-        case "ruby": color = NSColor(DesignTokens.accent)
-        case "diamond", "platinum": color = NSColor(DesignTokens.eventsFastForward)
-        case "gold": color = NSColor(DesignTokens.yellow)
-        case "bronze": color = NSColor(DesignTokens.eventsKillStreak)
-        default: color = NSColor(DesignTokens.secondaryText)
-        }
-        return color.cgColor
+    private static func signedScore(_ points: Int) -> String {
+        (points < 0 ? "−" : "+") + points.magnitude.formatted(.number.locale(Locale(identifier: "en_NZ"))) + " RS"
+    }
+
+    private static func rankBadge(_ player: RankedPlayerSnapshot?, displayedScore: Int?, theme: ReelTheme) -> CGImage? {
+        guard let player, displayedScore == nil || player.score == displayedScore,
+              let league = player.league?.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }),
+              let tier = league.first, let root = theme.embarkArtwork?.appendingPathComponent("ranks") else { return nil }
+        if tier == "ruby" { return loadImage(root.appendingPathComponent("ruby.png"), maxPixels: 192) }
+        guard ["bronze", "silver", "gold", "platinum", "diamond"].contains(tier) else { return nil }
+        let division = league.last.flatMap { Int($0) }.flatMap { (1...4).contains($0) ? $0 : nil }
+        guard let image = loadImage(root.appendingPathComponent("\(tier)-\(division ?? 4).png"), maxPixels: 192) else { return nil }
+        if division != nil { return image }
+        // The profile only provides a tier. Use the crest above the division plaque.
+        return image.cropping(to: CGRect(x: image.width / 8, y: image.height / 10,
+                                       width: image.width * 3 / 4, height: image.height * 54 / 100))
+    }
+
+    private static func addRankBadge(_ image: CGImage?, to panel: CALayer, x: CGFloat, y: CGFloat, size: CGFloat, unit: CGFloat) {
+        guard let image else { return }
+        let badge = CALayer()
+        badge.frame = CGRect(x: x * unit, y: y * unit, width: size * unit, height: size * unit)
+        badge.contentsGravity = .resizeAspect
+        badge.contents = image
+        panel.addSublayer(badge)
     }
 
     static func animationLayers(canvas: CGSize) -> (parent: CALayer, video: CALayer) {
@@ -1075,7 +1135,11 @@ enum ReelGraphics {
 
     private static func loadImage(_ url: URL?, maxPixels: Int) -> CGImage? {
         guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        return decodedImage(source, maxPixels: maxPixels)
+    }
+
+    private static func decodedImage(_ source: CGImageSource, maxPixels: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,

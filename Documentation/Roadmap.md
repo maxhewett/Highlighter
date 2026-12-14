@@ -117,6 +117,8 @@
 - [x] E34 Browse the combined library and request folder scans or highlight rechecks using the existing child pairing.
 - [x] E35 Play paired recordings from the parent and inspect, cancel, or retry the selected processing job.
 - [x] E36 Share structured parent and child troubleshooting reports through Activity and the read-only command-line client.
+- [x] E37 Cut between corroborated player views on one fight timeline and preserve separate plays from the same match.
+- [x] E38 Style framed exports with arena artwork, match labels, official rank badges, and an animated player-card handoff.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

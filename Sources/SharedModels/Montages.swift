@@ -147,6 +147,9 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public var playerCard: MontagePlayerCard?
     public var angleCues: [MontageAngleCue]?
     public var alternateAngle: Bool?
+    /// This shot continues the preceding shot on the same game timeline.
+    public let cameraCut: Bool?
+    public var arena: ReelArena?
     public var capturedAt: Date?
     public var contributorID: UUID? { child?.instanceID ?? childRecording?.instanceID }
     public var duration: Double { streak?.elapsed(at: end, from: start) ?? (end - start) }
@@ -155,7 +158,8 @@ public struct MontageClip: Codable, Sendable, Equatable {
                 start: Double, end: Double, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
                 streak: ReelStreak? = nil, child: ChildMontageMedia? = nil, playerCard: MontagePlayerCard? = nil,
                 angleCues: [MontageAngleCue]? = nil, alternateAngle: Bool? = nil,
-                childRecording: ChildMontageRecording? = nil, capturedAt: Date? = nil) {
+                childRecording: ChildMontageRecording? = nil, capturedAt: Date? = nil, cameraCut: Bool? = nil,
+                arena: ReelArena? = nil) {
         self.recordingID = recordingID
         self.sourceFingerprint = sourceFingerprint
         self.sourceReelID = sourceReelID
@@ -170,7 +174,9 @@ public struct MontageClip: Codable, Sendable, Equatable {
         self.playerCard = playerCard
         self.angleCues = angleCues
         self.alternateAngle = alternateAngle
+        self.cameraCut = cameraCut
         self.capturedAt = capturedAt
+        self.arena = arena
     }
 }
 
