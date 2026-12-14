@@ -196,7 +196,7 @@ private func steal(at time: Double) -> HUDCue {
     let firstAndSecond = FinalsPlayPlanner.plan(cues: kills, in: range).map(\.segment)
     #expect(firstAndSecond.compactMap { $0.streak?.count } == [1, 2, 3, 1, 2, 3])
     #expect(firstAndSecond.filter { $0.streak?.count == 3 }.allSatisfy {
-        $0.caption?.story?.title == "VIEW brings the streak to three" && $0.caption?.play?.eliminations == 1
+        $0.caption?.story?.title == "VIEW adds another kill to the streak" && $0.caption?.play?.eliminations == 1
     })
     #expect(firstAndSecond.first?.caption?.story?.title == "VIEW starts a streak")
     #expect(firstAndSecond.allSatisfy { $0.streak?.fastForwards.isEmpty == true })
@@ -211,6 +211,45 @@ private func steal(at time: Double) -> HUDCue {
     let switchView = cue(.assist, 72, player: "OTHER", perspective: .spectator)
     let spectator = FinalsPlayPlanner.plan(cues: Array(kills.prefix(3)) + [switchView], in: range)
     #expect(spectator.isEmpty)
+}
+
+@Test func dailyReelReeditsSplitStreaksFromSavedCues() throws {
+    // Synthetic cues reproduce the two halves of a six-kill life with a 25-second gap.
+    let kills = [10.0, 17.2, 24.55, 49.5, 60.45, 74.6].map { cue(.elimination, $0, player: "VIEW") }
+    let combat = [cue(.teamWipe, 18.5), cue(.assist, 37, player: "VIEW"),
+                  cue(.assist, 63.4, player: "VIEW"), cue(.assist, 66.5, player: "VIEW"), cue(.teamWipe, 76.7)]
+    let evidence = kills + combat
+    let range = ScanRange(start: 0, end: 90)
+    let recording = Recording(path: "/tmp/synthetic.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    let oldCuts = [
+        ReelSegment(start: 3, end: 33, cues: kills.prefix(3).map(\.id)),
+        ReelSegment(start: 42.5, end: 84, cues: kills.suffix(3).map(\.id)),
+    ]
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+                            detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0,
+                            scanSeconds: 0, cues: evidence, segments: oldCuts, artifact: nil, editorVersion: 4)
+    let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .stinger, transitionSeconds: 0.75, title: "Daily Reel", maxSeconds: 90)
+    let reel = DailyMontagePlanner.plan(request: request, sources: [.init(recording: recording, report: report)])
+    let play = try #require(reel.clips.first)
+    let streak = try #require(play.streak)
+    #expect(reel.clips.count == 1)
+    #expect(play.caption?.story?.title == "VIEW strings together six kills")
+    #expect(play.caption?.play?.eliminations == 6)
+    #expect(streak.eliminations == kills.map(\.firstSeen))
+    #expect(streak.fastForwards.contains { $0.start > 24.55 && $0.end <= 34 && $0.duration >= 6 })
+    #expect(streak.fastForwards.contains { $0.start > 37 && $0.end <= 46.5 && $0.duration >= 6 })
+    #expect(streak.fastForwards.allSatisfy { gap in
+        evidence.allSatisfy { $0.firstSeen < gap.start || $0.firstSeen >= gap.end }
+    })
+    let elapsed = streak.elapsed(at: 74.6, from: play.start)
+    #expect(elapsed < 74.6 - play.start - 8)
+    #expect(abs(streak.sourceTime(at: elapsed, from: play.start) - 74.6) < 0.001)
+
+    let withDeath = FinalsPlayPlanner.plan(cues: evidence + [cue(.death, 40)], in: range)
+    #expect(!withDeath.contains { $0.segment.start < 40 && $0.segment.end > 49.5 })
+    #expect(withDeath.compactMap { $0.segment.streak?.count }.max() == 3)
 }
 
 @Test func streakTimeMappingReachesTheRightActionAfterCompressedGaps() throws {

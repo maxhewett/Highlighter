@@ -128,11 +128,18 @@ public enum HighlightScoring {
             let chain = kills.filter { streak.eliminations.contains($0.firstSeen) && $0.perspective == .firstPerson }
             let ordinal = streak.count
             if let last = chain.last, ordinal >= max(3, selection.minimumEvents) {
-                let count = countWord(ordinal)
-                let text = namedActor(last).map { player in
-                    chain.count == ordinal ? "\(player) strings together \(count) kills" : "\(player) brings the streak to \(count)"
-                } ?? "The streak reaches \(count)"
-                add(last, text, score: 10 + Double(min(ordinal, 12)) * 1.8 + Double(chain.count), evidence: chain)
+                let player = namedActor(last) ?? "The player"
+                let count = countWord(chain.count)
+                let text: String
+                if chain.count == ordinal {
+                    text = "\(player) strings together \(count) kills"
+                } else if chain.count == 1 {
+                    text = "\(player) adds another kill to the streak"
+                } else {
+                    text = "\(player) adds \(count) kills to the streak"
+                }
+                add(last, text, score: 10 + Double(min(chain.count, 12)) * 2.4 + Double(min(ordinal, 12)) * 0.4,
+                    evidence: chain)
             } else if let last = chain.last, streak.lifeStart != nil {
                 let player = namedActor(last) ?? "The player"
                 let text = ordinal == 1 ? "\(player) starts a streak" : "\(player) adds to the streak"

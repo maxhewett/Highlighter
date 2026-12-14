@@ -22,7 +22,12 @@ public struct DailyMontagePipeline: Sendable {
 
     public static func enqueue(_ input: DailyMontageRequest, in store: LibraryStore,
                                instances: InstanceHub? = nil) async throws -> PersistentJob {
-        try await store.enqueueMontage(plan(input, in: store, instances: instances))
+        let plan = try await plan(input, in: store, instances: instances)
+        if plan.clips.isEmpty, let children = plan.childSummaries, children.allSatisfy({ $0.availableHighlights == 0 }) {
+            let dateBasis = input.dateBasis == .recorded ? "recording dates" : "import dates"
+            throw PlatformError.invalid("The parent and connected children have no finished highlights in these \(dateBasis).")
+        }
+        return try await store.enqueueMontage(plan)
     }
 
     public static func plan(_ input: DailyMontageRequest, in store: LibraryStore,
@@ -54,7 +59,9 @@ public struct DailyMontagePipeline: Sendable {
         let remote = try await instances.childClips(request: request, window: window, selection: selection,
                                                     localFingerprints: Set(local.clips.map(\.sourceFingerprint)))
         let dates = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0.recording.recordedAt) })
-        return DailyMontagePlanner.combine(local, localDates: dates, remote: remote)
+        let combined = DailyMontagePlanner.combine(local, localDates: dates, remote: remote.clips)
+        return DailyMontagePlan(request: combined.request, clips: combined.clips, presentation: combined.presentation,
+                                childSummaries: remote.summaries.isEmpty ? nil : remote.summaries)
     }
 
     public func process(_ job: PersistentJob) async throws {

@@ -14,8 +14,8 @@
 	<string>rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
-	<key>SUAllowsAutomaticUpdates</key>
-	<false/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

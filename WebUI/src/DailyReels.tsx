@@ -174,6 +174,7 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
         </div>
         {reportError && <p className="error" role="alert">{reportError}</p>}
         <div className="reels-preview-actions">
+          {canManage && visibleReport && <DiscordReelButton key={visibleReport.jobID} reelID={visibleReport.jobID}/>}
           {canEdit && !visibleReport && savedSettings && <button type="button" className="secondary-button"
             onClick={() => begin(savedSettings)}>Use these settings</button>}
           {canEdit && (selected.state === 'queued' || selected.state === 'running') &&
@@ -218,6 +219,17 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
   }
 
   return <div className="reels-playback">
+    {Boolean(report.plan.childSummaries?.length) && <ul className="reels-child-summary" aria-label="Child highlights">
+      {report.plan.childSummaries?.map(child => {
+        const used = clips.filter(clip => clip.child?.instanceID === child.instanceID).length;
+        const basis = options.dateBasis === 'recorded' ? 'recording' : 'import';
+        const outcome = used ? used + (used === 1 ? ' play included' : ' plays included')
+          : child.availableHighlights === 0 ? 'No finished highlights in the selected ' + basis + ' dates'
+          : child.eligiblePlays === 0 ? 'No available plays matched the reel settings'
+          : 'No eligible plays selected within the reel length';
+        return <li key={child.instanceID}><strong>{child.name}</strong><span>{outcome}</span></li>;
+      })}
+    </ul>}
     <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)} videoRef={video}
       markers={edited.markers} playStarts={edited.starts} onLoadedMetadata={event => {
         if (pending.current === null) return;
@@ -242,9 +254,8 @@ function ReelPlayback({report, canManage, reuse}: {report: MontageReport; canMan
           ? clip.child.name + ' · ' + clip.recordingTitle
           : <a href={'#highlights?recording=' + encodeURIComponent(clip.recordingID)}>{clip.recordingTitle}</a>}</li>)}</ul>
       </div>}
-      {(canManage || reuse) && <div className="playback-detail-actions">
-        {canManage && <DiscordReelButton reelID={report.jobID}/>}
-        {reuse && <button type="button" className="secondary-button" onClick={reuse}>Use these settings</button>}
+      {reuse && <div className="playback-detail-actions">
+        <button type="button" className="secondary-button" onClick={reuse}>Use these settings</button>
       </div>}
     </>}/>
   </div>;

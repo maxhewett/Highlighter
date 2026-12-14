@@ -4,7 +4,7 @@ import type { HUDCue, Job, ReelProgressMarker, ReelProcessingProgress } from './
 import './processing.css';
 
 const phaseTitles: Record<ReelProcessingProgress['phase'], string> = {
-  scanning: 'Analyzing HUD', planning: 'Planning cuts', rendering: 'Rendering MP4', saving: 'Saving MP4',
+  scanning: 'Analyzing HUD', recovering: 'Recovering damaged video', planning: 'Planning cuts', rendering: 'Rendering MP4', saving: 'Saving MP4',
 };
 const symbols: Record<HUDCue['kind'], typeof Target> = {
   elimination: Crosshair, assist: Users, death: Skull, teamWipe: Skull,

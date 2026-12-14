@@ -51,8 +51,9 @@ import ServerCore
         let validateSource: @Sendable (Recording) async throws -> URL = {
             try await MediaPaths.authorized($0, folders: store.watchedFolders(configured: c.watchedFolders))
         }
+        let video = VideoProcessor(ffprobe: c.ffprobePath, ffmpeg: c.ffmpegPath)
         let importer = ImportPipeline(
-            store: store, video: VideoProcessor(ffprobe: c.ffprobePath, ffmpeg: c.ffmpegPath),
+            store: store, video: video,
             thumbnails: storage.appendingPathComponent("thumbnails"),
             automaticHighlights: c.automaticHighlights != false, validateSource: validateSource
         )
@@ -66,7 +67,7 @@ import ServerCore
                                           posters: storage.appendingPathComponent("reel-posters"),
                                           previews: storage.appendingPathComponent("reel-scan-previews"), theme: theme,
                                           finalsLookup: finalsLookup, finalsRoster: { try await discord.finalsRoster() },
-                                          validateSource: validateSource)
+                                          video: video, validateSource: validateSource)
         let montages = DailyMontagePipeline(store: store, outputs: outputs,
                                             theme: theme, instances: instances, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in

@@ -98,7 +98,7 @@ public struct ReelProgressMarker: Codable, Sendable, Equatable {
 }
 
 public struct ReelProcessingProgress: Codable, Sendable, Equatable {
-    public enum Phase: String, Codable, Sendable { case scanning, planning, rendering, saving }
+    public enum Phase: String, Codable, Sendable { case scanning, recovering, planning, rendering, saving }
     public let phase: Phase
     public let fraction: Double?
     public let range: ScanRange?
@@ -554,9 +554,13 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
         let legacy = segments.allSatisfy { $0.caption == nil }
         let kinds: [HUDCueKind] = legacy ? [.cashoutSteal, .cashoutComplete, .stealStopped, .teamWipe, .elimination, .assist, .revive]
             : [.teamWipe, .elimination, .assist, .cashoutSteal, .stealStopped, .cashoutComplete, .revive]
+        let streaks = segments.compactMap(\.streak)
+        let lives = Dictionary(grouping: streaks.filter { $0.lifeStart != nil }, by: \.lifeStart)
+        let visibleStreaks = lives.values.map { Set($0.flatMap(\.eliminations)).count } +
+            streaks.filter { $0.lifeStart == nil }.map { $0.eliminations.count }
         if segments.count == 1, let story = segments.first?.caption?.story {
             headline = story.title
-        } else if let longest = segments.compactMap(\.streak?.count).max(), longest >= 3 {
+        } else if let longest = visibleStreaks.max(), longest >= 3 {
             headline = "\(longest)-kill streak highlights"
         } else if let story = segments.compactMap(\.caption).first(where: {
             $0.kind == .stealStopped || $0.story?.requiredWindow != nil
@@ -587,7 +591,7 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
 }
 
 public struct ReelReport: Codable, Sendable {
-    public static let currentEditorVersion = 4
+    public static let currentEditorVersion = 5
     public let jobID: UUID
     public let recordingID: UUID
     public let sourceFingerprint: String

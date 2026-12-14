@@ -27,11 +27,13 @@ public struct PlannedPlay: Sendable {
 public enum FinalsPlayPlanner {
     private static let combatGap = 8.0
     private static let eliminationGap = 15.0
-    private static let streakEditGap = 22.0
+    private static let streakEditGap = 30.0
     private static let minimumStreak = 3
     private static let objectiveGap = 14.0
     private static let maximumActionSpan = 37.0
     private static let maximumPlayDuration = 52.0
+    private static let maximumStreakActionSpan = 82.0
+    private static let maximumStreakPlayDuration = 96.0
 
     private struct Boundary {
         let time: Double
@@ -82,6 +84,12 @@ public enum FinalsPlayPlanner {
         }
         let lifeKills = selection.events.contains(.elimination)
             ? qualifyingLifeKills(in: candidates, deaths: deaths, minimum: max(minimumStreak, selection.minimumEvents)) : [:]
+        var nextStreakKill: HUDCue?
+        var upcomingKills = Array<HUDCue?>(repeating: nil, count: anchors.count)
+        for index in anchors.indices.reversed() {
+            if lifeKills[anchors[index].id] != nil { nextStreakKill = anchors[index] }
+            upcomingKills[index] = nextStreakKill
+        }
         var groups: [Group] = []
         var current: Group?
         for (index, cue) in anchors.enumerated() {
@@ -98,11 +106,19 @@ public enum FinalsPlayPlanner {
             let gap = cue.firstSeen - previous.firstSeen
             var gapLimit = max(selection.windowSeconds,
                                previous.kind.isObjective || cue.kind.isObjective ? objectiveGap : nearObjective ? 11 : combatGap)
-            if cue.kind == .elimination, let lastElimination = group.cues.last(where: { $0.kind == .elimination }),
-               HighlightScoring.sharesCombatView(lastElimination, cue) {
-                let sameStreak = lifeKills[cue.id].map { $0.start == lifeKills[lastElimination.id]?.start } == true
-                let limit = sameStreak ? streakEditGap : eliminationGap
-                if cue.firstSeen - lastElimination.firstSeen <= limit { gapLimit = max(gapLimit, limit) }
+            let lastElimination = group.cues.last { $0.kind == .elimination }
+            if cue.kind == .elimination, let lastElimination, HighlightScoring.sharesCombatView(lastElimination, cue),
+               cue.firstSeen - lastElimination.firstSeen <= eliminationGap {
+                gapLimit = max(gapLimit, eliminationGap)
+            }
+            // An assist or objective between two confirmed kills can be part of the same play.
+            var keepsStreakTogether = false
+            if let lastElimination, let lastKill = lifeKills[lastElimination.id], let nextKill = upcomingKills[index],
+               lifeKills[nextKill.id]?.start == lastKill.start,
+               nextKill.firstSeen - lastElimination.firstSeen <= streakEditGap,
+               nextKill.firstSeen - first.firstSeen <= maximumStreakActionSpan {
+                keepsStreakTogether = true
+                gapLimit = max(gapLimit, streakEditGap)
             }
             let death = group.isSpectator ? nil : deaths.first {
                 $0 > previous.firstSeen + 0.15 && $0 <= cue.firstSeen
@@ -112,7 +128,9 @@ public enum FinalsPlayPlanner {
                     $0.firstSeen < cue.firstSeen && $0.perspective != .unknown && changesView(from: group.lastPlayer, to: $0)
             }
             let viewChange = interveningView != nil || (gap > 0.1 && changesView(from: group.lastPlayer, to: cue))
-            let tooLong = cue.firstSeen - first.firstSeen > maximumActionSpan
+            let containsStreak = group.cues.lazy.filter { lifeKills[$0.id] != nil }.prefix(2).count == 2
+            let spanLimit = keepsStreakTogether || containsStreak ? maximumStreakActionSpan : maximumActionSpan
+            let tooLong = cue.firstSeen - first.firstSeen > spanLimit
             if death != nil || viewChange || gap > gapLimit || tooLong {
                 let nextAction = interveningView?.firstSeen ?? cue.firstSeen
                 let midpoint = (min(nextAction, visibleEnd(previous)) + nextAction) / 2
@@ -191,7 +209,7 @@ public enum FinalsPlayPlanner {
         }
         for (previous, next) in zip(run, run.dropFirst()) where next.firstSeen - previous.firstSeen > threshold {
             let context = [previous] + cues.filter {
-                $0.firstSeen > previous.firstSeen && $0.firstSeen < next.firstSeen
+                $0.visibleOnRecordingTimeline && $0.firstSeen > previous.firstSeen && $0.firstSeen < next.firstSeen
             }.sorted { $0.firstSeen < $1.firstSeen }
             guard !context.contains(where: { $0.kind == .death }) else { continue }
             var protectedUntil = previous.firstSeen
@@ -218,14 +236,15 @@ public enum FinalsPlayPlanner {
         let minimumEnd = min(range.end, last.firstSeen + 0.05)
         let endOfAction = group.cues.map(visibleEnd).max() ?? last.firstSeen
         let naturalEnd = endOfAction + (objective ? 7.0 : 5.0)
+        let durationLimit = (streak?.eliminations.count ?? 0) > 1 ? maximumStreakPlayDuration : maximumPlayDuration
         let terminalDeath = group.isSpectator ? nil : deaths.first {
             $0 > last.firstSeen + 0.15 && $0 <= endOfAction + 6.0
         }
 
         var cap = Boundary(time: range.end, reason: .scanEnd)
         if let right = group.right, right.time < cap.time { cap = right }
-        if start + maximumPlayDuration < cap.time {
-            cap = Boundary(time: start + maximumPlayDuration, reason: .editorLimit)
+        if start + durationLimit < cap.time {
+            cap = Boundary(time: start + durationLimit, reason: .editorLimit)
         }
         if let terminalDeath, terminalDeath + 1.1 <= cap.time {
             cap = Boundary(time: terminalDeath + 1.1, reason: .deathCard)
@@ -253,7 +272,7 @@ public enum FinalsPlayPlanner {
         let windowEnd = min(cap.time, endOfAction + (objective ? 10.0 : 8.0))
         let window = reason == .activityGap && windowEnd - windowStart >= 0.8
             ? ScanRange(start: windowStart, end: windowEnd) : nil
-        let earliestLead = max(range.start, group.left?.time ?? range.start, start - 4, (window?.end ?? end) - maximumPlayDuration)
+        let earliestLead = max(range.start, group.left?.time ?? range.start, start - 4, (window?.end ?? end) - durationLimit)
         let leadWindow = start - earliestLead >= 0.8 ? ScanRange(start: earliestLead, end: min(first.firstSeen, start + 1.25)) : nil
         return (PlannedPlay(segment: segment, audioLeadWindow: leadWindow, audioCutWindow: window), moment)
     }

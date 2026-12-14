@@ -346,7 +346,7 @@ export function DiscordReelButton({reelID}: {reelID: string}) {
   }
 
   if (loadError) return <span className="daily-publish-feedback" role="status">Discord unavailable · {loadError}</span>;
-  if (!status) return null;
+  if (!status) return <small className="daily-publish-feedback" role="status">Checking Discord status…</small>;
   if (status.managedByParent && !delivery?.messageURL) return null;
   if (!status.configured) return <a className="secondary-button" href="#publishing"><Send size={15}/> Set up Discord</a>;
   if (delivery?.messageURL) return <a className="secondary-button" href={delivery.messageURL} target="_blank" rel="noreferrer">

@@ -249,24 +249,28 @@ public actor InstanceHub {
     }
 
     public func childClips(request: DailyMontageRequest, window: DateInterval, selection: HighlightSelection,
-                           localFingerprints: Set<String>) async throws -> [(clip: MontageClip, date: Date)] {
+                           localFingerprints: Set<String>) async throws -> (clips: [(clip: MontageClip, date: Date)], summaries: [MontageChildSummary]) {
         let settings = try preferences()
-        guard settings.role == .parent, request.includeChildren != false else { return [] }
+        guard settings.role == .parent, request.includeChildren != false else { return ([], []) }
         let currentRevision = revision
         var fingerprints = localFingerprints
         var clips: [(MontageClip, Date)] = []
+        var summaries: [MontageChildSummary] = []
         for link in settings.links {
             let response = try await readSession(from: link, window: window, dateBasis: request.dateBasis)
             guard !response.pending else { throw ConnectionIssue("Waiting for \(link.child.name) to finish analyzing this session’s recordings.") }
+            let previousCount = clips.count
             for highlight in response.highlights {
                 let picks = Self.candidates(highlight, from: link.child, players: Set(request.players ?? []), selection: selection)
                 if !picks.isEmpty, fingerprints.insert(highlight.recordingFingerprint).inserted {
                     clips += picks.map { ($0, highlight.recordedAt) }
                 }
             }
+            summaries.append(.init(instanceID: link.child.id, name: link.child.name, availableHighlights: response.highlights.count,
+                                   eligiblePlays: clips.count - previousCount))
         }
         guard currentRevision == revision else { throw ConnectionIssue("Instance settings changed. Try building the reel again.") }
-        return clips
+        return (clips, summaries)
     }
 
     private static func candidates(_ highlight: SharedHighlight, from child: InstanceChild,

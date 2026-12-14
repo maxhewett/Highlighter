@@ -195,15 +195,32 @@ public struct MontageAngleCue: Codable, Sendable, Equatable {
     }
 }
 
+public struct MontageChildSummary: Codable, Sendable, Equatable {
+    public let instanceID: UUID
+    public let name: String
+    public let availableHighlights: Int
+    public let eligiblePlays: Int
+
+    public init(instanceID: UUID, name: String, availableHighlights: Int, eligiblePlays: Int) {
+        self.instanceID = instanceID
+        self.name = name
+        self.availableHighlights = availableHighlights
+        self.eligiblePlays = eligiblePlays
+    }
+}
+
 public struct DailyMontagePlan: Codable, Sendable, Equatable {
     public let request: DailyMontageRequest
     public let clips: [MontageClip]
     public let presentation: ReelPresentation?
+    public let childSummaries: [MontageChildSummary]?
 
-    public init(request: DailyMontageRequest, clips: [MontageClip], presentation: ReelPresentation? = nil) {
+    public init(request: DailyMontageRequest, clips: [MontageClip], presentation: ReelPresentation? = nil,
+                childSummaries: [MontageChildSummary]? = nil) {
         self.request = request
         self.clips = clips
         self.presentation = presentation
+        self.childSummaries = childSummaries
     }
 }
 

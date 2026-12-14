@@ -349,6 +349,16 @@ private func pixel(_ image: CGImage, at point: CGPoint) throws -> [UInt8] {
     #expect(jobs.allSatisfy { $0.state != .running })
 }
 
+@Test func onlyNativeDecoderErrorsTriggerVideoRecovery() {
+    let video = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.decodeFailed.rawValue)
+    let wrapped = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue,
+                          userInfo: [NSUnderlyingErrorKey: video])
+    #expect(VideoProcessor.isDecodeFailure(video))
+    #expect(VideoProcessor.isDecodeFailure(wrapped))
+    #expect(!VideoProcessor.isDecodeFailure(NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError)))
+    #expect(!VideoProcessor.isDecodeFailure(PlatformError.media("Cannot Decode")))
+}
+
 @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/ffmpeg") && FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/ffprobe"), "Requires optional Homebrew FFmpeg tools"))
 func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
@@ -368,6 +378,11 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     try await video.thumbnail(url: source, duration: metadata.duration, destination: thumbnail)
     let imageSource = try #require(CGImageSourceCreateWithURL(thumbnail as CFURL, nil))
     #expect(CGImageSourceCreateImageAtIndex(imageSource, 0, nil) != nil)
+    let recovered = root.appendingPathComponent("recovered.mp4")
+    try await video.recoverForEditing(source: source, destination: recovered, duration: metadata.duration)
+    let recoveredMetadata = try await video.metadata(url: recovered)
+    #expect(recoveredMetadata.codec == "avc1" && recoveredMetadata.playbackCompatible)
+    #expect(abs(recoveredMetadata.duration - metadata.duration) <= 0.1)
     #expect(try MediaPaths.fingerprint(source) == fingerprint)
 }
 

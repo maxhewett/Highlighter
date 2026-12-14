@@ -68,6 +68,12 @@
 .reels-playback .video-player { margin-top: 0; }
 .reels-preview-actions:empty { display: none; }
 .reels-preview-actions { padding-top: 10px; border-top: 1px solid var(--colors-border); }
+.reels-child-summary {
+  display: grid; gap: 6px; list-style: none; padding: 10px 12px; margin: 0 0 12px;
+  border: 1px solid var(--colors-border); border-radius: var(--radii-small); font-size: 13px;
+}
+.reels-child-summary li { display: flex; gap: 4px 12px; flex-wrap: wrap; }
+.reels-child-summary span { color: var(--colors-secondary-text); }
 
 .reels-builder {
   display: grid;

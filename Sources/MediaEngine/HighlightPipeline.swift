@@ -16,9 +16,11 @@ public struct HighlightPipeline: Sendable {
     private let validateSource: @Sendable (Recording) async throws -> URL
     private let finalsLookup: ArenyzeMatches?
     private let finalsRoster: @Sendable () async throws -> FinalsRoster
+    private let video: VideoProcessor
 
     public init(store: LibraryStore, outputs: ClipOutputs, posters: URL? = nil, previews: URL? = nil, theme: ReelTheme = .init(),
                 finalsLookup: ArenyzeMatches? = nil, finalsRoster: @escaping @Sendable () async throws -> FinalsRoster = { .init() },
+                video: VideoProcessor = .init(),
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
         self.outputs = outputs
@@ -27,6 +29,7 @@ public struct HighlightPipeline: Sendable {
         self.theme = theme
         self.finalsLookup = finalsLookup
         self.finalsRoster = finalsRoster
+        self.video = video
         self.validateSource = validateSource
     }
 
@@ -41,6 +44,34 @@ public struct HighlightPipeline: Sendable {
             throw PlatformError.invalid("The recording is unavailable for analysis.")
         }
         let source = try await validateSource(recording)
+        do {
+            try await build(job, recording: recording, source: source, original: source, preview: preview)
+        } catch {
+            try Task.checkCancellation()
+            let cause = (error as? FrameReadFailure)?.cause ?? error
+            guard VideoProcessor.isDecodeFailure(cause) else { throw error }
+            let detail = error is FrameReadFailure ? error.localizedDescription : "\(recording.filename). \(error.localizedDescription)"
+            guard let metadata = recording.metadata else { throw error }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("highlighter-recovery-" + UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let recovered = directory.appendingPathComponent("recovered.mp4")
+            do {
+                try await store.setReelProgress(job.id, phase: .recovering)
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Native video decode failed. Trying FFmpeg recovery for \(detail)"))
+                _ = try await validateSource(recording)
+                try await video.recoverForEditing(source: source, destination: recovered, duration: metadata.duration)
+                _ = try await validateSource(recording)
+                try await build(job, recording: recording, source: recovered, original: source, preview: preview)
+            } catch {
+                try Task.checkCancellation()
+                throw PlatformError.media("Native decode failed for \(detail) FFmpeg recovery failed. \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func build(_ job: PersistentJob, recording: Recording, source: URL, original: URL, preview: URL?) async throws {
         let scan = try await cueReport(for: job, recording: recording, source: source, preview: preview)
         try await store.setReelProgress(job.id, phase: .planning)
         try Task.checkCancellation()
@@ -150,7 +181,7 @@ public struct HighlightPipeline: Sendable {
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,
-                                                            sources: [source], reel: report)
+                                                            sources: [original], reel: report)
             retained = true
             try await finish(checkpoint, jobID: job.id)
         } else {

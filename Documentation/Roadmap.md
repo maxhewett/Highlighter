@@ -25,6 +25,7 @@
 - [x] F14 Configure scan frequency, file stability and automatic highlights in the WebUI.
 - [x] F15 Add Sparkle update checks to the menu bar app and prepare an archive and publishing workflow for ShipHook.
 - [ ] F16 Publish the first Developer ID–notarized ShipHook release and verify an update using the production feed.
+- [x] F17 Enable Sparkle automatic downloads, installation, and relaunch when the owned server's work is idle.
 
 ## M2 — Calibrated detection proof of concept
 - [x] D01 Standalone sequential frame sampler with configurable OCR regions and JSON metrics.
@@ -71,6 +72,9 @@
 - [x] H29 Keep the area below playback to timestamped plays and a single disclosure for technical details and management.
 - [x] H30 Prioritize close combat, support bursts, corroborated low-health eliminations and same-life streaks, with routine payouts excluded by default in highlights and daily reels.
 - [x] H31 Write action-led play titles with a named actor when the retained cues support it.
+- [x] H32 Recover a highlight build from native decode failures with the configured FFmpeg and record the last readable scan position.
+- [x] H33 Keep longer same-life streaks together with protected 2× gaps and base play titles on the eliminations shown.
+- [ ] H34 Calibrate hit marker detection for protecting active combat between confirmed cues.
 
 ## M4 — Exports and montages
 - [ ] E01 Confirm hardware encoding for the validated AVFoundation MP4 export.
@@ -109,6 +113,7 @@
 - [x] E30 Style the frame with textured angled panels and animate its edges at play starts.
 - [x] E31 Post the MP4 to Discord with a short recording date or session date range.
 - [x] E32 Build framed daily reels with contributed gameplay, player cards and labeled alternate-angle replays.
+- [x] E33 Show child contributions and the Discord action or delivery state beside saved daily reels.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

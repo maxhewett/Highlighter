@@ -572,8 +572,10 @@ function PlayContext({report}: {report: ReelReport}) {
         context.push(`${opponent.opponent} · ${opponent.opponentScore.toLocaleString('en-NZ')} RS`);
       }
       if (segment.endReason) context.push(endLabels[segment.endReason]);
-      const kills = streak?.killNumbers?.at(-1) ?? streak?.eliminations.length ?? 0;
-      if (kills >= 3) context.push(`${kills}-kill streak`);
+      const kills = streak?.eliminations.length ?? 0;
+      const lifeTotal = streak?.killNumbers?.at(-1) ?? kills;
+      if (lifeTotal > kills) context.push(`Streak count reaches ${lifeTotal}`);
+      else if (kills >= 3) context.push(`${kills}-kill streak`);
       if (streak?.fastForwards.length) context.push(`${streak.fastForwards.length} fast-forward gaps`);
       return <li key={index}><div>
         <strong>{playbackTitle(index, caption, streak)}</strong>

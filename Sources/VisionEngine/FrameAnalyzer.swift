@@ -47,6 +47,17 @@ public struct GameplayScanUpdate: Sendable {
     public var fraction: Double { min(1, max(0, (time - range.start) / range.duration)) }
 }
 
+public struct FrameReadFailure: LocalizedError, Sendable {
+    public let cause: (any Error)?
+    public let filename: String
+    public let lastDecodedTime: Double
+
+    public var errorDescription: String? {
+        let time = lastDecodedTime.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).precision(.fractionLength(2)))
+        return "\(filename) near \(time)s. \(cause?.localizedDescription ?? "Frame reader did not complete.")"
+    }
+}
+
 public enum FrameAnalyzer {
     public static func analyze(
         url: URL, rate: Double, profile: HUDProfile, maxObservations: Int = 100_000
@@ -106,10 +117,13 @@ public enum FrameAnalyzer {
                     end: CMTime(seconds: timeRange.end, preferredTimescale: 60_000)
                 )
             }
-            guard reader.startReading() else { throw PlatformError.media(reader.error?.localizedDescription ?? "Cannot start frame reader") }
+            guard reader.startReading() else {
+                throw FrameReadFailure(cause: reader.error, filename: url.lastPathComponent, lastDecodedTime: timeRange.start)
+            }
             defer { reader.cancelReading() }
 
             var nextTime = timeRange.start
+            var lastDecodedTime = timeRange.start
             var decoded = 0
             var sampled = 0
             var analyzed = 0
@@ -138,6 +152,7 @@ public enum FrameAnalyzer {
                     guard let sample = video.copyNextSampleBuffer() else { return nil }
                     decoded += 1
                     let timestamp = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                    if timestamp.isFinite { lastDecodedTime = timestamp }
                     guard timestamp.isFinite, timestamp + 0.00001 >= nextTime else { return (-1, [:], nil) }
                     sampled += 1
                     let followBanner = gameplay && timestamp - lastCenterCue <= 1.4
@@ -223,7 +238,7 @@ public enum FrameAnalyzer {
 
             try Task.checkCancellation()
             guard reader.status == .completed else {
-                throw PlatformError.media(reader.error?.localizedDescription ?? "Frame reader did not complete")
+                throw FrameReadFailure(cause: reader.error, filename: url.lastPathComponent, lastDecodedTime: lastDecodedTime)
             }
             guard sampled > 0 else { throw PlatformError.media("No video frames were available in this time range.") }
             let elapsed = seconds(started.duration(to: clock.now))

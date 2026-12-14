@@ -574,6 +574,7 @@ public actor LibraryStore {
         guard update != previous else { return }
         job.reelProgress = update
         switch phase {
+        case .recovering: job.progress = 0
         case .scanning: job.progress = (value ?? 0) * 0.8
         case .planning: job.progress = 0.8
         case .rendering: job.progress = 0.85 + (value ?? 0) * 0.12

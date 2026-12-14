@@ -79,25 +79,40 @@ private struct ServerMenu: View {
 }
 
 @MainActor
-private final class UpdateController: ObservableObject {
+private final class UpdateController: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var canCheckForUpdates = false
-    private let sparkle: SPUStandardUpdaterController
+    private lazy var sparkle = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
     private var observation: AnyCancellable?
+    private var installUpdate: (() -> Void)?
 
-    init() {
-        sparkle = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    var hasAutomaticUpdate: Bool { installUpdate != nil && sparkle.updater.automaticallyDownloadsUpdates }
+
+    func start() {
         observation = sparkle.updater.publisher(for: \.canCheckForUpdates).sink { [weak self] available in
             Task { @MainActor [weak self] in self?.canCheckForUpdates = available }
         }
-    }
-
-    func start() {
         sparkle.startUpdater()
     }
 
     func checkForUpdates() {
         NSApp.activate()
         sparkle.checkForUpdates(nil)
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock install: @escaping () -> Void) -> Bool {
+        installUpdate = install
+        return true
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        installUpdate = nil
+    }
+
+    func installAutomaticUpdate() {
+        guard hasAutomaticUpdate, let install = installUpdate else { return }
+        installUpdate = nil
+        install()
     }
 }
 
@@ -156,6 +171,9 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
                 try? await Task.sleep(for: .seconds(state == .starting ? 1 : 5))
                 guard !Task.isCancelled else { return }
                 await refreshStatus()
+                if updates.hasAutomaticUpdate, await canInstallAutomaticUpdate() {
+                    updates.installAutomaticUpdate()
+                }
             }
         }
     }
@@ -253,11 +271,28 @@ private final class ServerController: NSObject, NSApplicationDelegate, Observabl
     }
 
     private func serverStatus(_ address: URL) async -> ServerStatus? {
-        let endpoint = address.appendingPathComponent("api/v1/status")
-        guard let (data, response) = try? await session.data(from: endpoint),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let status = try? JSONCoding.decoder().decode(ServerStatus.self, from: data) else { return nil }
+        guard let status: ServerStatus = await readServer(address.appendingPathComponent("api/v1/status")) else { return nil }
         return status.name == "Highlighter" && status.localOnly ? status : nil
+    }
+
+    private func readServer<Value: Decodable & Sendable>(_ endpoint: URL) async -> Value? {
+        guard let (data, response) = try? await session.data(from: endpoint),
+              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        return try? JSONCoding.decoder().decode(Value.self, from: data)
+    }
+
+    private func canInstallAutomaticUpdate() async -> Bool {
+        guard !quitting, state != .starting, state != .stopping else { return false }
+        guard let child else { return true }
+        guard state == .running, let address else { return false }
+        async let jobStatus: [PersistentJob]? = readServer(address.appendingPathComponent("api/v1/jobs"))
+        async let deliveryStatus: DiscordStatus? = readServer(address.appendingPathComponent("api/v1/publishing/discord"))
+        let (jobs, discord) = await (jobStatus, deliveryStatus)
+        guard let jobs, let discord, !quitting, self.child === child, state == .running else {
+            return false
+        }
+        return !jobs.contains { $0.state == .running || $0.state == .queued } &&
+            discord.preparingDelivery == nil && !discord.deliveries.contains { $0.state == .sending || $0.state == .queued }
     }
 
     func stopServer() {

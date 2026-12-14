@@ -54,7 +54,7 @@ export interface ReelProgressMarker { id:string; kind:HUDCue['kind']; time:numbe
 export interface RecordingTimeline { range:ScanRange; markers:ReelProgressMarker[] }
 export interface ReelActivityCue { time:number; kind:HUDCue['kind'] }
 export interface ReelProcessingProgress {
- phase:'scanning'|'planning'|'rendering'|'saving'; fraction?:number; range?:ScanRange;
+ phase:'scanning'|'recovering'|'planning'|'rendering'|'saving'; fraction?:number; range?:ScanRange;
  markers?:ReelProgressMarker[]; previewTime?:number;
 }
 export const jobPreviewURL = (job:Job) => job.state === 'running' && job.reelProgress?.previewTime !== undefined
@@ -162,6 +162,7 @@ export interface MontageReport {
  jobID: string;
  plan: {
    request: DailyMontageRequest;
+   childSummaries?: {instanceID:string; name:string; availableHighlights:number; eligiblePlays:number}[];
    clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak;
     activity?:ReelActivityCue[]; child?:{instanceID:string; name:string}; alternateAngle?:boolean;
     playerCard?:{name:string; embarkID?:string}}[];

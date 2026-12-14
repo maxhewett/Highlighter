@@ -34,6 +34,65 @@ public struct VideoProcessor: Sendable {
     public let ffprobe: String?
     public let ffmpeg: String?
     public init(ffprobe: String? = nil, ffmpeg: String? = nil) { self.ffprobe = ffprobe; self.ffmpeg = ffmpeg }
+
+    public static func isDecodeFailure(_ error: any Error) -> Bool {
+        var details: NSError? = error as NSError
+        for _ in 0..<8 {
+            guard let detail = details else { return false }
+            if detail.domain == AVFoundationErrorDomain && detail.code == AVError.Code.decodeFailed.rawValue ||
+                detail.domain == NSOSStatusErrorDomain && detail.code == Int(kVTVideoDecoderBadDataErr) { return true }
+            details = detail.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    /// Re-encode to a private staging file when the native reader encounters damaged frames.
+    public func recoverForEditing(source: URL, destination: URL, duration: Double) async throws {
+        guard let ffmpeg, FileManager.default.isExecutableFile(atPath: ffmpeg) else {
+            throw PlatformError.media("Install FFmpeg or check the configured FFmpeg path to recover this recording.")
+        }
+        let task = Task.detached(priority: .utility) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: ffmpeg)
+            process.arguments = [
+                "-nostdin", "-hide_banner", "-loglevel", "error", "-hwaccel", "none",
+                "-threads", "2", "-err_detect", "ignore_err", "-i", source.path,
+                "-map", "0:v:0", "-map", "0:a?", "-fps_mode", "passthrough",
+                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "2", "-c:a", "aac", "-b:a", "192k",
+                "-n", destination.path,
+            ]
+            let diagnostics = destination.deletingLastPathComponent().appendingPathComponent("ffmpeg.log")
+            guard FileManager.default.createFile(atPath: diagnostics.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                throw PlatformError.media("Couldn’t create the FFmpeg recovery log.")
+            }
+            let stderr = try FileHandle(forWritingTo: diagnostics)
+            defer { try? stderr.close(); try? FileManager.default.removeItem(at: diagnostics) }
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = stderr
+            try Task.checkCancellation()
+            try process.run()
+            do {
+                while process.isRunning { try await Task.sleep(for: .milliseconds(200)) }
+                try Task.checkCancellation()
+            } catch {
+                if process.isRunning { process.terminate(); process.waitUntilExit() }
+                throw error
+            }
+            guard process.terminationStatus == 0 else {
+                let log = try FileHandle(forReadingFrom: diagnostics)
+                defer { try? log.close() }
+                let detail = try log.read(upToCount: 1024) ?? Data()
+                throw PlatformError.media("FFmpeg recovery exited \(process.terminationStatus). \(String(decoding: detail, as: UTF8.self))")
+            }
+        }
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        let output = try await nativeMetadata(destination)
+        guard output.codec == "avc1", abs(output.duration - duration) <= 0.1 else {
+            throw PlatformError.media("The recovered video’s duration differs from the source. Its timestamps need review.")
+        }
+    }
+
     public func metadata(url: URL) async throws -> MediaMetadata {
         do { return try await nativeMetadata(url) }
         catch {
