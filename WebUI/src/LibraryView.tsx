@@ -6,6 +6,7 @@ import { HighlightBadges, highlightDescription } from './HighlightBadges';
 import { RecordingTitle } from './RecordingTitle';
 import { VideoPlayer } from './VideoPlayer';
 import { PlaybackDetails } from './PlaybackDetails';
+import { ChildRecordingCard, LibraryActions, useConnectedLibrary } from './ConnectedLibrary';
 
 export const initialFilters = {query: '', favorite: false, ready: false, folder: '', sort: 'newest', layout: 'grid'} as const;
 export type Filters = {
@@ -13,18 +14,34 @@ export type Filters = {
   sort: 'newest' | 'oldest' | 'duration'; layout: 'grid' | 'list';
 };
 
-export function LibraryView({library, reels, filters, setFilters, openRecording, toggleFavorite, favoritePending}: {
+export function LibraryView({library, reels, filters, setFilters, openRecording, toggleFavorite, favoritePending,
+  includeChildren, canManage, refreshLocal}: {
   library: Library; reels: Map<string, Job>; filters: Filters; setFilters: (filters: Filters) => void;
   openRecording: (recording: Recording) => void; toggleFavorite: (recording: Recording) => void; favoritePending: string | null;
+  includeChildren: boolean; canManage: boolean; refreshLocal: () => Promise<void>;
 }) {
   const search = filters.query.trim().toLowerCase();
-  const items = library.recordings.filter(recording =>
+  const [source, setSource] = useState('all');
+  const {peers, problem, refresh, older, queued} = useConnectedLibrary(includeChildren);
+  const local = library.recordings.filter(recording =>
+    (source === 'all' || source === 'local') &&
     (!filters.favorite || recording.favorite) && (!filters.ready || recording.state === 'ready') &&
     (!filters.folder || recording.folderID === filters.folder) &&
     `${recordingTitle(recording)} ${recording.filename} ${recording.player}`.toLowerCase().includes(search)
-  ).sort((a, b) => filters.sort === 'duration' ? (b.metadata?.duration ?? 0) - (a.metadata?.duration ?? 0) :
+  ).map(recording => ({recordedAt: recording.recordedAt, duration: recording.metadata?.duration,
+    card: <RecordingCard key={recording.id} recording={recording} reel={reels.get(recording.id)}
+      openRecording={openRecording} favorite={() => toggleFavorite(recording)} favoritePending={Boolean(favoritePending)}/>}));
+  const shared = peers.flatMap(({child, page}) => {
+    if (filters.favorite || filters.folder || (source !== 'all' && source !== child.id)) return [];
+    return (page?.recordings ?? []).filter(recording =>
+      (!filters.ready || recording.state === 'ready') && `${recording.title} ${child.name}`.toLowerCase().includes(search)
+    ).map(recording => ({recordedAt: recording.recordedAt, duration: recording.duration,
+      card: <ChildRecordingCard key={child.id + '/' + recording.id} child={child} recording={recording}
+        canManage={canManage} onQueued={() => queued(child.id, recording.id)}/>}));
+  });
+  const items = [...local, ...shared].sort((a, b) => filters.sort === 'duration' ? (b.duration ?? 0) - (a.duration ?? 0) :
     filters.sort === 'oldest' ? a.recordedAt.localeCompare(b.recordedAt) : b.recordedAt.localeCompare(a.recordedAt));
-  const optionCount = Number(filters.ready) + Number(Boolean(filters.folder)) + Number(filters.sort !== 'newest');
+  const optionCount = Number(filters.ready) + Number(Boolean(filters.folder)) + Number(filters.sort !== 'newest') + Number(source !== 'all');
   const options = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     function close(event: PointerEvent) {
@@ -58,6 +75,10 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
             <option value="">All folders</option>
             {library.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.path.split('/').filter(Boolean).at(-1) ?? folder.player}</option>)}
           </select></label>}
+          {peers.length > 0 && <label><span>Source</span><select value={source} onChange={event => setSource(event.target.value)}>
+            <option value="all">All Macs</option><option value="local">This Mac</option>
+            {peers.map(peer => <option key={peer.child.id} value={peer.child.id}>{peer.child.name}</option>)}
+          </select></label>}
           <label className="filter-ready"><input type="checkbox" checked={filters.ready}
             onChange={event => update({ready: event.target.checked})}/> Ready to watch</label>
         </div>
@@ -69,15 +90,25 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
           onClick={() => update({layout: 'list'})}><List size={18}/></button>
       </div>
     </div>
-    <p className="library-count" role="status">{items.length} {items.length === 1 ? 'recording' : 'recordings'}</p>
-    {items.length ? <div className={`media-${filters.layout}`}>{items.map(recording =>
-      <RecordingCard key={recording.id} recording={recording} reel={reels.get(recording.id)}
-        openRecording={openRecording} favorite={() => toggleFavorite(recording)} favoritePending={Boolean(favoritePending)}/>)}</div>
+    <div className="library-source-toolbar">
+      <p className="library-count" role="status">{items.length} {items.length === 1 ? 'recording' : 'recordings'}</p>
+      {includeChildren && <button className="text-button" type="button" onClick={() => void refresh()}>Refresh connected Macs</button>}
+      {canManage && <LibraryActions peers={peers} refresh={refresh} refreshLocal={refreshLocal} includeChildren={includeChildren}/>}
+    </div>
+    {problem && <p role="alert" className="media-error">{problem}</p>}
+    {peers.some(peer => peer.detail) && <ul className="library-source-notices">{peers.filter(peer => peer.detail).map(peer =>
+      <li key={peer.child.id}><strong>{peer.child.name}</strong><span>{peer.detail}</span></li>)}</ul>}
+    {items.length ? <div className={`media-${filters.layout}`}>{items.map(item => item.card)}</div>
       : <section className="empty">
-        {library.recordings.length ? <><Search size={28}/><h2>No matching recordings</h2>
-          <button className="secondary-button" onClick={() => setFilters({...initialFilters, layout: filters.layout})}>Clear filters</button></>
+        {library.recordings.length || peers.some(peer => peer.page?.recordings.length) ? <><Search size={28}/><h2>No matching recordings</h2>
+          <button className="secondary-button" onClick={() => {
+            setSource('all'); setFilters({...initialFilters, layout: filters.layout});
+          }}>Clear filters</button></>
           : <><FolderPlus size={30}/><h2>No recordings yet</h2><a className="primary-button" href="#folders">Add a watch folder</a></>}
       </section>}
+    <div className="settings-actions library-older">{peers.filter(peer =>
+      peer.page?.next && !filters.favorite && !filters.folder && (source === 'all' || source === peer.child.id)).map(peer =>
+      <button className="secondary-button" type="button" key={peer.child.id} onClick={() => void older(peer)}>Older recordings from {peer.child.name}</button>)}</div>
   </>;
 }
 

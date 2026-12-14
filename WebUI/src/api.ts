@@ -11,6 +11,9 @@ export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:st
 export type InstanceRole = 'standalone' | 'parent' | 'child';
 export interface InstanceChild { id:string; name:string; address:string }
 export interface InstanceStatus { role:InstanceRole; children:InstanceChild[]; hasShareKey:boolean }
+export interface SharedRecording { id:string; title:string; recordedAt:string; duration?:number; state:RecordingState; highlightState?:Job['state']; highlightOutcome?:Job['reelOutcome']; canRecheck:boolean; thumbnail?:boolean }
+export interface ChildRecordingPage { child:InstanceChild; page?:{recordings:SharedRecording[]; next?:string}; detail?:string }
+export interface RecordingRecheckResult { queued:number; alreadyQueued:number; skipped:number; unavailable:number }
 export type DiagnosticArea = 'processing' | 'folders' | 'publishing' | 'instances' | 'server';
 export interface DiagnosticEntry {
  id:string; time:string; area:DiagnosticArea; reference?:string; level:'info'|'warning'|'error'; message:string;

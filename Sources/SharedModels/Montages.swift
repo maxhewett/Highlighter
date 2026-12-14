@@ -9,6 +9,20 @@ public enum MontageTransition: String, Codable, Sendable {
 }
 
 enum MontageClock {
+    static func dayInterval(_ value: String, in calendar: Calendar) throws -> DateInterval {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard value.utf8.count == 10, let date = formatter.date(from: value),
+              formatter.string(from: date) == value,
+              let interval = calendar.dateInterval(of: .day, for: date) else {
+            throw PlatformError.invalid("Choose a valid calendar date.")
+        }
+        return interval
+    }
+
     static func parse(_ time: String) -> (hour: Int, minute: Int)? {
         let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
         guard pieces.count == 2, pieces.allSatisfy({ $0.utf8.count == 2 && $0.utf8.allSatisfy { (48...57).contains($0) } }),
@@ -76,21 +90,8 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = zone
-        formatter.dateFormat = "yyyy-MM-dd"
-        func dayInterval(_ value: String) throws -> DateInterval {
-            guard value.utf8.count == 10, let date = formatter.date(from: value),
-                  formatter.string(from: date) == value,
-                  let interval = calendar.dateInterval(of: .day, for: date) else {
-                throw PlatformError.invalid("Choose a valid calendar date.")
-            }
-            return interval
-        }
-        let start = try dayInterval(day)
-        let finish = try throughDay.map(dayInterval) ?? start
+        let start = try MontageClock.dayInterval(day, in: calendar)
+        let finish = try throughDay.map { try MontageClock.dayInterval($0, in: calendar) } ?? start
         guard finish.start >= start.start else { throw PlatformError.invalid("The end date must be on or after the start date.") }
         var window = DateInterval(start: start.start, end: finish.end)
         if fromTime != nil || throughTime != nil {

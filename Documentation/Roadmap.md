@@ -114,6 +114,7 @@
 - [x] E31 Post the MP4 to Discord with a short recording date or session date range.
 - [x] E32 Build framed daily reels with contributed gameplay, player cards and labeled alternate-angle replays.
 - [x] E33 Show child contributions and the Discord action or delivery state beside saved daily reels.
+- [x] E34 Browse the combined library and request folder scans or highlight rechecks using the existing child pairing.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

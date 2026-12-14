@@ -126,6 +126,100 @@ public actor InstanceHub {
         _ = try await readSession(from: link, window: DateInterval(start: .now, duration: 1), dateBasis: .recorded)
     }
 
+    public func childLibraries() async throws -> [ChildRecordingPage] {
+        let settings = try preferences()
+        guard settings.role == .parent else { return [] }
+        let currentRevision = revision
+        let pages = await withTaskGroup(of: (Int, ChildRecordingPage).self) { group in
+            for (index, link) in settings.links.enumerated() {
+                group.addTask {
+                    do { return (index, try await self.childLibrary(link, before: nil)) }
+                    catch { return (index, ChildRecordingPage(child: link.child, detail: error.localizedDescription)) }
+                }
+            }
+            var results: [(Int, ChildRecordingPage)] = []
+            for await result in group { results.append(result) }
+            return results.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        try Task.checkCancellation()
+        guard currentRevision == revision else { throw ConnectionIssue("Instance settings changed. Refresh the library.") }
+        return pages
+    }
+
+    public func childLibrary(_ id: UUID, before: UUID?) async throws -> ChildRecordingPage {
+        try await childLibrary(childLink(id), before: before)
+    }
+
+    private func childLibrary(_ link: Link, before: UUID?) async throws -> ChildRecordingPage {
+        let query = before.map { [URLQueryItem(name: "before", value: $0.uuidString)] } ?? []
+        let data = try await requestLibrary(link, path: "recordings", query: query)
+        do {
+            let page = try JSONCoding.decoder().decode(SharedRecordingPage.self, from: data)
+            return ChildRecordingPage(child: link.child, page: page)
+        } catch {
+            throw ConnectionIssue("\(link.child.name) returned an unreadable recording list.")
+        }
+    }
+
+    public func scanChildFolders(_ id: UUID) async throws {
+        _ = try await requestLibrary(childLink(id), path: "scan", post: true)
+    }
+
+    public func childRecordingThumbnail(_ id: UUID, recordingID: UUID) async throws -> Data {
+        let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)/thumbnail")
+        guard data.starts(with: [0xff, 0xd8, 0xff]) else { throw ConnectionIssue("The child returned an invalid recording thumbnail.") }
+        return data
+    }
+
+    public func recheckChildRecording(_ id: UUID, recordingID: UUID) async throws -> RecordingRecheckResult {
+        let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)/recheck", post: true)
+        return try JSONCoding.decoder().decode(RecordingRecheckResult.self, from: data)
+    }
+
+    public func recheckChildDay(_ id: UUID, day: RecordingRecheckDay) async throws -> RecordingRecheckResult {
+        _ = try day.window()
+        let data = try await requestLibrary(childLink(id), path: "recheck-day", post: true, body: JSONCoding.encoder().encode(day))
+        return try JSONCoding.decoder().decode(RecordingRecheckResult.self, from: data)
+    }
+
+    private func childLink(_ id: UUID) throws -> Link {
+        let settings = try preferences()
+        guard settings.role == .parent, let link = settings.links.first(where: { $0.child.id == id }) else {
+            throw PlatformError.missing("The child instance is unavailable.")
+        }
+        return link
+    }
+
+    private func requestLibrary(_ link: Link, path: String, query: [URLQueryItem] = [], post: Bool = false,
+                                body: Data? = nil) async throws -> Data {
+        var request = try link.request("library/" + path, query: query)
+        if post { request.httpMethod = "POST" }
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let currentRevision = revision
+        do {
+            let (data, response) = try await fetch(request)
+            guard currentRevision == revision else { throw ConnectionIssue("Instance settings changed. Refresh and try again.") }
+            switch response.statusCode {
+            case 200, 202, 204: return data
+            case 401: throw ConnectionIssue("\(link.child.name) refused its share key. Check the saved key.")
+            case 403: throw ConnectionIssue("\(link.child.name) refused the library request. Check its address and network access.")
+            case 404: throw ConnectionIssue("The recording or library controls are unavailable on \(link.child.name). Check its app version.")
+            default: throw ConnectionIssue("\(link.child.name) returned HTTP \(response.statusCode) for the library request.")
+            }
+        } catch {
+            try Task.checkCancellation()
+            let issue = error as? ConnectionIssue ?? ConnectionIssue("Couldn’t access the library on \(link.child.name).")
+            let cause = error as NSError
+            let detail = error is ConnectionIssue ? issue.localizedDescription : "\(issue.localizedDescription) (\(cause.domain) \(cause.code))"
+            try? await store.appendDiagnostic(.init(area: .instances, level: .error, reference: link.child.id.uuidString,
+                                                   message: detail), repeatAfter: 300)
+            throw issue
+        }
+    }
+
     public func withDiscordDelivery(_ deliver: @Sendable () async throws -> Void) async throws {
         guard try preferences().role != .child else { return }
         publishing += 1

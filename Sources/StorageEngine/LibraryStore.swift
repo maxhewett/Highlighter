@@ -292,6 +292,32 @@ public actor LibraryStore {
     public func recordings() throws -> [Recording] { try query("SELECT json FROM recordings").map { try decoder.decode(Recording.self, from: $0) }.sorted { $0.importedAt > $1.importedAt } }
     public func jobs() throws -> [PersistentJob] { try query("SELECT json FROM jobs ORDER BY rowid DESC").map { try decoder.decode(PersistentJob.self, from: $0) } }
     public func recording(_ id: UUID) throws -> Recording? { try query("SELECT json FROM recordings WHERE id=?", [id.uuidString]).first.map { try decoder.decode(Recording.self, from: $0) } }
+
+    public func sharedRecordings(before: UUID?) throws -> SharedRecordingPage {
+        let limit = 60
+        let rows: [Data]
+        if let before {
+            rows = try query("""
+                SELECT r.json FROM recordings AS r JOIN recordings AS cursor ON cursor.id=?
+                WHERE (json_extract(r.json,'$.recordedAt'),r.id) < (json_extract(cursor.json,'$.recordedAt'),cursor.id)
+                ORDER BY json_extract(r.json,'$.recordedAt') DESC,r.id DESC LIMIT 61
+                """, [before.uuidString])
+        } else {
+            rows = try query("""
+                SELECT json FROM recordings ORDER BY json_extract(json,'$.recordedAt') DESC,id DESC LIMIT 61
+                """)
+        }
+        let recordings = try rows.prefix(limit).map { data in
+            let recording = try decoder.decode(Recording.self, from: data)
+            let highlight = try query("""
+                SELECT json FROM jobs WHERE recording_id=? AND json_extract(json,'$.type')='highlightReel'
+                AND json_extract(json,'$.reelRemovedAt') IS NULL
+                ORDER BY json_extract(json,'$.state') IN ('queued','running') DESC,rowid DESC LIMIT 1
+                """, [recording.id.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) }
+            return SharedRecording(recording: recording, highlight: highlight)
+        }
+        return SharedRecordingPage(recordings: recordings, next: rows.count > limit ? recordings.last?.id : nil)
+    }
     public func job(_ id: UUID) throws -> PersistentJob? { try query("SELECT json FROM jobs WHERE id=?", [id.uuidString]).first.map { try decoder.decode(PersistentJob.self, from: $0) } }
     public func contains(path: String) throws -> Bool { !(try query("SELECT id FROM recordings WHERE path=?", [path])).isEmpty }
 
@@ -533,6 +559,13 @@ public actor LibraryStore {
         let queued = try insertReel(for: recordingID, range: checkedRange, analysisSourceID: savedScan, selection: selection)
         changeContinuation.yield(())
         return queued
+    }
+
+    /// A recheck leaves previous exports available and joins existing work for the recording.
+    public func enqueueRecordingRecheck(_ recordingID: UUID) throws -> Bool {
+        if try activeReel(for: recordingID) != nil { return false }
+        _ = try enqueueReel(recordingID: recordingID, range: nil, rescan: true)
+        return true
     }
 
     private func insertReel(for recordingID: UUID, range: ScanRange?, analysisSourceID: UUID?,
@@ -878,6 +911,10 @@ public actor LibraryStore {
             let date = dateBasis == .recorded ? recording.recordedAt : recording.importedAt
             return recording.game == "the-finals" && date >= window.start && date < window.end
         }
+    }
+
+    public func recordingsForRecheck(on day: RecordingRecheckDay) throws -> [Recording] {
+        try sessionRecordings(in: day.window(), dateBasis: .recorded)
     }
 
     public func sessionProcessingPending(in window: DateInterval, dateBasis: MontageDateBasis) throws -> Bool {

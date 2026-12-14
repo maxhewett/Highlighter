@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import ImageIO
 import Testing
 import Vapor
 import VaporTesting
@@ -816,6 +817,52 @@ import JobEngine
     }
 }
 
+@Test func childLibraryUsesThePairingKeyOnTheNetworkListener() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var config = ServerConfiguration()
+    config.storagePath = root.path
+    config.webRoot = root.appendingPathComponent("web").path
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let instances = InstanceHub(store: store, storage: root, webRoot: URL(fileURLWithPath: config.webRoot))
+    _ = try await instances.setRole(.child)
+    let key = try await instances.rotateShareKey()
+    let host = "10.36.4.8:8798"
+    let phone = try PhoneAccess(settings: .init(address: "auto", port: 8798), webRoot: config.webRoot, addresses: ["10.36.4.8"])
+    let app = try await Application.make(.testing)
+    let ingestor = FolderIngestor(store: store, configuration: config)
+    let peer: HTTPHeaders = ["Host": host, "Authorization": "Bearer \(key)"]
+    let records = "/api/v1/instance-share/library/recordings"
+    let scan = "/api/v1/instance-share/library/scan"
+    do {
+        try configure(app, configuration: config, store: store, ingestor: ingestor,
+                      worker: JobWorker(store: store) { _ in }, phone: phone, sharedInstances: instances)
+        try await app.testing().test(.GET, records, headers: ["Host": host], afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.GET, records, headers: peer, afterResponse: {
+            let page = try $0.content.decode(SharedRecordingPage.self)
+            #expect(page.recordings.isEmpty)
+        })
+        try await app.testing().test(.POST, scan, headers: ["Host": host], afterResponse: { #expect($0.status == .unauthorized) })
+        var crossOrigin = peer
+        crossOrigin.add(name: .origin, value: "https://example.invalid")
+        try await app.testing().test(.POST, scan, headers: crossOrigin, afterResponse: { #expect($0.status == .forbidden) })
+        try await app.testing().test(.POST, scan, headers: peer, afterResponse: { #expect($0.status == .accepted) })
+        try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: peer, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        _ = try await instances.rotateShareKey()
+        try await app.testing().test(.GET, records, headers: peer, afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.POST, scan, headers: peer, afterResponse: { #expect($0.status == .unauthorized) })
+        await ingestor.stopNotifications()
+        try await app.asyncShutdown()
+    } catch {
+        await ingestor.stopNotifications()
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
 private func discordPayload(from body: Data) throws -> [String: Any] {
     let separator = try #require(body.range(of: Data("\r\n\r\n".utf8)))
     let end = try #require(body.range(of: Data("\r\n--highlighter-".utf8), in: separator.upperBound..<body.endIndex))
@@ -996,6 +1043,7 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     func finishSource(store: LibraryStore, storage: URL, player: String, targets: [(HUDCueKind, Double, String)]) async throws -> (Recording, UUID) {
         let original = storage.appendingPathComponent("synthetic-original.mp4")
         try await writeScheduledVideoFixture(original)
+        try FileManager.default.setAttributes([.modificationDate: capture], ofItemAtPath: original.path)
         let size = try #require(original.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         var recording = Recording(path: original.path, folder: WatchedFolder(id: "fixture", path: storage.path, player: player),
                                   fingerprint: player, fileSize: Int64(size), modified: capture.timeIntervalSince1970)
@@ -1003,6 +1051,15 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         let importJob = try #require(await store.claimNext())
         recording.state = .ready
         recording.metadata = MediaMetadata(duration: 2, width: 320, height: 180, frameRate: 15, codec: "avc1", creationDate: capture)
+        let thumbnails = storage.appendingPathComponent("thumbnails")
+        try FileManager.default.createDirectory(at: thumbnails, withIntermediateDirectories: true)
+        let thumbnail = thumbnails.appendingPathComponent(recording.id.uuidString + ".jpg")
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: original))
+        let frame = try await generator.image(at: .zero)
+        let destination = try #require(CGImageDestinationCreateWithURL(thumbnail as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, frame.image, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        recording.thumbnail = true
         try await store.finishImport(recording, jobID: importJob.id, automaticHighlights: false)
         let job = try await store.enqueueReel(recordingID: recording.id, range: nil)
         _ = try await store.claimNext()
@@ -1045,6 +1102,7 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         var config = ServerConfiguration()
         config.storagePath = child.path
         config.webRoot = web.path
+        config.watchedFolders = [WatchedFolder(id: "fixture", path: child.path)]
         try configure(app, configuration: config, store: childStore, ingestor: FolderIngestor(store: childStore, configuration: config),
                       worker: JobWorker(store: childStore) { _ in }, sharedInstances: childHub)
         try await app.testing().test(.GET, "/api/v1/instance-share/reels/\(remoteJob)", headers: ["Host": "127.0.0.1:8797"],
@@ -1055,6 +1113,10 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         let port = try #require(app.http.server.shared.localAddress?.port)
         let address = try #require(URL(string: "http://127.0.0.1:\(port)"))
         _ = try await parentHub.saveChild(name: "Bob’s Mac", address: address, key: key)
+        let shared = try #require(await parentHub.childLibraries().first?.page?.recordings.first)
+        #expect(shared.id == remote.id && shared.highlightOutcome == .exported)
+        let payload = String(decoding: try JSONCoding.encoder().encode(shared), as: UTF8.self)
+        #expect(!payload.contains(remote.sourcePath) && !payload.contains("fingerprint"))
         let fixture = ScheduledUploadFixture()
         let transport = DiscordTransport { request, payload in try await fixture.send(request, payload) }
         let childPublisher = DiscordPublisher(store: childStore, storage: child, webRoot: web, transport: transport, instances: childHub)
@@ -1068,7 +1130,17 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         try await childPublisher.tick(now: post)
         #expect(try await childPublisher.status(now: post).managedByParent == true)
         #expect(try await childStore.discordDeliveries().isEmpty)
-        let pending = try await childStore.enqueueReel(recordingID: remote.id, range: nil, rescan: true)
+        let connected = try #require(await parentHub.status().children.first)
+        let image = try await parentHub.childRecordingThumbnail(connected.id, recordingID: remote.id)
+        #expect(CGImageSourceCreateWithData(image as CFData, nil) != nil)
+        let requested = try await parentHub.recheckChildRecording(connected.id, recordingID: remote.id)
+        #expect(requested.queued == 1)
+        let pending = try #require(await childStore.jobs().first { $0.state == .queued && $0.type == .highlightReel })
+        #expect(pending.recordingID == remote.id && pending.analysisSourceID == nil)
+        let day = try JSONCoding.decoder().decode(RecordingRecheckDay.self,
+            from: Data(#"{"day":"2026-12-13","timeZone":"Pacific/Auckland"}"#.utf8))
+        let duplicate = try await parentHub.recheckChildDay(connected.id, day: day)
+        #expect(duplicate.alreadyQueued == 1 && duplicate.queued == 0)
         _ = try await publisher.update(settings, now: post.addingTimeInterval(-90))
         try await publisher.tick(now: post)
         #expect(try await publisher.status(now: post).waiting?.contains("Bob’s Mac") == true)

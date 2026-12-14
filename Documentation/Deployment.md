@@ -22,7 +22,7 @@ The server defaults to http://127.0.0.1:8797. A storage lock gives each library 
 
 ## ShipHook and Sparkle updates
 
-In 1.0.11, use **Check for Updates…** or install the current release from GitHub. Starting with 1.0.12, automatic downloads and installation default to on. Highlighter waits for its server's processing jobs and Discord uploads to clear before installing and relaunching. **Check for Updates…** remains available for manual checks. For a headless launchd installation, continue replacing the server executable and WebUI together.
+Starting with 1.0.12, automatic downloads and installation default to on. Highlighter waits for its server's processing jobs and Discord uploads to clear before installing and relaunching. Version 1.0.13 checks hourly by default. Older releases use Sparkle’s daily check interval. Use **Check for Updates…** for an immediate check from the menu bar. For a headless launchd installation, continue replacing the server executable and WebUI together. [Sparkle update settings](https://sparkle-project.org/documentation/customization/)
 
 Set up an Xcode Archive project in ShipHook with the following values. The Highlighter archive phase uses Node and pnpm to install the locked WebUI dependencies and build the assets. It looks on PATH and in `~/Library/Application Support/ShipHook/Toolchains/Highlighter/node24-pnpm11/bin`. Set `HIGHLIGHTER_RELEASE_TOOLS_DIR` to override the parent `Highlighter` tools directory.
 

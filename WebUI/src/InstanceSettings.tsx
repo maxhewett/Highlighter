@@ -79,7 +79,7 @@ export function InstanceSettings({refresh}: {refresh: () => Promise<void>}) {
     </form>}
     {status?.role === 'parent' && <>
       <h3>Child instances</h3>
-      <p>Finished plays from each connected child can contribute to daily reels. The parent waits for the children before posting the session to Discord.</p>
+      <p>Connected Macs contribute to daily reels. Browse their recordings or request checks from <a href="#library">Library</a>.</p>
       {status.children.length > 0 && <ul className="instance-children">{status.children.map(child => <li key={child.id}>
         <div><strong>{child.name}</strong><small>{child.address}</small></div>
         <div className="settings-actions">
@@ -110,7 +110,7 @@ export function InstanceSettings({refresh}: {refresh: () => Promise<void>}) {
     </>}
     {status?.role === 'child' && <>
       <h3>Share with the parent</h3>
-      <p>Send the parent an address it can reach and a share key. The key grants access to finished highlight videos from this instance. Discord posting runs on the parent.</p>
+      <p>Send the parent an address it can reach and the share key. Pairing lets it browse recordings, request folder scans and rechecks, and include finished highlights in its reels.</p>
       {addresses.length > 0 ? <ul className="instance-addresses">{addresses.map(address => <li key={address}>{address}</li>)}</ul>
         : <p><a href="#settings?section=network">Set up network access</a> so the parent can reach this Mac.</p>}
       <div className="settings-actions">

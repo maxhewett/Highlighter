@@ -14,6 +14,8 @@
 	<string>rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>3600</integer>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>

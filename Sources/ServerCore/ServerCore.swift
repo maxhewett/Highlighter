@@ -44,6 +44,10 @@ extension PlayScopeCandidate: @retroactive Content {}
 extension PlayScopeRound: @retroactive Content {}
 extension InstanceStatus: @retroactive Content {}
 extension SharedHighlightSession: @retroactive Content {}
+extension SharedRecordingPage: @retroactive Content {}
+extension ChildRecordingPage: @retroactive Content {}
+extension RecordingRecheckDay: @retroactive Content {}
+extension RecordingRecheckResult: @retroactive Content {}
 extension DiagnosticEntry: @retroactive Content {}
 extension RecordingMatchSpan: @retroactive Content {}
 extension NetworkAccessOptions: @retroactive Content {}
@@ -123,7 +127,9 @@ private struct AccessMiddleware: AsyncMiddleware {
     public func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         let host = request.headers.first(name: .host)?.lowercased() ?? ""
         let origin = request.headers.first(name: .origin)
-        let sharing = [.GET, .HEAD].contains(request.method) && request.url.path.hasPrefix("/api/v1/instance-share/")
+        let isRead = [.GET, .HEAD].contains(request.method)
+        let librarySharing = request.url.path.hasPrefix("/api/v1/instance-share/library/")
+        let sharing = isRead && request.url.path.hasPrefix("/api/v1/instance-share/") || request.method == .POST && librarySharing
         if let phone {
             guard phone.allowedHosts.contains(host) else {
                 throw Abort(.forbidden, reason: "Use one of the Highlighter addresses shown in Network access.")
@@ -139,10 +145,9 @@ private struct AccessMiddleware: AsyncMiddleware {
                 // A loopback proxy must never fall back to the anonymous LAN entry point.
                 throw Abort(.forbidden, reason: "Open the HTTPS hostname through the local proxy.")
             }
-            let isRead = [.GET, .HEAD].contains(request.method)
             let sessions = phone.sessions(for: host)
             let expectedOrigin = (sessions == nil ? "http://" : "https://") + host
-            guard origin == expectedOrigin || (origin == nil && isRead) else {
+            guard origin == expectedOrigin || (origin == nil && (isRead || sharing)) else {
                 throw Abort(.forbidden, reason: "Same-origin access required.")
             }
             if sharing {
@@ -616,6 +621,118 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         }
         return try await streamExport(req, outputs: outputs, id: reelID, size: artifact.fileSize, downloadName: "highlight")
     }
+    @Sendable func recheck(_ recordings: [Recording]) async throws -> RecordingRecheckResult {
+        var result = RecordingRecheckResult()
+        let folders = try await ingestor.folders()
+        for recording in recordings {
+            try Task.checkCancellation()
+            guard recording.game == "the-finals", recording.highlightProcessingSkipped != true else {
+                result.skipped += 1
+                continue
+            }
+            guard recording.state == .ready, recording.metadata != nil,
+                  (try? MediaPaths.authorized(recording, folders: folders)) != nil else {
+                result.unavailable += 1
+                continue
+            }
+            do {
+                if try await store.enqueueRecordingRecheck(recording.id) { result.queued += 1 }
+                else { result.alreadyQueued += 1 }
+            } catch PlatformError.invalid {
+                result.unavailable += 1
+            }
+        }
+        return result
+    }
+    @Sendable func recheckDay(_ req: Request) async throws -> RecordingRecheckResult {
+        let day = try req.content.decode(RecordingRecheckDay.self)
+        do { return try await recheck(store.recordingsForRecheck(on: day)) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    @Sendable func beforeRecording(_ req: Request) throws -> UUID? {
+        guard let text = req.query[String.self, at: "before"] else { return nil }
+        guard let cursor = UUID(uuidString: text) else { throw Abort(.badRequest, reason: "Invalid recording cursor.") }
+        return cursor
+    }
+    @Sendable func childRecordingID(_ req: Request) throws -> UUID {
+        guard let value = req.parameters.get("recordingID"), let recordingID = UUID(uuidString: value) else { throw Abort(.badRequest) }
+        return recordingID
+    }
+    @Sendable func childError(_ error: any Error) -> Abort {
+        switch error {
+        case PlatformError.missing(let reason): Abort(.notFound, reason: reason)
+        case PlatformError.invalid(let reason): Abort(.badRequest, reason: reason)
+        default: Abort(.badGateway, reason: (error as? InstanceHub.ConnectionIssue)?.localizedDescription ?? "The child library request failed.")
+        }
+    }
+    api.post("library", "recheck-day") { req async throws -> RecordingRecheckResult in
+        try requireManagementAccess(req)
+        return try await recheckDay(req)
+    }
+    let childLibrary = api.grouped("instances")
+    childLibrary.get("recordings") { req async throws -> [ChildRecordingPage] in
+        try requireManagementAccess(req)
+        return try await instances.childLibraries()
+    }
+    childLibrary.get(":id", "recordings") { req async throws -> ChildRecordingPage in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        let before = try beforeRecording(req)
+        do { return try await instances.childLibrary(child, before: before) }
+        catch { throw childError(error) }
+    }
+    childLibrary.post(":id", "scan") { req async throws -> HTTPStatus in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        do { try await instances.scanChildFolders(child); return .accepted }
+        catch { throw childError(error) }
+    }
+    childLibrary.post(":id", "recordings", ":recordingID", "recheck") { req async throws -> RecordingRecheckResult in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        let recordingID = try childRecordingID(req)
+        do { return try await instances.recheckChildRecording(child, recordingID: recordingID) }
+        catch { throw childError(error) }
+    }
+    childLibrary.get(":id", "recordings", ":recordingID", "thumbnail") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        let recordingID = try childRecordingID(req)
+        do {
+            let thumbnail = try await instances.childRecordingThumbnail(child, recordingID: recordingID)
+            return Response(headers: ["Content-Type": "image/jpeg", "Cache-Control": "private, no-store"], body: .init(data: thumbnail))
+        } catch { throw childError(error) }
+    }
+    childLibrary.post(":id", "recheck-day") { req async throws -> RecordingRecheckResult in
+        try requireManagementAccess(req)
+        let child = try id(req)
+        let day = try req.content.decode(RecordingRecheckDay.self)
+        do { return try await instances.recheckChildDay(child, day: day) }
+        catch { throw childError(error) }
+    }
+    let sharedLibrary = share.grouped("library")
+    sharedLibrary.get("recordings") { req async throws -> SharedRecordingPage in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await store.sharedRecordings(before: beforeRecording(req))
+    }
+    sharedLibrary.get("recordings", ":id", "thumbnail") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await recordingThumbnail(req)
+    }
+    sharedLibrary.post("scan") { req async throws -> HTTPStatus in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        Task(priority: .utility) { await ingestor.scan() }
+        return .accepted
+    }
+    sharedLibrary.post("recordings", ":id", "recheck") { req async throws -> RecordingRecheckResult in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        guard let recording = try await store.recording(id(req)) else { throw Abort(.notFound) }
+        return try await recheck([recording])
+    }
+    sharedLibrary.post("recheck-day") { req async throws -> RecordingRecheckResult in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await recheckDay(req)
+    }
     @Sendable func configuredLookup(_ req: Request) async throws -> ArenyzeMatches? {
         guard canManage(req) else { return nil }
         for provider in [finalsLookup, matchLookup].compactMap({ $0 }) {
@@ -820,9 +937,12 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
-    api.get("recordings", ":id", "thumbnail") { req async throws -> Response in
+    @Sendable func recordingThumbnail(_ req: Request) async throws -> Response {
         guard let r = try await store.recording(id(req)), r.thumbnail else { throw Abort(.notFound) }
         return try await req.fileio.asyncStreamFile(at: URL(fileURLWithPath: c.storagePath).appendingPathComponent("thumbnails/\(r.id.uuidString).jpg").path)
+    }
+    api.get("recordings", ":id", "thumbnail") { req async throws -> Response in
+        try await recordingThumbnail(req)
     }
     api.post("recordings", ":id", "reels") { req async throws -> PersistentJob in
         let recordingID = try id(req)

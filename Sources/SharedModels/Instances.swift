@@ -48,6 +48,74 @@ public struct InstanceStatus: Codable, Sendable {
     }
 }
 
+public struct SharedRecording: Codable, Sendable, Identifiable {
+    public let id: UUID
+    public let title: String
+    public let recordedAt: Date
+    public let duration: Double?
+    public let state: RecordingState
+    public let highlightState: JobState?
+    public let highlightOutcome: ReelOutcome?
+    public let canRecheck: Bool
+    public let thumbnail: Bool?
+
+    public init(recording: Recording, highlight: PersistentJob?) {
+        id = recording.id
+        title = String(recording.displayTitle.prefix(160))
+        recordedAt = recording.recordedAt
+        duration = recording.metadata?.duration
+        state = recording.state
+        highlightState = highlight?.state
+        highlightOutcome = highlight?.reelOutcome
+        thumbnail = recording.thumbnail
+        canRecheck = recording.state == .ready && recording.metadata != nil && recording.game == "the-finals" &&
+            recording.highlightProcessingSkipped != true
+    }
+}
+
+public struct SharedRecordingPage: Codable, Sendable {
+    public let recordings: [SharedRecording]
+    public let next: UUID?
+
+    public init(recordings: [SharedRecording], next: UUID?) {
+        self.recordings = recordings
+        self.next = next
+    }
+}
+
+public struct ChildRecordingPage: Codable, Sendable {
+    public let child: InstanceChild
+    public let page: SharedRecordingPage?
+    public let detail: String?
+
+    public init(child: InstanceChild, page: SharedRecordingPage? = nil, detail: String? = nil) {
+        self.child = child
+        self.page = page
+        self.detail = detail
+    }
+}
+
+public struct RecordingRecheckDay: Codable, Sendable {
+    public let day: String
+    public let timeZone: String
+
+    public func window() throws -> DateInterval {
+        guard let zone = TimeZone(identifier: timeZone) else { throw PlatformError.invalid("Choose a valid time zone.") }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return try MontageClock.dayInterval(day, in: calendar)
+    }
+}
+
+public struct RecordingRecheckResult: Codable, Sendable {
+    public var queued = 0
+    public var alreadyQueued = 0
+    public var skipped = 0
+    public var unavailable = 0
+
+    public init() {}
+}
+
 public struct SharedHighlightPlay: Codable, Sendable {
     public let start: Double
     public let end: Double

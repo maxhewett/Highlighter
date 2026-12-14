@@ -150,7 +150,7 @@ function App() {
   const reels = featuredReels(library.jobs);
   const running = library.jobs.find(job => job.state === 'running');
   const queued = library.jobs.filter(job => job.state === 'queued').length;
-  const selected = library.recordings.find(item => item.id === selectedID);
+  const selected = library.recordings.find(item => item.id === (selectedID ?? (page.id === 'library' ? recordingID : null)));
   const watch = (recording: Recording) => setSelectedID(recording.id);
   const connection = error ? 'Disconnected' : online ? 'Live updates' : loaded ? 'Polling for updates' : 'Connecting';
 
@@ -170,7 +170,8 @@ function App() {
           <p>{error ? 'Waiting for the server' : 'Opening your library…'}</p></div> : <>
           {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}/>}
           {page.id === 'library' && <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
-            openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending}/>}
+            openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending} refreshLocal={refresh}
+            canManage={canManage} includeChildren={status?.instanceRole === 'parent'}/>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             includeChildSources={status?.instanceRole === 'parent'}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
@@ -202,7 +203,13 @@ function App() {
     </main>
     {selected && <RecordingViewer key={selected.id} recording={selected} highlightHref={highlightLink(selected.id)}
       analysisKey={library.jobs.find(job => job.recordingID === selected.id && job.type === 'highlightReel' && job.state === 'completed')?.id}
-      close={() => setSelectedID(null)} toggleFavorite={toggleFavorite} favoritePending={favoritePending}
+      close={() => {
+        setSelectedID(null);
+        if (page.id === 'library' && recordingID) {
+          params.delete('recording');
+          location.hash = params.size ? 'library?' + params.toString() : 'library';
+        }
+      }} toggleFavorite={toggleFavorite} favoritePending={favoritePending}
       canEdit={location.protocol !== 'https:' || canManage}
       onRenamed={recording => { applyRecording(recording); void refresh(); }}/>}
   </div>;
