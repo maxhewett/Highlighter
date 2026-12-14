@@ -3,12 +3,12 @@
     <channel>
         <title>Highlighter</title>
         <item>
-            <title>1.0.16</title>
-            <pubDate>Mon, 14 Dec 2026 21:10:47 +1300</pubDate>
-            <sparkle:version>141220261933</sparkle:version>
-            <sparkle:shortVersionString>1.0.16</sparkle:shortVersionString>
+            <title>1.0.17</title>
+            <pubDate>Mon, 14 Dec 2026 21:34:28 +1300</pubDate>
+            <sparkle:version>141220262123</sparkle:version>
+            <sparkle:shortVersionString>1.0.17</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/maxhewett/Highlighter/releases/download/v1.0.16/Highlighter-1.0.16.zip" length="26098787" type="application/octet-stream" sparkle:edSignature="mtEyYsYVgwUJ7a9HLu/3/WN5yaLLqiRxYJtQPgGhFoBD7htPnL0POU0x8qPlZUVfMe1sACeDnnwX9ZS39pG8Cg=="/>
+            <enclosure url="https://github.com/maxhewett/Highlighter/releases/download/v1.0.17/Highlighter-1.0.17.zip" length="26377742" type="application/octet-stream" sparkle:edSignature="DAjYcrJO7Bz38jZTjZaZQV2/GjOnPEsIeTwsf5xIrE0toWut1yna2Zc16eOzr4wYD9Ufx7kVdCVBkgupwkJRAA=="/>
         </item>
     </channel>
 </rss>
