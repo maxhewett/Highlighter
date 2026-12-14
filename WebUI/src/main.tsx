@@ -14,6 +14,7 @@ import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
 import { DiagnosticsPanel } from './Diagnostics';
 import { LibraryView, RecordingViewer, initialFilters } from './LibraryView';
+import { GamesLibrary } from './GamesLibrary';
 import { TroubleshootingPanel } from './Troubleshooting';
 import type { Filters } from './LibraryView';
 import './tokens.css';
@@ -42,6 +43,8 @@ function App() {
   const page = sections.find(item => item.id === path) ?? primary[0];
   const params = new URLSearchParams(query);
   const recordingID = params.get('recording');
+  const recordingsView = params.get('view') === 'recordings' || Boolean(recordingID);
+  const seekTime = params.has('at') ? Number(params.get('at')) : undefined;
   const focusSkipped = page.id === 'settings' && params.get('focus') === 'skipped';
   const [status, setStatus] = useState<ServerStatus>();
   const canManage = status?.canManageSettings ?? status?.localOnly ?? false;
@@ -170,10 +173,18 @@ function App() {
         {!loaded && page.id !== 'settings' ? <div className="empty" role="status"><LoaderCircle className="spin" size={24}/>
           <p>{error ? 'Waiting for the server' : 'Opening your library…'}</p></div> : <>
           {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}/>}
-          {page.id === 'library' && <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
-            openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending} refreshLocal={refresh}
-            canManage={canManage} includeChildren={status?.instanceRole === 'parent'}
-            linkedChildID={params.get('child') ?? undefined} linkedRecordingID={recordingID ?? undefined}/>}
+          {page.id === 'library' && <>
+            <nav className="activity-tabs library-tabs" aria-label="Library views">
+              <a className="secondary-button" href="#library" aria-current={!recordingsView ? 'page' : undefined}>Games</a>
+              <a className="secondary-button" href="#library?view=recordings" aria-current={recordingsView ? 'page' : undefined}>Recordings</a>
+            </nav>
+            {recordingsView
+              ? <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
+                openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending} refreshLocal={refresh}
+                canManage={canManage} includeChildren={status?.instanceRole === 'parent'}
+                linkedChildID={params.get('child') ?? undefined} linkedRecordingID={recordingID ?? undefined} linkedStart={seekTime}/>
+              : <GamesLibrary/>}
+          </>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             includeChildSources={status?.instanceRole === 'parent'}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
@@ -206,11 +217,13 @@ function App() {
       </div>
     </main>
     {selected && <RecordingViewer key={selected.id} recording={selected} highlightHref={highlightLink(selected.id)}
+      startAt={page.id === 'library' && recordingID === selected.id ? seekTime : undefined}
       analysisKey={library.jobs.find(job => job.recordingID === selected.id && job.type === 'highlightReel' && job.state === 'completed')?.id}
       close={() => {
         setSelectedID(null);
         if (page.id === 'library' && recordingID) {
           params.delete('recording');
+          params.delete('at');
           location.hash = params.size ? 'library?' + params.toString() : 'library';
         }
       }} toggleFavorite={toggleFavorite} favoritePending={favoritePending}

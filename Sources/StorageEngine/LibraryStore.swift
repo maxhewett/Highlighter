@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 17, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 18, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -182,6 +182,16 @@ public actor LibraryStore {
                 CREATE TABLE diagnostics(area TEXT NOT NULL, reference TEXT, time REAL NOT NULL, message TEXT NOT NULL, json BLOB NOT NULL);
                 CREATE INDEX diagnostics_reference ON diagnostics(reference);
                 PRAGMA user_version=17;
+                COMMIT;
+                """)
+            }
+            if version < 18 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE finals_match_history(player TEXT NOT NULL, match_id TEXT NOT NULL,
+                    started REAL NOT NULL, ended REAL NOT NULL, json BLOB NOT NULL, PRIMARY KEY(player, match_id));
+                CREATE INDEX finals_match_history_date ON finals_match_history(started, ended);
+                PRAGMA user_version=18;
                 COMMIT;
                 """)
             }
@@ -835,6 +845,47 @@ public actor LibraryStore {
         }
     }
 
+    public func saveFinalsHistory(_ matches: [MatchSnapshot]) throws {
+        try transaction {
+            for match in matches where match.source == .finalsID {
+                guard let id = match.providerMatchID, let start = match.startedAt, let end = match.endedAt else { continue }
+                let checked = try match.validated()
+                try write("""
+                    INSERT INTO finals_match_history(player,match_id,started,ended,json)
+                    VALUES(?,?,CAST(? AS REAL),CAST(? AS REAL),?)
+                    ON CONFLICT(player,match_id) DO UPDATE SET started=excluded.started,ended=excluded.ended,json=excluded.json
+                    """, [checked.embarkID.lowercased(), id, String(start.timeIntervalSince1970),
+                          String(end.timeIntervalSince1970), try json(checked)])
+            }
+        }
+    }
+
+    public func finalsHistory(in window: DateInterval) throws -> [MatchSnapshot] {
+        let rows = try query("""
+            SELECT json FROM finals_match_history WHERE started < CAST(? AS REAL) AND ended > CAST(? AS REAL)
+            ORDER BY started DESC, player, match_id LIMIT 512
+            """, [String(window.end.timeIntervalSince1970), String(window.start.timeIntervalSince1970)])
+        let saved = try rows.map { try decoder.decode(MatchSnapshot.self, from: $0) }
+        let linked = try query("SELECT json FROM recording_matches WHERE json_extract(json,'$.source')='finalsID'")
+            .map { try decoder.decode(MatchSnapshot.self, from: $0) }.filter { row in
+                row.startedAt.map { $0 < window.end } == true && row.endedAt.map { $0 > window.start } == true
+            }
+        var seen = Set<String>()
+        return (saved + linked).filter { row in
+            guard let id = row.providerMatchID else { return false }
+            return seen.insert(row.embarkID.lowercased() + "/" + id).inserted
+        }
+    }
+
+    public func gameRecordings(in window: DateInterval) throws -> [Recording] {
+        try recordings().filter { recording in
+            let clock = RecordingMatchClock(recording: recording)
+            return recording.game == "the-finals" && recording.state == .ready && clock.duration > 0 && clock.duration.isFinite &&
+                clock.timestamp.addingTimeInterval(-clock.duration) < window.end &&
+                clock.timestamp.addingTimeInterval(clock.duration) > window.start
+        }
+    }
+
     public func recordingPlayScopeRound(_ id: UUID) throws -> PlayScopeRound? {
         try query("SELECT json FROM recording_playscope_rounds WHERE recording_id=?", [id.uuidString]).first.map {
             try decoder.decode(PlayScopeRound.self, from: $0)
@@ -950,8 +1001,10 @@ public actor LibraryStore {
         }
     }
 
-    public func montageSources(in window: DateInterval, dateBasis: MontageDateBasis, publishedOnly: Bool = false) throws -> [MontageSource] {
-        try sessionRecordings(in: window, dateBasis: dateBasis).compactMap { recording in
+    public func montageSources(in window: DateInterval, dateBasis: MontageDateBasis, publishedOnly: Bool = false,
+                               considerOverlap: Bool = false) throws -> [MontageSource] {
+        let recordings = try considerOverlap && dateBasis == .recorded ? gameRecordings(in: window) : sessionRecordings(in: window, dateBasis: dateBasis)
+        return try recordings.compactMap { recording in
             guard recording.state == .ready else { return nil }
             // Prefer a whole-recording analysis. A manual partial scan must not replace it.
             let rows = try query("""
@@ -969,7 +1022,8 @@ public actor LibraryStore {
     }
 
     public func montageAngleSources(in window: DateInterval, dateBasis: MontageDateBasis) throws -> [MontageSource] {
-        try sessionRecordings(in: window, dateBasis: dateBasis).prefix(64).compactMap { recording in
+        let recordings = try dateBasis == .recorded ? gameRecordings(in: window) : sessionRecordings(in: window, dateBasis: dateBasis)
+        return try recordings.prefix(64).compactMap { recording in
             guard recording.state == .ready, let report = try latestRecordingAnalysis(recording) else { return nil }
             return MontageSource(recording: recording, report: report)
         }

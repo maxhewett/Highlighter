@@ -1044,7 +1044,7 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     let post = try Date.ISO8601FormatStyle().parse("2026-12-13T08:00:00Z")
     // Synthetic media and synthetic HUD observations on two independent instances.
     func finishSource(store: LibraryStore, storage: URL, player: String, targets: [(HUDCueKind, Double, String)],
-                      publish: Bool = true) async throws -> (Recording, UUID) {
+                      publish: Bool = true, linkMatch: Bool = true) async throws -> (Recording, UUID) {
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         let original = storage.appendingPathComponent("synthetic-original.mp4")
         try await writeScheduledVideoFixture(original)
@@ -1091,9 +1091,12 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         try await store.completeReel(ReelReport(jobID: job.id, recordingID: recording.id, sourceFingerprint: recording.fingerprint,
             detector: "synthetic", detectorVersion: 7, range: .init(start: 0, end: 2), decodedFrames: 0, sampledFrames: 0,
             scanSeconds: 0, cues: cues, segments: publish ? [segment] : [], artifact: artifact))
-        _ = try await store.linkMatch(.init(source: .finalsID, embarkID: player + "#0042", mode: "Ranked",
-            startedAt: capture, endedAt: capture.addingTimeInterval(180), providerMatchID: "fixture-match",
-            rounds: [.init(id: "fixture-round", startedAt: capture, endedAt: capture.addingTimeInterval(180))]), to: recording.id)
+        if linkMatch {
+            _ = try await store.linkMatch(.init(source: .finalsID, embarkID: player + "#0042", mode: "Ranked",
+                startedAt: capture, endedAt: capture.addingTimeInterval(180), providerMatchID: "fixture-match",
+                rounds: [.init(id: "fixture-round", startedAt: capture, endedAt: capture.addingTimeInterval(180), map: "Monaco")]),
+                to: recording.id)
+        }
         return (recording, job.id)
     }
     let (local, _) = try await finishSource(store: parentStore, storage: parent, player: "Alice",
@@ -1175,6 +1178,15 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
                 #expect(support.children.first?.status?.recentJobs.first?.id == pending.id)
                 #expect(!$0.body.string.contains(remote.sourcePath) && !$0.body.string.contains(key))
             })
+            try await parentApp.testing().test(.GET, "/api/v1/games?before=\(post.timeIntervalSince1970)", headers: host, afterResponse: {
+                let library = try $0.content.decode(GameLibrary.self)
+                let game = try #require(library.games.first)
+                #expect(game.maps == ["Monaco"])
+                #expect(game.players.map(\.embarkID) == ["Alice#0042", "Bob#0042"])
+                #expect(Set(game.perspectives.map(\.recordingID)) == [local.id, remote.id])
+                #expect(game.perspectives.first { $0.recordingID == remote.id }?.childID == connected.id)
+                #expect(!$0.body.string.contains(remote.sourcePath) && !$0.body.string.contains(key))
+            })
             try await parentApp.testing().test(.GET, path, headers: host, afterResponse: {
                 let detail = try $0.content.decode(SharedRecordingDetail.self)
                 #expect(detail.job?.id == pending.id && detail.highlightID == remoteJob)
@@ -1242,7 +1254,10 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
         #expect(await fixture.count == 1)
 
         let (raw, _) = try await finishSource(store: childStore, storage: child.appendingPathComponent("raw"),
-            player: "Charlie", targets: [(.assist, 1.35, "OPPONENTTWO")], publish: false)
+            player: "Charlie", targets: [(.assist, 1.35, "OPPONENTTWO")], publish: false, linkMatch: false)
+        try await parentStore.saveFinalsHistory([.init(source: .finalsID, embarkID: "Charlie#0042", mode: "Ranked",
+            startedAt: capture, endedAt: capture.addingTimeInterval(180), providerMatchID: "fixture-match",
+            rounds: [.init(id: "fixture-round", startedAt: capture, endedAt: capture.addingTimeInterval(180))])])
         _ = try await parentHub.saveChild(name: "Bob’s Mac", address: address, key: replacementKey)
         let renderApp = try await Application.make(.testing)
         var renderListening = false
@@ -1344,6 +1359,24 @@ private func writeScheduledVideoFixture(_ url: URL) async throws {
     let ambiguous = matches + [match("earlier-one", start: -220, end: -120), match("earlier-two", start: -110, end: -10)]
     #expect(RecordingMatchTimeline.infer(clock: clock, matches: ambiguous, cues: cues, confirmedMatchID: nil).isEmpty)
     #expect(RecordingMatchTimeline.infer(clock: clock, matches: ambiguous, cues: cues, confirmedMatchID: "one") == timeline)
+}
+
+@Test func aSessionCanUsePartOfARecordingThatStartedBeforeIt() throws {
+    let origin = Date(timeIntervalSince1970: 1_000)
+    var recording = Recording(path: "/synthetic.mp4", folder: .init(id: "fixture", path: "/"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1_000)
+    recording.recordedAt = origin
+    recording.metadata = MediaMetadata(duration: 240, width: 320, height: 180, frameRate: 30, codec: "synthetic", creationDate: origin)
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic", detectorVersion: 6, range: .init(start: 0, end: 240), decodedFrames: 0, sampledFrames: 0,
+        scanSeconds: 0, cues: [], segments: [], artifact: nil)
+    let source = MontageSource(recording: recording, report: report)
+    let window = DateInterval(start: origin.addingTimeInterval(100), duration: 100)
+    let span = RecordingMatchSpan(id: "fixture-match", mode: "Ranked", embarkID: "Fixture#0001",
+        captureStart: origin, range: .init(start: 75, end: 190), rounds: [])
+    #expect(InstanceHub.sessionRange(source, window: window, dateBasis: .recorded, timeline: [span]) == .init(start: 100, end: 200))
+    #expect(InstanceHub.sessionRange(source, window: window, dateBasis: .recorded, timeline: []) == nil)
+    #expect(InstanceHub.sessionRange(source, window: window, dateBasis: .imported, timeline: [span]) == report.range)
 }
 
 @Test func overnightSchedulerBuildsAndUploadsWithoutAManualReel() async throws {

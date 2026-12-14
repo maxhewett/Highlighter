@@ -23,10 +23,12 @@ public enum DailyMontagePlanner {
             let segments = source.report.editorVersion == ReelReport.currentEditorVersion ? source.report.segments
                 : FinalsPlayPlanner.plan(cues: source.report.cues, in: source.report.range, selection: selection).map(\.segment)
             return segments.compactMap { segment in
-                guard segment.duration >= 1, segment.end.isFinite, segment.start >= 0 else { return nil }
+                var start = max(segment.start, source.sessionRange?.start ?? segment.start)
+                var end = min(segment.end, source.sessionRange?.end ?? segment.end)
+                guard end - start >= 1, end.isFinite, start >= 0 else { return nil }
                 let allEvidence = HighlightScoring.mergingRepeatedCombatBanners(segment.cues.compactMap { cues[$0] }.filter {
                     $0.suitableForReel && selection.events.contains($0.kind) &&
-                        $0.firstSeen >= segment.start && $0.firstSeen < segment.end
+                        $0.firstSeen >= start && $0.firstSeen < end
                 })
                 guard !allEvidence.isEmpty else { return nil }
                 let matchesCaption = segment.caption?.player.map { players.contains($0.lowercased()) } == true
@@ -37,8 +39,6 @@ public enum DailyMontagePlanner {
                 let excluded = players.isEmpty ? [] : allEvidence.filter { cue in
                     cue.player.map { !players.contains($0.lowercased()) } ?? false
                 }
-                var start = segment.start
-                var end = segment.end
                 if !excluded.isEmpty, let focus = matched.max(by: { HighlightScoring.cueScore($0) < HighlightScoring.cueScore($1) }) {
                     if let previous = excluded.last(where: { $0.firstSeen <= focus.firstSeen }) {
                         start = (previous.firstSeen + focus.firstSeen) / 2
@@ -154,7 +154,8 @@ public enum DailyMontagePlanner {
 
     public static func combine(_ local: DailyMontagePlan, localDates: [UUID: Date],
                                remote: [(clip: MontageClip, date: Date)], angles: [MontageClip] = []) -> DailyMontagePlan {
-        let picks = local.clips.map { (clip: $0, date: localDates[$0.recordingID] ?? .distantPast) } + remote
+        let picks = local.clips.map { (clip: $0, date: $0.capturedAt ?? localDates[$0.recordingID] ?? .distantPast) } +
+            remote.map { (clip: $0.clip, date: $0.clip.capturedAt ?? $0.date) }
         let scores = picks.map { editorialScore($0.clip) }
         let durations = picks.map { $0.clip.duration }
         let priority = picks.indices.sorted {
@@ -276,16 +277,16 @@ public enum DailyMontagePlanner {
             let play = clips[index]
             var primary = play
             var pairedReplay: MontageClip?
-            // A qualifying play can double as a replay when it contains only that one combat event.
-            if let other = remaining.sorted().first(where: { other in
-                let second = clips[other]
-                let weaker = editorialScore(play) >= editorialScore(second) ? second : play
-                return (weaker.activity?.count ?? 0) == 1 && sharedEvent(play, second) != nil
-            }), let (here, there) = sharedEvent(play, clips[other]) {
+            if let other = remaining.sorted().first(where: { sharedEvent(play, clips[$0]) != nil }),
+               let (here, there) = sharedEvent(play, clips[other]) {
                 let second = clips[other]
                 let primaryIsFirst = editorialScore(play) >= editorialScore(second)
                 let replaySource = primaryIsFirst ? second : play
-                if let replay = alternate(replaySource, at: primaryIsFirst ? there : here) {
+                let anchor = primaryIsFirst ? there : here
+                let hasIndependentAction = replaySource.activity?.contains {
+                    abs($0.time - anchor.time) > 6 && ($0.kind == .elimination || $0.kind == .assist || $0.kind.isObjective)
+                } == true
+                if let replay = alternate(replaySource, at: anchor, preserveContext: hasIndependentAction) {
                     remaining.remove(other)
                     primary = primaryIsFirst ? play : second
                     pairedReplay = replay
@@ -310,15 +311,17 @@ public enum DailyMontagePlanner {
         return edited
     }
 
-    private static func alternate(_ source: MontageClip, at anchor: MontageAngleCue) -> MontageClip? {
-        let start = max(source.start, anchor.time - 2.5)
-        let end = min(source.end, anchor.time + 3.5)
+    private static func alternate(_ source: MontageClip, at anchor: MontageAngleCue,
+                                  preserveContext: Bool = false) -> MontageClip? {
+        let start = preserveContext ? source.start : max(source.start, anchor.time - 2.5)
+        let end = preserveContext ? source.end : min(source.end, anchor.time + 3.5)
         guard end - start >= 1 else { return nil }
         return MontageClip(recordingID: source.recordingID, sourceFingerprint: source.sourceFingerprint,
             sourceReelID: source.sourceReelID, recordingTitle: source.recordingTitle, start: start, end: end,
             activity: source.activity?.filter { $0.time >= start && $0.time < end },
             streak: source.streak?.within(.init(start: start, end: end)), child: source.child,
-            playerCard: source.playerCard, angleCues: [anchor], alternateAngle: true, childRecording: source.childRecording)
+            playerCard: source.playerCard, angleCues: [anchor], alternateAngle: true, childRecording: source.childRecording,
+            capturedAt: anchor.captureTime.addingTimeInterval(start - anchor.time))
     }
 
     private static func sharedEvent(_ first: MontageClip, _ second: MontageClip) -> (MontageAngleCue, MontageAngleCue)? {
@@ -327,15 +330,38 @@ public enum DailyMontagePlanner {
               let secondPlayer = second.playerCard.flatMap({ WatchRoster.handle($0.name) }),
               firstPlayer != secondPlayer else { return nil }
         let pairs = (first.angleCues ?? []).flatMap { cue in
-            (second.angleCues ?? []).compactMap { other -> (MontageAngleCue, MontageAngleCue)? in
+            (second.angleCues ?? []).compactMap { other -> (MontageAngleCue, MontageAngleCue, Int)? in
                 let sameRound = cue.roundID.flatMap { left in other.roundID.map { $0 == left } }
-                guard cue.matchID == other.matchID, sameRound != false,
-                      cue.target == other.target, abs(cue.captureTime.timeIntervalSince(other.captureTime)) <= 3 else { return nil }
-                return (cue, other)
+                guard sameRound == true || (sameRound == nil && cue.matchID == other.matchID) else { return nil }
+                let separation = abs(cue.captureTime.timeIntervalSince(other.captureTime))
+                let clockGap = cue.roundSecondsRemaining.flatMap { left in other.roundSecondsRemaining.map { abs(left - $0) } }
+                let consistentClock = clockGap.map { $0 <= 1 } ?? true
+                let namedWindow = separation <= 3 || (sameRound == true && clockGap != nil && separation <= 12)
+                if !cue.target.isEmpty, cue.target == other.target, consistentClock, namedWindow {
+                    return (cue, other, 3)
+                }
+                if sameRound == true, cue.kind == other.kind, cue.kind?.isObjective == true,
+                   let cash = cue.cashGain, cash > 0, cash == other.cashGain, separation <= 3,
+                   clockGap.map({ $0 <= 1 }) ?? true {
+                    return (cue, other, 2)
+                }
+                let sharedFight = (cue.kind == .elimination && other.kind == .assist) ||
+                    (cue.kind == .assist && other.kind == .elimination)
+                if sameRound == true, sharedFight, cue.target.isEmpty || other.target.isEmpty,
+                   let clockGap, clockGap <= 1, separation <= 6 {
+                    return (cue, other, 1)
+                }
+                return nil
             }
         }
-        let byTarget = Dictionary(grouping: pairs, by: { $0.0.target })
-        return pairs.first { byTarget[$0.0.target]?.count == 1 }
+        // An exact opponent or confirmed shared payout can settle competing clock-only matches.
+        for (here, there, strength) in pairs.sorted(by: { $0.2 > $1.2 }) {
+            let conflicts = pairs.filter { pair in
+                pair.2 >= strength && ((pair.0 == here && pair.1 != there) || (pair.1 == there && pair.0 != here))
+            }
+            if conflicts.isEmpty { return (here, there) }
+        }
+        return nil
     }
 
     private static func earlier(_ lhs: Candidate, _ rhs: Candidate) -> Bool {

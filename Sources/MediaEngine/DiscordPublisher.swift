@@ -349,7 +349,7 @@ public actor DiscordPublisher {
             return .waiting("Waiting for this session’s recordings to finish analysis.")
         }
         let plan: DailyMontagePlan
-        do { plan = try await DailyMontagePipeline.plan(request, in: store, instances: instances) }
+        do { plan = try await DailyMontagePipeline.plan(request, in: store, instances: instances, roster: finalsRoster().lookupIDs) }
         catch let issue as InstanceHub.ConnectionIssue {
             return .waiting(issue.localizedDescription)
         }

@@ -652,7 +652,7 @@ extension FrameAnalyzer {
         return false
     }
 
-    /// Inspect retained objective cues only. Weak or inconsistent readings leave the report's clock empty.
+    /// Read the clock beside selected action cues. Weak or inconsistent readings leave it empty.
     public static func roundClocks(source: URL, cues: [HUDCue], within range: ScanRange) async throws -> [UUID: Int] {
         guard !cues.isEmpty else { return [:] }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))

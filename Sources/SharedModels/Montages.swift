@@ -123,10 +123,12 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
 public struct MontageSource: Sendable {
     public let recording: Recording
     public let report: ReelReport
+    public let sessionRange: ScanRange?
 
-    public init(recording: Recording, report: ReelReport) {
+    public init(recording: Recording, report: ReelReport, sessionRange: ScanRange? = nil) {
         self.recording = recording
         self.report = report
+        self.sessionRange = sessionRange
     }
 }
 
@@ -145,6 +147,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public var playerCard: MontagePlayerCard?
     public var angleCues: [MontageAngleCue]?
     public var alternateAngle: Bool?
+    public var capturedAt: Date?
     public var contributorID: UUID? { child?.instanceID ?? childRecording?.instanceID }
     public var duration: Double { streak?.elapsed(at: end, from: start) ?? (end - start) }
 
@@ -152,7 +155,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
                 start: Double, end: Double, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
                 streak: ReelStreak? = nil, child: ChildMontageMedia? = nil, playerCard: MontagePlayerCard? = nil,
                 angleCues: [MontageAngleCue]? = nil, alternateAngle: Bool? = nil,
-                childRecording: ChildMontageRecording? = nil) {
+                childRecording: ChildMontageRecording? = nil, capturedAt: Date? = nil) {
         self.recordingID = recordingID
         self.sourceFingerprint = sourceFingerprint
         self.sourceReelID = sourceReelID
@@ -167,6 +170,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
         self.playerCard = playerCard
         self.angleCues = angleCues
         self.alternateAngle = alternateAngle
+        self.capturedAt = capturedAt
     }
 }
 
@@ -190,13 +194,20 @@ public struct MontageAngleCue: Codable, Sendable, Equatable {
     public let captureTime: Date
     public let time: Double
     public let target: String
+    public let kind: HUDCueKind?
+    public let roundSecondsRemaining: Int?
+    public let cashGain: Int?
 
-    public init(matchID: String, roundID: String?, captureTime: Date, time: Double, target: String) {
+    public init(matchID: String, roundID: String?, captureTime: Date, time: Double, target: String,
+                kind: HUDCueKind? = nil, roundSecondsRemaining: Int? = nil, cashGain: Int? = nil) {
         self.matchID = matchID
         self.roundID = roundID
         self.captureTime = captureTime
         self.time = time
         self.target = target
+        self.kind = kind
+        self.roundSecondsRemaining = roundSecondsRemaining
+        self.cashGain = cashGain
     }
 }
 

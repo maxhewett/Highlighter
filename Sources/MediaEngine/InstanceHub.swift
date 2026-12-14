@@ -47,6 +47,13 @@ public actor InstanceHub {
     private var saved: Preferences?
     private var revision = 0
     private var publishing = 0
+    private var gamesWindowStart: Date?
+    private var gamesCheckedAt: Date?
+    private var gamesRefreshedAt: Date?
+    private var gamesRoster: [String] = []
+    private var refreshingGames = false
+    private var gamesWarning: String?
+    private var gameRanks: [String: RankedPlayerSnapshot] = [:]
 
     public init(store: LibraryStore, storage: URL, webRoot: URL, finalsLookup: ArenyzeMatches? = nil,
                 fetch: @escaping ArenyzeMatches.Transport = { try await ArenyzeMatches.fetch($0, maximumBytes: 2 * 1024 * 1024) }) {
@@ -178,6 +185,98 @@ public actor InstanceHub {
         }
     }
 
+    public func gameLibrary(in window: DateInterval, roster: [String], includeChildren: Bool) async throws -> GameLibrary {
+        async let local = sharedGames(in: window, roster: roster)
+        var children: [(InstanceChild, SharedGameLibrary)] = []
+        var warnings: [String] = []
+        if includeChildren, try preferences().role == .parent {
+            let responses = try await readChildren { link -> (InstanceChild, SharedGameLibrary?, String?) in
+                do {
+                    let data = try await self.requestLibrary(link, path: "games", query: [
+                        .init(name: "before", value: String(window.end.timeIntervalSince1970)),
+                    ])
+                    return (link.child, try JSONCoding.decoder().decode(SharedGameLibrary.self, from: data), nil)
+                } catch {
+                    if let page = try? await self.childLibrary(link, before: nil).page {
+                        let samples = page.recordings.compactMap(GameRecordingSample.init(shared:))
+                        return (link.child, SharedGameLibrary(matches: [], recordings: samples),
+                            "\(link.child.name) can share recording times. Verified match alignment needs the newer app.")
+                    }
+                    return (link.child, nil, "Match history on \(link.child.name) is unavailable. Check the connection and app version.")
+                }
+            }
+            for (child, library, detail) in responses {
+                if let library { children.append((child, library)) }
+                if let detail { warnings.append(detail) }
+            }
+        }
+        return try await GameLibrary.assemble(local: local, children: children, warnings: warnings)
+    }
+
+    public func sharedGames(in window: DateInterval, roster: [String]) async throws -> SharedGameLibrary {
+        let recordings = try await store.gameRecordings(in: window)
+        let available = (try? await finalsLookup?.settings().lookupAvailable) == true
+        if available, let finalsLookup { await refreshGames(in: window, roster: roster, recordings: recordings, using: finalsLookup) }
+        let matches = try await store.finalsHistory(in: window)
+        var samples: [GameRecordingSample] = []
+        for recording in recordings.prefix(96) {
+            let cues = try await store.recordingMatchCues(recording)
+            let linked = try await store.recordingMatch(recording.id)
+            let names = observedPlayers(cues)
+            let spans = RecordingMatchTimeline.infer(clock: RecordingMatchClock(recording: recording), matches: matches,
+                cues: cues, confirmedMatchID: linked?.providerMatchID)
+            let configured = WatchRoster.handle(recording.player).map { names.isEmpty || names.contains($0) } == true
+                ? [recording.player] : []
+            samples.append(GameRecordingSample(recording: recording, playerNames: configured + names.sorted(),
+                perspectives: spans, confirmedMatchID: linked?.providerMatchID, ranks: recording.rankedPlayers ?? []))
+        }
+        return SharedGameLibrary(matches: Array(matches.prefix(192)), recordings: samples,
+            refreshedAt: gamesRefreshedAt, lookupAvailable: available, warning: gamesWarning,
+            ranks: Array(gameRanks.values))
+    }
+
+    private func refreshGames(in window: DateInterval, roster: [String], recordings: [Recording],
+                              using provider: ArenyzeMatches) async {
+        let start = Date(timeIntervalSince1970: floor(window.start.timeIntervalSince1970 / 86_400) * 86_400)
+        guard !refreshingGames, gamesWindowStart != start || gamesRoster != roster ||
+            Date.now.timeIntervalSince(gamesCheckedAt ?? .distantPast) > 300 else { return }
+        refreshingGames = true
+        defer { refreshingGames = false }
+        let account = try? await provider.accountUsername()
+        let players = WatchRoster.lookupIDs(roster + [account].compactMap { $0 } + recordings.map(\.player))
+        var refreshed = false
+        gamesWarning = nil
+        for player in players.prefix(12) {
+            do {
+                let matches = try await provider.recent(for: player, since: window.start)
+                try await store.saveFinalsHistory(matches)
+                refreshed = true
+                if let profile = try? await provider.ranked(for: player), let score = profile.score {
+                    var snapshot = RankedPlayerSnapshot(hudName: WatchRoster.handle(player) ?? player,
+                        embarkID: player, score: score, league: profile.league, source: .finalsID)
+                    snapshot.capturedAt = profile.capturedAt
+                    gameRanks[player.lowercased()] = try? snapshot.validated()
+                } else {
+                    gameRanks[player.lowercased()] = nil
+                }
+            } catch {
+                gamesWarning = "Some finals.id match history could not be refreshed. Saved games are still available."
+                try? await store.appendDiagnostic(.init(area: .instances, level: .warning,
+                    message: "Couldn’t refresh finals.id match history."), repeatAfter: 300)
+            }
+        }
+        gamesWindowStart = start
+        gamesCheckedAt = .now
+        gamesRoster = roster
+        gamesRefreshedAt = refreshed ? .now : gamesRefreshedAt
+    }
+
+    private func observedPlayers(_ cues: [HUDCue]) -> Set<String> {
+        Set(cues.filter {
+            $0.perspective == .firstPerson && $0.suitableForReel && ($0.kind == .elimination || $0.kind == .assist)
+        }.compactMap { $0.player.flatMap(WatchRoster.handle) })
+    }
+
     public func scanChildFolders(_ id: UUID) async throws {
         _ = try await requestLibrary(childLink(id), path: "scan", post: true)
     }
@@ -268,14 +367,15 @@ public actor InstanceHub {
         if try await store.sessionProcessingPending(in: window, dateBasis: dateBasis) {
             return SharedHighlightSession(pending: true, highlights: [])
         }
-        let sources = try await store.montageSources(in: window, dateBasis: dateBasis, publishedOnly: true)
+        let sources = try await store.montageSources(in: window, dateBasis: dateBasis, publishedOnly: true, considerOverlap: true)
         var timelines: [UUID: [RecordingMatchSpan]] = [:]
         var highlights: [SharedHighlight] = []
         for source in sources.prefix(64) {
             guard let export = try await store.publishedClip(source.report.jobID) else { continue }
             let timeline = (try? await matchTimeline(recording: source.recording, cues: source.report.cues)) ?? []
             timelines[source.report.jobID] = timeline
-            guard let highlight = Self.sharedHighlight(source, export: export, timeline: timeline) else { continue }
+            guard let range = Self.sessionRange(source, window: window, dateBasis: dateBasis, timeline: timeline),
+                  let highlight = Self.sharedHighlight(source, export: export, timeline: timeline, sessionRange: range) else { continue }
             highlights.append(highlight)
         }
         var angles: [SharedRecordingAngles] = []
@@ -297,16 +397,34 @@ public actor InstanceHub {
         else { spans = (try? await matchTimeline(recording: source.recording, cues: source.report.cues)) ?? [] }
         try Task.checkCancellation()
         let anchors = Self.angleCues(source.report.cues, range: range, timeline: spans, limit: 48)
-        guard let anchor = anchors.first,
-              let card = Self.playerCard(source, caption: nil, range: .init(start: anchor.time, end: anchor.time + 0.01),
+        let observations = source.report.cues.compactMap { cue -> RecordingAngleObservation? in
+            guard cue.firstSeen >= range.start && cue.firstSeen < range.end else { return nil }
+            return RecordingAngleObservation(cue: cue)
+        }
+        let sampleStep = max(1, (observations.count + 95) / 96)
+        let sampled = observations.enumerated().compactMap { $0.offset % sampleStep == 0 ? $0.element : nil }
+        guard let start = anchors.first?.time ?? sampled.first?.time,
+              let card = Self.playerCard(source, caption: nil, range: .init(start: start, end: start + 0.01),
                                          timeline: spans) else { return nil }
         return SharedRecordingAngles(recordingID: source.recording.id, recordingFingerprint: source.recording.fingerprint,
             analysisID: source.report.jobID, title: String(source.recording.displayTitle.prefix(160)), range: range,
-            duration: duration, playerCard: card, cues: anchors)
+            duration: duration, playerCard: card, cues: anchors, captureClock: RecordingMatchClock(recording: source.recording),
+            observations: anchors.isEmpty ? sampled : nil)
+    }
+
+    static func sessionRange(_ source: MontageSource, window: DateInterval, dateBasis: MontageDateBasis,
+                             timeline: [RecordingMatchSpan]) -> ScanRange? {
+        guard dateBasis == .recorded else { return source.report.range }
+        guard let origin = timeline.first?.captureStart else {
+            return source.recording.recordedAt >= window.start && source.recording.recordedAt < window.end ? source.report.range : nil
+        }
+        let start = max(source.report.range.start, window.start.timeIntervalSince(origin))
+        let end = min(source.report.range.end, window.end.timeIntervalSince(origin))
+        return end > start ? ScanRange(start: start, end: end) : nil
     }
 
     private static func sharedHighlight(_ source: MontageSource, export: PublishedClip,
-                                        timeline: [RecordingMatchSpan]) -> SharedHighlight? {
+                                        timeline: [RecordingMatchSpan], sessionRange: ScanRange) -> SharedHighlight? {
         guard let artifact = source.report.artifact, artifact.fileSize == export.artifact.fileSize,
               (1...maximumHighlightBytes).contains(artifact.fileSize), artifact.duration.isFinite,
               artifact.duration > 0, validDigest(export.fingerprint) else { return nil }
@@ -316,24 +434,32 @@ public actor InstanceHub {
         for segment in source.report.segments {
             let seconds = segment.streak?.elapsed(at: segment.end, from: segment.start) ?? segment.duration
             guard seconds.isFinite, seconds > 0 else { return nil }
-            let end = min(offset + seconds, artifact.duration)
+            defer { offset += seconds }
+            let range = ScanRange(start: max(segment.start, sessionRange.start), end: min(segment.end, sessionRange.end))
+            guard range.duration >= 1 else { continue }
+            func displayTime(_ sourceTime: Double) -> Double {
+                offset + (segment.streak?.elapsed(at: sourceTime, from: segment.start) ?? sourceTime - segment.start)
+            }
+            let start = displayTime(range.start)
+            let end = min(displayTime(range.end), artifact.duration)
             let evidence = segment.cues.compactMap { cues[$0] }.filter(\.suitableForReel)
             let markers = (segment.activity ?? evidence.map(ReelActivityCue.init)).compactMap { event -> ReelActivityCue? in
-                guard event.time >= segment.start, event.time < segment.end else { return nil }
-                let time = offset + (segment.streak?.elapsed(at: event.time, from: segment.start) ?? event.time - segment.start)
+                guard event.time >= range.start, event.time < range.end else { return nil }
+                let time = displayTime(event.time)
                 return time < end ? ReelActivityCue(time: time, kind: event.kind) : nil
             }
             let players = Set((evidence.compactMap(\.player) + [segment.caption?.player].compactMap { $0 }).compactMap(WatchRoster.handle))
-            if end - offset >= 1, !markers.isEmpty {
-                let range = ScanRange(start: segment.start, end: segment.end)
+            if end - start >= 1, !markers.isEmpty {
                 let card = playerCard(source, caption: segment.caption, range: range, timeline: timeline)
-                let angles = angleCues(source.report.cues, range: range, timeline: timeline) { sourceTime in
-                    offset + (segment.streak?.elapsed(at: sourceTime, from: segment.start) ?? sourceTime - segment.start)
-                }.filter { $0.time < end }
-                plays.append(SharedHighlightPlay(start: offset, end: end, players: players.sorted(), activity: Array(markers.prefix(60)),
-                                                  playerCard: card, angleCues: angles.isEmpty ? nil : angles))
+                let angles = angleCues(source.report.cues, range: range, timeline: timeline, mapTime: displayTime).filter { $0.time < end }
+                let pending = angles.isEmpty ? source.report.cues.lazy.filter {
+                    $0.firstSeen >= range.start && $0.firstSeen < range.end
+                }.compactMap { RecordingAngleObservation(cue: $0, displayTime: displayTime($0.firstSeen)) }.prefix(16).map { $0 } : []
+                plays.append(SharedHighlightPlay(start: start, end: end, players: players.sorted(), activity: Array(markers.prefix(60)),
+                    playerCard: card, angleCues: angles.isEmpty ? nil : angles,
+                    angleObservations: pending.isEmpty ? nil : pending,
+                    capturedAt: timeline.first?.captureStart.addingTimeInterval(range.start)))
             }
-            offset += seconds
         }
         guard !plays.isEmpty, abs(offset - artifact.duration) < 0.5 else { return nil }
         return SharedHighlight(recordingID: source.recording.id, recordingFingerprint: source.recording.fingerprint,
@@ -344,24 +470,28 @@ public actor InstanceHub {
     }
 
     public func matchTimeline(recording: Recording, cues: [HUDCue], player: String? = nil) async throws -> [RecordingMatchSpan] {
-        let observed = Set(cues.filter {
-            $0.perspective == .firstPerson && $0.suitableForReel && ($0.kind == .elimination || $0.kind == .assist)
-        }.compactMap { $0.player.flatMap(WatchRoster.handle) })
+        let observed = observedPlayers(cues)
         guard !observed.isEmpty else { return [] }
         let linked = try await store.recordingMatch(recording.id)
         let readyLink = linked?.source == .finalsID ? linked : nil
         func matchesHUD(_ id: String) -> Bool { WatchRoster.handle(id).map(observed.contains) == true }
         var identity = WatchRoster.lookupIDs([player ?? "", readyLink?.embarkID ?? "", recording.player]).first(where: matchesHUD)
         let clock = RecordingMatchClock(recording: recording)
-        var candidates: [MatchSnapshot] = readyLink.map { [$0] } ?? []
-        if let finalsLookup, try await finalsLookup.settings().lookupAvailable {
-            if identity == nil, let account = try await finalsLookup.accountUsername(), matchesHUD(account) { identity = account }
-            if let identity {
-                let fetched = try await finalsLookup.recent(for: identity, covering: clock)
-                let alreadyLinked = readyLink?.providerMatchID
-                candidates = fetched + candidates.filter { snapshot in !fetched.contains { $0.providerMatchID == snapshot.providerMatchID } }
-                return RecordingMatchTimeline.infer(clock: clock, matches: candidates, cues: cues, confirmedMatchID: alreadyLinked)
+        guard clock.duration > 0, clock.duration.isFinite else { return [] }
+        let window = DateInterval(start: clock.timestamp.addingTimeInterval(-clock.duration), duration: clock.duration * 2)
+        var candidates = try await store.finalsHistory(in: window).filter { matchesHUD($0.embarkID) }
+        if let readyLink { candidates.insert(readyLink, at: 0) }
+        if let finalsLookup, (try? await finalsLookup.settings().lookupAvailable) == true {
+            if identity == nil, let account = try? await finalsLookup.accountUsername(), matchesHUD(account) { identity = account }
+            if let identity, let fetched = try? await finalsLookup.recent(for: identity, covering: clock) {
+                try await store.saveFinalsHistory(fetched)
+                candidates = fetched + candidates
             }
+        }
+        var seen = Set<String>()
+        candidates = candidates.filter {
+            guard let id = $0.providerMatchID else { return false }
+            return seen.insert($0.embarkID.lowercased() + "/" + id).inserted
         }
         return RecordingMatchTimeline.infer(clock: clock, matches: candidates, cues: cues, confirmedMatchID: readyLink?.providerMatchID)
     }
@@ -387,26 +517,14 @@ public actor InstanceHub {
                           mapTime: (Double) -> Double = { $0 }) -> [MontageAngleCue] {
         guard !timeline.isEmpty else { return [] }
         let evidence = cues.compactMap { cue -> MontageAngleCue? in
-            guard cue.suitableForReel, cue.perspective == .firstPerson, cue.kind == .elimination || cue.kind == .assist,
-                  cue.firstSeen >= range.start, cue.firstSeen < range.end,
-                  let raw = cue.kind == .elimination ? cue.eliminationTarget : cue.assistTarget else { return nil }
-            let target = raw.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-            guard target.count >= 3 else { return nil }
-            let matching = timeline.filter {
-                cue.firstSeen >= $0.range.start && cue.firstSeen < $0.range.end &&
-                    WatchRoster.handle($0.embarkID) == cue.player.flatMap(WatchRoster.handle)
-            }
-            guard matching.count == 1, let span = matching.first else { return nil }
-            let absolute = span.captureStart.addingTimeInterval(cue.firstSeen)
-            let rounds = span.rounds.filter { absolute >= $0.startedAt && absolute < $0.endedAt }
-            return MontageAngleCue(matchID: span.id, roundID: rounds.count == 1 ? rounds[0].id : nil, captureTime: absolute,
-                                   time: mapTime(cue.firstSeen), target: target)
+            guard cue.firstSeen >= range.start, cue.firstSeen < range.end else { return nil }
+            return RecordingAngleObservation(cue: cue)?.angle(in: timeline, displayTime: mapTime(cue.firstSeen))
         }
         return Array(evidence.prefix(limit))
     }
 
     public func childClips(request: DailyMontageRequest, window: DateInterval, selection: HighlightSelection,
-                           localFingerprints: Set<String>) async throws
+                           localFingerprints: Set<String>, roster: [String] = []) async throws
         -> (clips: [(clip: MontageClip, date: Date)], angles: [MontageClip], summaries: [MontageChildSummary]) {
         let settings = try preferences()
         guard settings.role == .parent, request.includeChildren != false else { return ([], [], []) }
@@ -419,17 +537,33 @@ public actor InstanceHub {
         for link in settings.links {
             let response = try await readSession(from: link, window: window, dateBasis: request.dateBasis, includeAngles: true)
             guard !response.pending else { throw ConnectionIssue("Waiting for \(link.child.name) to finish analyzing this session’s recordings.") }
+            let sharedRecordings = Array((response.recordingAngles ?? []).prefix(64))
+            let names = sharedRecordings.filter { $0.cues.isEmpty }.map(\.playerCard.name)
+            let providerIDs = WatchRoster.lookupIDs(sharedRecordings.compactMap(\.playerCard.embarkID) + roster)
+            if let finalsLookup, (try? await finalsLookup.settings().lookupAvailable) == true {
+                let missing = Set(names.compactMap(WatchRoster.handle))
+                for id in providerIDs.prefix(12) where WatchRoster.handle(id).map(missing.contains) == true {
+                    if let fetched = try? await finalsLookup.recent(for: id, since: window.start) {
+                        try await store.saveFinalsHistory(fetched)
+                    }
+                }
+            }
+            let history = try await store.finalsHistory(in: window)
+            let timelines = Dictionary(sharedRecordings.map { ($0.recordingID, Self.childTimeline($0, history: history)) },
+                                       uniquingKeysWith: { first, _ in first })
             let previousCount = clips.count
             for highlight in response.highlights {
-                let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection)
+                let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection,
+                                            timeline: timelines[highlight.recordingID] ?? [])
                 if !picks.isEmpty, fingerprints.insert(highlight.recordingFingerprint).inserted {
                     clips += picks.map { ($0, highlight.recordedAt) }
                 }
             }
-            for recording in (response.recordingAngles ?? []).prefix(64)
+            for recording in sharedRecordings
                 where !localFingerprints.contains(recording.recordingFingerprint) {
                 let child = ChildMontageRecording(instanceID: link.child.id, name: link.child.name, duration: recording.duration)
-                if let clip = Self.angleSource(recording, child: child, players: players) { angles.append(clip) }
+                if let clip = Self.angleSource(recording, child: child, players: players,
+                                               timeline: timelines[recording.recordingID] ?? []) { angles.append(clip) }
             }
             summaries.append(.init(instanceID: link.child.id, name: link.child.name, availableHighlights: response.highlights.count,
                                    eligiblePlays: clips.count - previousCount))
@@ -438,13 +572,29 @@ public actor InstanceHub {
         return (clips, angles, summaries)
     }
 
+    private static func childTimeline(_ recording: SharedRecordingAngles, history: [MatchSnapshot]) -> [RecordingMatchSpan] {
+        guard let clock = recording.captureClock, let observations = recording.observations,
+              let player = WatchRoster.handle(recording.playerCard.name) else { return [] }
+        let candidates = history.filter { match in
+            if let identity = recording.playerCard.embarkID {
+                return identity.caseInsensitiveCompare(match.embarkID) == .orderedSame
+            }
+            return WatchRoster.handle(match.embarkID) == player
+        }
+        guard Set(candidates.map { $0.embarkID.lowercased() }).count == 1 else { return [] }
+        let activity = observations.prefix(96).filter { WatchRoster.handle($0.player) == player }
+            .map { RecordingMatchTimeline.Observation(time: $0.time, player: $0.player) }
+        return RecordingMatchTimeline.infer(clock: clock, matches: candidates, activity: activity, confirmedMatchID: nil)
+    }
+
     static func angleSource(_ recording: SharedRecordingAngles, child: ChildMontageRecording? = nil,
-                            players: Set<String>) -> MontageClip? {
+                            players: Set<String>, timeline: [RecordingMatchSpan] = []) -> MontageClip? {
         guard !recording.recordingFingerprint.isEmpty, recording.recordingFingerprint.utf8.count <= 128,
               let range = try? recording.range.validated(for: recording.duration),
               let card = validatedPlayerCard(recording.playerCard),
               let player = WatchRoster.handle(card.name), players.isEmpty || players.contains(player) else { return nil }
-        let cues = validAngleCues(recording.cues.prefix(48), within: range)
+        let projected = (recording.observations ?? []).prefix(96).compactMap { $0.angle(in: timeline, displayTime: $0.time) }
+        let cues = validAngleCues((recording.cues.isEmpty ? projected : recording.cues).prefix(48), within: range)
         guard !cues.isEmpty else { return nil }
         return MontageClip(recordingID: recording.recordingID, sourceFingerprint: recording.recordingFingerprint,
             sourceReelID: recording.analysisID, recordingTitle: String(recording.title.prefix(160)),
@@ -453,7 +603,9 @@ public actor InstanceHub {
 
     private static func validAngleCues(_ cues: ArraySlice<MontageAngleCue>, within range: ScanRange) -> [MontageAngleCue] {
         cues.filter {
-            $0.time >= range.start && $0.time < range.end && (3...80).contains($0.target.utf8.count) &&
+            $0.time >= range.start && $0.time < range.end &&
+                ((3...80).contains($0.target.utf8.count) || ($0.target.isEmpty &&
+                 ($0.roundSecondsRemaining.map { (0...3_600).contains($0) } == true || $0.cashGain.map { (1...1_000_000).contains($0) } == true))) &&
                 (1...128).contains($0.matchID.utf8.count) && ($0.roundID?.utf8.count ?? 0) <= 128
         }
     }
@@ -473,7 +625,8 @@ public actor InstanceHub {
     }
 
     private static func candidates(_ highlight: SharedHighlight, from child: InstanceChild,
-                                   players: Set<String>, selection: HighlightSelection) -> [MontageClip] {
+                                   players: Set<String>, selection: HighlightSelection,
+                                   timeline: [RecordingMatchSpan] = []) -> [MontageClip] {
         guard (1...maximumHighlightBytes).contains(highlight.bytes), highlight.duration.isFinite,
               highlight.duration > 0, validDigest(highlight.sha256),
               !highlight.recordingFingerprint.isEmpty, highlight.recordingFingerprint.utf8.count <= 128 else { return [] }
@@ -492,10 +645,14 @@ public actor InstanceHub {
             guard !events.isEmpty else { return nil }
             let title = String(highlight.title.prefix(160))
             let card = play.playerCard.flatMap(validatedPlayerCard)
-            let angles = play.angleCues.map { validAngleCues($0.prefix(8), within: .init(start: play.start, end: play.end)) }
+            let projected = (play.angleObservations ?? []).prefix(16).compactMap { observation in
+                observation.displayTime.flatMap { observation.angle(in: timeline, displayTime: $0) }
+            }
+            let angles = validAngleCues((play.angleCues ?? projected).prefix(8), within: .init(start: play.start, end: play.end))
             return MontageClip(recordingID: highlight.recordingID, sourceFingerprint: highlight.recordingFingerprint,
                                sourceReelID: highlight.reelID, recordingTitle: title, start: play.start, end: play.end,
-                               activity: events, child: media, playerCard: card, angleCues: angles)
+                               activity: events, child: media, playerCard: card, angleCues: angles,
+                               capturedAt: play.capturedAt)
         }
     }
 

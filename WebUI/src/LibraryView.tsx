@@ -15,11 +15,11 @@ export type Filters = {
 };
 
 export function LibraryView({library, reels, filters, setFilters, openRecording, toggleFavorite, favoritePending,
-  includeChildren, canManage, refreshLocal, linkedChildID, linkedRecordingID}: {
+  includeChildren, canManage, refreshLocal, linkedChildID, linkedRecordingID, linkedStart}: {
   library: Library; reels: Map<string, Job>; filters: Filters; setFilters: (filters: Filters) => void;
   openRecording: (recording: Recording) => void; toggleFavorite: (recording: Recording) => void; favoritePending: string | null;
   includeChildren: boolean; canManage: boolean; refreshLocal: () => Promise<void>;
-  linkedChildID?: string; linkedRecordingID?: string;
+  linkedChildID?: string; linkedRecordingID?: string; linkedStart?: number;
 }) {
   const search = filters.query.trim().toLowerCase();
   const [source, setSource] = useState('all');
@@ -113,7 +113,7 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
       <button className="secondary-button" type="button" key={peer.child.id} onClick={() => void older(peer)}>Older recordings from {peer.child.name}</button>)}</div>
     {linkedPeer && linkedRecordingID && <ChildRecordingViewer key={linkedPeer.child.id + '/' + linkedRecordingID}
       child={linkedPeer.child} id={linkedRecordingID} initial={linkedPeer.page?.recordings.find(row => row.id === linkedRecordingID)}
-      updateRecording={updateRecording} close={() => { location.hash = 'library'; }}/>}
+      startAt={linkedStart} updateRecording={updateRecording} close={() => { location.hash = 'library?view=recordings'; }}/>}
   </>;
 }
 
@@ -152,9 +152,9 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
   </article>;
 }
 
-export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, canEdit, onRenamed}: {
+export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, canEdit, onRenamed, startAt}: {
   recording: Recording; highlightHref: string; close: () => void; toggleFavorite: (recording: Recording) => void;
-  analysisKey?: string; favoritePending: string | null; canEdit: boolean; onRenamed: (recording: Recording) => void;
+  analysisKey?: string; favoritePending: string | null; canEdit: boolean; onRenamed: (recording: Recording) => void; startAt?: number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [timeline, setTimeline] = useState<RecordingTimeline>();
@@ -187,6 +187,10 @@ export function RecordingViewer({recording, highlightHref, analysisKey, close, t
       <button className="icon-button" aria-label="Close viewer" autoFocus onClick={close}><X size={21}/></button>
     </header>
     <VideoPlayer label="Original recording" autoPlay src={mediaURL(recording.id)} markers={timeline?.markers}
+      onLoadedMetadata={event => {
+        if (startAt !== undefined && Number.isFinite(startAt) && startAt >= 0 && startAt < event.currentTarget.duration)
+          event.currentTarget.currentTime = startAt;
+      }}
       poster={recording.thumbnail ? thumbURL(recording.id) : undefined}/>
     {markerError && <p className="compatibility" role="status">Event markers could not be loaded.</p>}
     <PlaybackDetails actions={<>

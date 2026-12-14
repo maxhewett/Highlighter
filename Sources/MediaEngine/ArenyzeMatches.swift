@@ -184,10 +184,12 @@ public actor ArenyzeMatches {
         return savedKey ?? environmentKey
     }
 
-    public func recent(for embarkID: String, covering recording: RecordingMatchClock? = nil) async throws -> [MatchSnapshot] {
+    public func recent(for embarkID: String, covering recording: RecordingMatchClock? = nil,
+                       since minimum: Date? = nil) async throws -> [MatchSnapshot] {
         let name = try MatchSnapshot.validatedEmbarkID(embarkID)
-        let earliestDay = service == .finalsID ? recording.map {
-            let earliest = $0.timestamp.timeIntervalSince1970 - $0.duration
+        let lowerBound = minimum ?? recording.map { $0.timestamp.addingTimeInterval(-$0.duration) }
+        let earliestDay = service == .finalsID ? lowerBound.map {
+            let earliest = $0.timeIntervalSince1970
             return Date(timeIntervalSince1970: floor(earliest / 86_400) * 86_400)
         } : nil
         let identifier = HistoryKey(player: name.lowercased(), earliestDay: earliestDay)
@@ -295,11 +297,12 @@ public actor ArenyzeMatches {
         guard row.private != true, let encoded = try? encodedName(username) else { return nil }
         let mode = row.gameMode ?? row.mode
         let ranked = mode.caseInsensitiveCompare("ranked") == .orderedSame && row.tournament?.live == false
-        let maps = Set((row.rounds ?? []).compactMap(\.map))
-        let rounds = (row.rounds ?? []).compactMap { round -> FinalsRoundWindow? in
-            guard round.private != true, let id = round.roundId, let start = round.startedAt, let end = round.endedAt,
+        let visibleRounds = (row.rounds ?? []).filter { $0.private != true }
+        let maps = Set(visibleRounds.compactMap(\.map))
+        let rounds = visibleRounds.compactMap { round -> FinalsRoundWindow? in
+            guard let id = round.roundId, let start = round.startedAt, let end = round.endedAt,
                   end > start, end.timeIntervalSince(start) <= 86_400, (try? MatchSnapshot.validatedFinalsMatchID(id)) != nil else { return nil }
-            return FinalsRoundWindow(id: id, startedAt: start, endedAt: end)
+            return FinalsRoundWindow(id: id, startedAt: start, endedAt: end, map: round.map)
         }
         let dated = row.startedAt != nil && row.endedAt != nil
         return try? MatchSnapshot(source: .finalsID, url: URL(string: "https://finals.id/player/\(encoded)"), embarkID: username,

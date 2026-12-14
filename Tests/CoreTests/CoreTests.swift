@@ -91,6 +91,30 @@ import ClipEngine
     #expect(plan.clips.map(\.recordingID) == [primary, alternate, primary, alternate])
     #expect(plan.clips.filter { $0.alternateAngle == true }.map(\.start) == [17.5, 37.5])
 }
+
+@Test func dailyReelGroupsTwoQualifiedPlaysWithTheSameRoundClock() throws {
+    // Synthetic clock observations of the same fight in two recordings with different start times.
+    let timestamp = Date(timeIntervalSince1970: 100)
+    let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                     transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 60)
+    let alice = UUID(), bob = UUID(), other = UUID()
+    func clip(_ id: UUID, name: String, start: Double, time: Double, kind: HUDCueKind, clock: Int,
+              capture: Date = timestamp) -> MontageClip {
+        MontageClip(recordingID: id, sourceFingerprint: id.uuidString, sourceReelID: id, recordingTitle: "Fixture",
+                    start: start, end: start + 12, activity: [.init(time: time, kind: kind), .init(time: time + 3, kind: .elimination)],
+                    playerCard: .init(name: name), angleCues: [.init(matchID: id.uuidString, roundID: "fixture-round",
+                        captureTime: capture, time: time, target: "", kind: kind, roundSecondsRemaining: clock)])
+    }
+    let first = clip(alice, name: "Alice", start: 20, time: 25, kind: .elimination, clock: 96)
+    let second = clip(bob, name: "Bob", start: 5, time: 10, kind: .assist, clock: 95,
+                      capture: timestamp.addingTimeInterval(4))
+    let independent = clip(other, name: "Casey", start: 7, time: 12, kind: .assist, clock: 73)
+    let plan = DailyMontagePlanner.combine(.init(request: request, clips: [first, independent, second]),
+                                            localDates: [:], remote: [])
+    #expect(plan.clips.map(\.recordingID) == [alice, bob, other])
+    #expect(plan.clips[1].alternateAngle == true)
+    #expect(plan.clips[2].alternateAngle != true)
+}
 import GamePluginKit
 
 @Test func discordScheduleUsesPreviousLocalDayAndDoesNotBackdateActivation() throws {

@@ -115,7 +115,14 @@ public struct HighlightPipeline: Sendable {
                 $0.cues.contains(cue.id) && $0.start <= cue.firstSeen && cue.firstSeen < $0.end
             }
         }
-        let clocks = try await FrameAnalyzer.roundClocks(source: source, cues: objectives, within: scan.range)
+        let combat = reviewedCues.filter {
+            $0.suitableForReel && $0.perspective == .firstPerson && $0.roundSecondsRemaining == nil &&
+                ($0.kind == .elimination || $0.kind == .assist)
+        }
+        // Spread clock readings across the recording so matches late in a long capture can still align.
+        let stride = max(1, (combat.count + 31) / 32)
+        let clockAnchors = combat.enumerated().compactMap { $0.offset % stride == 0 ? $0.element : nil }
+        let clocks = try await FrameAnalyzer.roundClocks(source: source, cues: objectives + clockAnchors, within: scan.range)
         let cues = reviewedCues.map { cue in
             var updated = cue
             updated.roundSecondsRemaining = clocks[cue.id] ?? cue.roundSecondsRemaining

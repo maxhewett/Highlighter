@@ -341,3 +341,7 @@ Runtime JSON reports in ignored var/ contain local measurements and library stat
 ## Contributor balance and original recording angles
 
 The Server suite uses synthetic cues to verify that a child’s stronger plays survive a tight reel budget alongside local clips. It also checks that a contributor with a long streak and two shorter plays can contribute both shorter plays within their share. A paired server test renders a daily reel with a child’s exported highlight and an alternate angle from a different child recording that produced no export. Both angles use evidence from the same match. The test exercises the actual HTTP video route and rejects a stale recording fingerprint. Confirmation against live gameplay still depends on usable match timing and recognized opponent names from each camera.
+
+## Games library and round timing
+
+Paired server tests return two players and two recordings under one fixture match without exposing source paths or pairing keys. They also render an alternate angle from an unexported child recording whose match history exists only on the parent. The reel planner joins two separately qualifying plays that share a round and corroborating clock readings, and keeps another fight with a different clock reading separate. A session range test covers a recording that started before the requested window. A browser fixture verified the Games view, map search, player rank display, and links carrying a different source seek time for each camera.

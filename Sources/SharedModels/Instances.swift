@@ -139,15 +139,20 @@ public struct SharedHighlightPlay: Codable, Sendable {
     public let activity: [ReelActivityCue]
     public let playerCard: MontagePlayerCard?
     public let angleCues: [MontageAngleCue]?
+    public let angleObservations: [RecordingAngleObservation]?
+    public let capturedAt: Date?
 
     public init(start: Double, end: Double, players: [String], activity: [ReelActivityCue],
-                playerCard: MontagePlayerCard? = nil, angleCues: [MontageAngleCue]? = nil) {
+                playerCard: MontagePlayerCard? = nil, angleCues: [MontageAngleCue]? = nil,
+                angleObservations: [RecordingAngleObservation]? = nil, capturedAt: Date? = nil) {
         self.start = start
         self.end = end
         self.players = players
         self.activity = activity
         self.playerCard = playerCard
         self.angleCues = angleCues
+        self.angleObservations = angleObservations
+        self.capturedAt = capturedAt
     }
 }
 
@@ -201,9 +206,12 @@ public struct SharedRecordingAngles: Codable, Sendable {
     public let duration: Double
     public let playerCard: MontagePlayerCard
     public let cues: [MontageAngleCue]
+    public let captureClock: RecordingMatchClock?
+    public let observations: [RecordingAngleObservation]?
 
     public init(recordingID: UUID, recordingFingerprint: String, analysisID: UUID, title: String, range: ScanRange,
-                duration: Double, playerCard: MontagePlayerCard, cues: [MontageAngleCue]) {
+                duration: Double, playerCard: MontagePlayerCard, cues: [MontageAngleCue],
+                captureClock: RecordingMatchClock? = nil, observations: [RecordingAngleObservation]? = nil) {
         self.recordingID = recordingID
         self.recordingFingerprint = recordingFingerprint
         self.analysisID = analysisID
@@ -212,6 +220,44 @@ public struct SharedRecordingAngles: Codable, Sendable {
         self.duration = duration
         self.playerCard = playerCard
         self.cues = cues
+        self.captureClock = captureClock
+        self.observations = observations
+    }
+}
+
+public struct RecordingAngleObservation: Codable, Sendable {
+    public let time: Double
+    public let kind: HUDCueKind
+    public let player: String
+    public let target: String
+    public let clock: Int?
+    public let cashGain: Int?
+    public let displayTime: Double?
+
+    public init?(cue: HUDCue, displayTime: Double? = nil) {
+        guard cue.suitableForReel, cue.perspective == .firstPerson, let player = cue.player, WatchRoster.handle(player) != nil,
+              cue.kind == .elimination || cue.kind == .assist || cue.kind.isObjective else { return nil }
+        let raw = (cue.kind == .elimination ? cue.eliminationTarget : cue.assistTarget) ?? ""
+        let target = raw.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        time = cue.firstSeen
+        kind = cue.kind
+        self.player = player
+        self.target = target.count >= 3 ? String(target.prefix(80)) : ""
+        clock = cue.roundSecondsRemaining
+        cashGain = cue.cashGain
+        self.displayTime = displayTime
+    }
+
+    public func angle(in timeline: [RecordingMatchSpan], displayTime: Double) -> MontageAngleCue? {
+        guard target.count >= 3 || clock != nil || (cashGain ?? 0) > 0, let handle = WatchRoster.handle(player) else { return nil }
+        let matches = timeline.filter {
+            time >= $0.range.start && time < $0.range.end && WatchRoster.handle($0.embarkID) == handle
+        }
+        guard matches.count == 1, let match = matches.first else { return nil }
+        let absolute = match.captureStart.addingTimeInterval(time)
+        let rounds = match.rounds.filter { absolute >= $0.startedAt && absolute < $0.endedAt }
+        return MontageAngleCue(matchID: match.id, roundID: rounds.count == 1 ? rounds[0].id : nil, captureTime: absolute,
+                               time: displayTime, target: target, kind: kind, roundSecondsRemaining: clock, cashGain: cashGain)
     }
 }
 

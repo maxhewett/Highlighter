@@ -24,8 +24,8 @@ public struct DailyMontagePipeline: Sendable {
     }
 
     public static func enqueue(_ input: DailyMontageRequest, in store: LibraryStore,
-                               instances: InstanceHub? = nil) async throws -> PersistentJob {
-        let plan = try await plan(input, in: store, instances: instances)
+                               instances: InstanceHub? = nil, roster: [String] = []) async throws -> PersistentJob {
+        let plan = try await plan(input, in: store, instances: instances, roster: roster)
         if plan.clips.isEmpty, let children = plan.childSummaries, children.allSatisfy({ $0.availableHighlights == 0 }) {
             let dateBasis = input.dateBasis == .recorded ? "recording dates" : "import dates"
             throw PlatformError.invalid("The parent and connected children have no finished highlights in these \(dateBasis).")
@@ -34,33 +34,42 @@ public struct DailyMontagePipeline: Sendable {
     }
 
     public static func plan(_ input: DailyMontageRequest, in store: LibraryStore,
-                            instances: InstanceHub? = nil) async throws -> DailyMontagePlan {
+                            instances: InstanceHub? = nil, roster: [String] = []) async throws -> DailyMontagePlan {
         let (request, window) = try input.validated()
-        let sources = try await store.montageSources(in: window, dateBasis: request.dateBasis)
+        let candidates = try await store.montageSources(in: window, dateBasis: request.dateBasis, considerOverlap: instances != nil)
         let selection = try await store.highlightSelection()
         let presentation = try await store.clipExportSettings().presentation ?? .framed
-        let initial = DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
-        let sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0) })
+        var sources: [MontageSource] = []
         var timelines: [UUID: [RecordingMatchSpan]] = [:]
         let role = try await instances?.status().role ?? .standalone
+        for source in candidates {
+            let timeline: [RecordingMatchSpan]
+            if let instances, request.dateBasis == .recorded || role != .standalone {
+                timeline = (try? await instances.matchTimeline(recording: source.recording, cues: source.report.cues)) ?? []
+            } else { timeline = [] }
+            timelines[source.recording.id] = timeline
+            if let range = InstanceHub.sessionRange(source, window: window, dateBasis: request.dateBasis, timeline: timeline) {
+                sources.append(.init(recording: source.recording, report: source.report, sessionRange: range))
+            }
+        }
+        let initial = DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
+        let sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0) })
         var decorated: [MontageClip] = []
         for var clip in initial.clips {
             if let source = sourceByID[clip.recordingID] {
-                if let instances, role != .standalone, timelines[clip.recordingID] == nil {
-                    timelines[clip.recordingID] = (try? await instances.matchTimeline(recording: source.recording, cues: source.report.cues)) ?? []
-                }
                 let range = ScanRange(start: clip.start, end: clip.end)
                 let timeline = timelines[clip.recordingID] ?? []
                 clip.playerCard = InstanceHub.playerCard(source, caption: clip.caption, range: range, timeline: timeline)
                 let anchors = InstanceHub.angleCues(source.report.cues, range: range, timeline: timeline)
                 clip.angleCues = anchors.isEmpty ? nil : anchors
+                clip.capturedAt = timeline.first?.captureStart.addingTimeInterval(clip.start)
             }
             decorated.append(clip)
         }
         let local = DailyMontagePlan(request: request, clips: decorated, presentation: presentation)
         guard let instances else { return local }
         let remote = try await instances.childClips(request: request, window: window, selection: selection,
-                                                    localFingerprints: Set(local.clips.map(\.sourceFingerprint)))
+                                                    localFingerprints: Set(local.clips.map(\.sourceFingerprint)), roster: roster)
         var angles = remote.angles
         if role == .parent, request.includeChildren != false, !remote.summaries.isEmpty {
             let players = Set(request.players ?? [])

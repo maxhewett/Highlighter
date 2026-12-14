@@ -24,6 +24,8 @@ extension HardwareCapabilities: @retroactive Content {}
 extension ReelReport: @retroactive Content {}
 extension MontageReport: @retroactive Content {}
 extension DailyMontageRequest: @retroactive Content {}
+extension GameLibrary: @retroactive Content {}
+extension SharedGameLibrary: @retroactive Content {}
 extension DiscordSettingsUpdate: @retroactive Content {}
 extension DiscordStatus: @retroactive Content {}
 extension DiscordDelivery: @retroactive Content {}
@@ -231,7 +233,7 @@ private struct AccessMiddleware: AsyncMiddleware {
             ?? "ws://localhost:* ws://127.0.0.1:*"
         response.headers.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
         response.headers.replaceOrAdd(name: "Referrer-Policy", value: "same-origin")
-        response.headers.replaceOrAdd(name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' \(socket); style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        response.headers.replaceOrAdd(name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data: https://images.squarespace-cdn.com/content/62d66fa29e72c560f8efc020/; media-src 'self' blob:; connect-src 'self' \(socket); style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if phone != nil { response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store") }
         return response
     }
@@ -683,6 +685,15 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     @Sendable func supportPaths() async throws -> [String] {
         try await ingestor.folders().map(\.path) + [c.storagePath, NSHomeDirectory()]
     }
+    @Sendable func gameWindow(_ req: Request) throws -> DateInterval {
+        let end = req.query[Double.self, at: "before"] ?? Date.now.timeIntervalSince1970
+        guard end.isFinite, end > 0, end < 253_402_300_800 else { throw Abort(.badRequest, reason: "Choose a valid match history date.") }
+        return DateInterval(start: Date(timeIntervalSince1970: end - 14 * 86_400), duration: 14 * 86_400)
+    }
+    api.get("games") { req async throws -> Response in
+        let roster = (try? await discord?.finalsRoster())?.lookupIDs ?? []
+        return try await privateJSON(instances.gameLibrary(in: gameWindow(req), roster: roster, includeChildren: canManage(req)))
+    }
     @Sendable func localTroubleshooting() async throws -> InstanceTroubleshooting {
         let jobs = try await store.jobs()
         let workerJobID = await worker.activeJobID()
@@ -828,6 +839,11 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         catch { throw childError(error) }
     }
     let sharedLibrary = share.grouped("library")
+    sharedLibrary.get("games") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        let roster = (try? await discord?.finalsRoster())?.lookupIDs ?? []
+        return try await privateJSON(instances.sharedGames(in: gameWindow(req), roster: roster))
+    }
     sharedLibrary.get("troubleshooting") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
         return try await privateJSON(localTroubleshooting())
@@ -1159,7 +1175,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.post("montages") { req async throws -> PersistentJob in
         let input = try req.content.decode(DailyMontageRequest.self)
-        do { return try await DailyMontagePipeline.enqueue(input, in: store, instances: canManage(req) ? instances : nil) }
+        let roster = canManage(req) ? (try? await discord?.finalsRoster())?.lookupIDs ?? [] : []
+        do { return try await DailyMontagePipeline.enqueue(input, in: store, instances: canManage(req) ? instances : nil, roster: roster) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         catch let error as InstanceHub.ConnectionIssue { throw Abort(.conflict, reason: error.localizedDescription) }
     }

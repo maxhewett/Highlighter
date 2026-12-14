@@ -204,8 +204,8 @@ export function ChildRecordingCard({child, recording, canManage, onQueued}: {
   </article>;
 }
 
-export function ChildRecordingViewer({child, id, initial, updateRecording, close}: {
-  child: InstanceChild; id: string; initial?: SharedRecording; close: () => void;
+export function ChildRecordingViewer({child, id, initial, updateRecording, close, startAt}: {
+  child: InstanceChild; id: string; initial?: SharedRecording; close: () => void; startAt?: number;
   updateRecording: (childID: string, recording: SharedRecording) => void;
 }) {
   const path = `${childPath(child.id)}/recordings/${encodeURIComponent(id)}`;
@@ -283,6 +283,10 @@ export function ChildRecordingViewer({child, id, initial, updateRecording, close
         <button className="secondary-button" type="button" aria-pressed={media === 'highlight'} onClick={() => setMedia('highlight')}>Highlight</button>
       </div>}
       <VideoPlayer key={source} src={source} label={showHighlight ? 'Child highlight' : 'Child recording'}
+        onLoadedMetadata={event => {
+          if (!showHighlight && startAt !== undefined && Number.isFinite(startAt) && startAt >= 0 && startAt < event.currentTarget.duration)
+            event.currentTarget.currentTime = startAt;
+        }}
         poster={recording?.thumbnail ? `/api/v1/${path}/thumbnail` : undefined}/>
     </>}
     <section className="peer-recording-health" aria-label="Recording processing">

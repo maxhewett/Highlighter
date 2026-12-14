@@ -197,17 +197,22 @@ public struct FinalsRoundWindow: Codable, Sendable, Equatable {
     public let id: String
     public let startedAt: Date
     public let endedAt: Date
+    public let map: String?
 
-    public init(id: String, startedAt: Date, endedAt: Date) {
+    public init(id: String, startedAt: Date, endedAt: Date, map: String? = nil) {
         self.id = id
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.map = map
     }
 
     func validate() throws {
         _ = try MatchSnapshot.validatedFinalsMatchID(id)
         guard endedAt > startedAt, endedAt.timeIntervalSince(startedAt) <= 86_400 else {
             throw PlatformError.invalid("Invalid finals.id round interval.")
+        }
+        if let map, map.utf8.count > 96 || map.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+            throw PlatformError.invalid("Invalid finals.id round map.")
         }
     }
 }
@@ -231,11 +236,28 @@ public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
 }
 
 public enum RecordingMatchTimeline {
+    public struct Observation: Codable, Sendable {
+        public let time: Double
+        public let player: String
+
+        public init(time: Double, player: String) {
+            self.time = time
+            self.player = player
+        }
+    }
+
     public static func infer(clock: RecordingMatchClock, matches: [MatchSnapshot], cues: [HUDCue],
                              confirmedMatchID: String?) -> [RecordingMatchSpan] {
-        let activity = cues.filter {
-            $0.perspective == .firstPerson && $0.suitableForReel && ($0.kind == .elimination || $0.kind == .assist)
+        let activity = cues.compactMap { cue -> Observation? in
+            guard cue.perspective == .firstPerson, cue.suitableForReel, cue.kind == .elimination || cue.kind == .assist,
+                  let player = cue.player else { return nil }
+            return .init(time: cue.firstSeen, player: player)
         }
+        return infer(clock: clock, matches: matches, activity: activity, confirmedMatchID: confirmedMatchID)
+    }
+
+    public static func infer(clock: RecordingMatchClock, matches: [MatchSnapshot], activity: [Observation],
+                             confirmedMatchID: String?) -> [RecordingMatchSpan] {
         guard !activity.isEmpty, clock.duration.isFinite, clock.duration > 0 else { return [] }
         func evaluate(origin: Date) -> (spans: [RecordingMatchSpan], supported: Int, seconds: Double) {
             let spans = matches.compactMap { match -> RecordingMatchSpan? in
@@ -244,14 +266,14 @@ public enum RecordingMatchTimeline {
                 let start = max(0, begin.timeIntervalSince(origin))
                 let end = min(clock.duration, finish.timeIntervalSince(origin))
                 let shorter = min(clock.duration, finish.timeIntervalSince(begin))
-                guard end - start >= max(2, 0.7 * shorter), activity.contains(where: {
-                    $0.firstSeen >= start && $0.firstSeen < end && $0.player.flatMap(WatchRoster.handle) != nil &&
-                        $0.player.flatMap(WatchRoster.handle) == WatchRoster.handle(match.embarkID)
+                guard end - start >= max(2, min(20, 0.5 * shorter)), activity.contains(where: {
+                    $0.time >= start && $0.time < end && WatchRoster.handle($0.player) != nil &&
+                        WatchRoster.handle($0.player) == WatchRoster.handle(match.embarkID)
                 }) else { return nil }
                 return RecordingMatchSpan(id: id, mode: match.mode, embarkID: match.embarkID,
                                           captureStart: origin, range: .init(start: start, end: end), rounds: match.rounds ?? [])
             }
-            let supported = activity.filter { cue in spans.contains { cue.firstSeen >= $0.range.start && cue.firstSeen < $0.range.end } }.count
+            let supported = activity.filter { cue in spans.contains { cue.time >= $0.range.start && cue.time < $0.range.end } }.count
             return (spans, supported, spans.reduce(0) { $0 + $1.range.end - $1.range.start })
         }
         let first = evaluate(origin: clock.timestamp)
@@ -282,6 +304,12 @@ public struct RecordingMatchClock: Codable, Sendable {
         duration = recording.metadata?.duration ?? 0
     }
 
+    init(timestamp: Date, duration: Double) {
+        self.timestamp = timestamp
+        self.duration = duration
+        source = .fileModified
+    }
+
     /// The timestamp may be the start, end, or export time of this file.
     /// Try both capture placements and expose an overlap as a suggestion for review.
     public func compare(_ match: MatchSnapshot) -> MatchTiming? {
@@ -301,6 +329,168 @@ public struct RecordingMatchClock: Codable, Sendable {
         let backward = overlap(start: anchor - duration, end: anchor)
         return MatchTiming(overlapSeconds: max(forward, backward),
                            assumedCaptureEdge: backward > forward ? .end : .start)
+    }
+}
+
+public struct GameRecordingSample: Codable, Sendable {
+    public let recordingID: UUID
+    public let title: String
+    public let clock: RecordingMatchClock
+    public let playerNames: [String]
+    public let perspectives: [RecordingMatchSpan]
+    public let confirmedMatchID: String?
+    public let thumbnail: Bool
+    public let ranks: [RankedPlayerSnapshot]
+
+    public init(recording: Recording, playerNames: [String], perspectives: [RecordingMatchSpan],
+                confirmedMatchID: String?, ranks: [RankedPlayerSnapshot]) {
+        recordingID = recording.id
+        title = recording.displayTitle
+        clock = RecordingMatchClock(recording: recording)
+        self.playerNames = playerNames
+        self.perspectives = perspectives
+        self.confirmedMatchID = confirmedMatchID
+        thumbnail = recording.thumbnail
+        self.ranks = ranks
+    }
+
+    public init?(shared recording: SharedRecording) {
+        guard recording.state == .ready, let duration = recording.duration, duration > 0, duration.isFinite else { return nil }
+        recordingID = recording.id
+        title = recording.title
+        clock = RecordingMatchClock(timestamp: recording.recordedAt, duration: duration)
+        playerNames = []
+        perspectives = []
+        confirmedMatchID = nil
+        thumbnail = recording.thumbnail ?? false
+        ranks = []
+    }
+}
+
+public struct SharedGameLibrary: Codable, Sendable {
+    public let matches: [MatchSnapshot]
+    public let recordings: [GameRecordingSample]
+    public let refreshedAt: Date?
+    public let lookupAvailable: Bool
+    public let warning: String?
+    public let ranks: [RankedPlayerSnapshot]?
+
+    public init(matches: [MatchSnapshot], recordings: [GameRecordingSample], refreshedAt: Date? = nil,
+                lookupAvailable: Bool = false, warning: String? = nil, ranks: [RankedPlayerSnapshot]? = nil) {
+        self.matches = matches
+        self.recordings = recordings
+        self.refreshedAt = refreshedAt
+        self.lookupAvailable = lookupAvailable
+        self.warning = warning
+        self.ranks = ranks
+    }
+}
+
+public struct GameLibrary: Codable, Sendable {
+    public struct Game: Codable, Sendable, Identifiable {
+        public struct Player: Codable, Sendable {
+            public let embarkID: String
+            public let rank: RankedPlayerSnapshot?
+        }
+        public struct Perspective: Codable, Sendable {
+            public enum Evidence: String, Codable, Sendable { case confirmed, hudActivity, timeOverlap }
+            public let recordingID: UUID
+            public let title: String
+            public let childID: UUID?
+            public let childName: String?
+            public let embarkID: String?
+            public let range: ScanRange
+            public let evidence: Evidence
+            public let thumbnail: Bool
+        }
+        public let id: String
+        public let startedAt: Date
+        public let endedAt: Date
+        public let maps: [String]
+        public let mode: String?
+        public let players: [Player]
+        public let perspectives: [Perspective]
+    }
+    public let games: [Game]
+    public let refreshedAt: Date?
+    public let lookupAvailable: Bool
+    public let warnings: [String]
+
+    public static func assemble(local: SharedGameLibrary, children: [(InstanceChild, SharedGameLibrary)],
+                                warnings: [String]) -> Self {
+        let libraries = [local] + children.map(\.1)
+        let matches = libraries.flatMap(\.matches).filter { $0.source == .finalsID && $0.providerMatchID != nil }
+        var byRound: [String: Set<String>] = [:]
+        for match in matches {
+            guard let id = match.providerMatchID else { continue }
+            for round in match.rounds ?? [] { byRound[round.id, default: []].insert(id) }
+        }
+        var aliases: [String: String] = [:]
+        func canonicalID(_ id: String) -> String {
+            var current = id
+            while let preceding = aliases[current] { current = preceding }
+            return current
+        }
+        for ids in byRound.values where ids.count > 1 {
+            let related = Set(ids.map(canonicalID))
+            guard let canonical = related.min() else { continue }
+            for other in related where other != canonical { aliases[other] = canonical }
+        }
+        let groups = Dictionary(grouping: matches) { canonicalID($0.providerMatchID ?? "") }
+        let samples = local.recordings.map { ($0, Optional<InstanceChild>.none) } +
+            children.flatMap { child, library in library.recordings.map { ($0, Optional(child)) } }
+        let ranks = libraries.flatMap { $0.ranks ?? [] } + samples.flatMap { $0.0.ranks }
+        var games: [Game] = []
+        for (id, rows) in groups {
+            let ids = Set(rows.compactMap(\.providerMatchID))
+            guard let start = rows.compactMap(\.startedAt).min(),
+                  let end = rows.compactMap(\.endedAt).max(), start < end else { continue }
+            var perspectives: [Game.Perspective] = []
+            for (recording, child) in samples {
+                let matches = rows.filter { match in
+                    recording.playerNames.contains { name in
+                        let known = WatchRoster.lookupIDs([name]).first
+                        if let known { return known.caseInsensitiveCompare(match.embarkID) == .orderedSame }
+                        guard let handle = WatchRoster.handle(name) else { return false }
+                        return handle == WatchRoster.handle(match.embarkID)
+                    }
+                }
+                let players = Set(matches.map { $0.embarkID.lowercased() })
+                let player = players.count == 1 ? matches.first?.embarkID : nil
+                guard player != nil || (child != nil && recording.playerNames.isEmpty) else { continue }
+                let matchingSpans = recording.perspectives.filter { ids.contains($0.id) && $0.embarkID.lowercased() == player?.lowercased() }
+                let range: ScanRange
+                let evidence: Game.Perspective.Evidence
+                if let span = matchingSpans.first {
+                    range = span.range
+                    evidence = recording.confirmedMatchID == span.id ? .confirmed : .hudActivity
+                } else {
+                    let minimum = player == nil ? min(recording.clock.duration, end.timeIntervalSince(start)) * 0.7
+                        : min(25, end.timeIntervalSince(start) * 0.8)
+                    guard let timing = recording.clock.compare(startedAt: start, endedAt: end),
+                          timing.overlapSeconds >= minimum else { continue }
+                    let origin = recording.clock.timestamp.addingTimeInterval(timing.assumedCaptureEdge == .end ? -recording.clock.duration : 0)
+                    range = .init(start: max(0, start.timeIntervalSince(origin)), end: min(recording.clock.duration, end.timeIntervalSince(origin)))
+                    evidence = .timeOverlap
+                }
+                guard range.duration > 0 else { continue }
+                perspectives.append(.init(recordingID: recording.recordingID, title: recording.title, childID: child?.id,
+                    childName: child?.name, embarkID: player, range: range, evidence: evidence, thumbnail: recording.thumbnail))
+            }
+            let players = Dictionary(grouping: rows.map(\.embarkID), by: { $0.lowercased() }).values.compactMap { entries -> Game.Player? in
+                guard let player = entries.first else { return nil }
+                let rank = ranks.filter { $0.embarkID.caseInsensitiveCompare(player) == .orderedSame }
+                    .max(by: { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) })
+                return Game.Player(embarkID: player, rank: rank)
+            }.sorted { $0.embarkID.localizedCaseInsensitiveCompare($1.embarkID) == .orderedAscending }
+            let maps = Set(rows.flatMap { row in [row.map].compactMap { $0 } + (row.rounds ?? []).compactMap(\.map) })
+            games.append(.init(id: id, startedAt: start, endedAt: end, maps: maps.sorted(), mode: rows.sorted {
+                $0.embarkID.localizedCaseInsensitiveCompare($1.embarkID) == .orderedAscending
+            }.compactMap(\.mode).first, players: players, perspectives: perspectives))
+        }
+        return Self(games: games.sorted { $0.startedAt == $1.startedAt ? $0.id < $1.id : $0.startedAt > $1.startedAt },
+                    refreshedAt: libraries.compactMap(\.refreshedAt).max(), lookupAvailable: libraries.contains(where: \.lookupAvailable),
+                    warnings: warnings + libraries.compactMap(\.warning))
     }
 }
 
