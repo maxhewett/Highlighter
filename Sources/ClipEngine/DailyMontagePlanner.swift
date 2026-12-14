@@ -156,6 +156,7 @@ public enum DailyMontagePlanner {
                                remote: [(clip: MontageClip, date: Date)], angles: [MontageClip] = []) -> DailyMontagePlan {
         let picks = local.clips.map { (clip: $0, date: localDates[$0.recordingID] ?? .distantPast) } + remote
         let scores = picks.map { editorialScore($0.clip) }
+        let durations = picks.map { $0.clip.duration }
         let priority = picks.indices.sorted {
             let (a, b) = (scores[$0], scores[$1])
             if a != b { return a > b }
@@ -167,7 +168,9 @@ public enum DailyMontagePlanner {
 
         func selectedClips(budget: Double) -> [MontageClip] {
             guard !remote.isEmpty || budget < local.clips.reduce(0, { $0 + $1.duration }) else { return local.clips }
-            let share = budget / Double(max(1, Set(picks.map { $0.clip.contributorID }).count))
+            let contributors = Dictionary(grouping: priority, by: { picks[$0].clip.contributorID })
+            let share = budget / Double(max(1, contributors.count))
+            let slots = max(1, 24 / max(1, contributors.count))
             var remaining = budget
             var selected = Set<Int>()
             var screenTime: [UUID?: Double] = [:]
@@ -179,10 +182,10 @@ public enum DailyMontagePlanner {
                 screenTime[clip.contributorID, default: 0] += clip.duration
             }
 
-            for index in priority where selected.count < 24 {
-                let clip = picks[index].clip
-                guard clip.duration <= remaining, screenTime[clip.contributorID, default: 0] + clip.duration <= share else { continue }
-                select(index)
+            for group in contributors.values {
+                for index in contributorPlays(group, scores: scores, durations: durations, budget: share, limit: slots) {
+                    select(index)
+                }
             }
             while selected.count < 24 {
                 let fitting = priority.filter { !selected.contains($0) && picks[$0].clip.duration <= remaining }
@@ -208,6 +211,48 @@ public enum DailyMontagePlanner {
             if withRoom.contains(where: { $0.alternateAngle == true }) { edited = withRoom }
         }
         return DailyMontagePlan(request: local.request, clips: edited, presentation: local.presentation)
+    }
+
+    private struct ContributorSelection {
+        var indices: [Int] = []
+        var score = 0
+
+        func outranks(_ current: Self?) -> Bool {
+            guard let current else { return true }
+            return (score, indices.count) > (current.score, current.indices.count)
+        }
+    }
+
+    private static func contributorPlays(_ indices: [Int], scores: [Int], durations: [Double],
+                                         budget: Double, limit: Int) -> [Int] {
+        // Round durations up to half seconds so any chosen combination fits its share.
+        let capacity = Int((budget * 2).rounded(.down))
+        guard capacity >= 2 else { return [] }
+        // Keep separate choices for zero, one, and multiple plays at each duration.
+        var choices = Array(repeating: Array<ContributorSelection?>(repeating: nil, count: 3), count: capacity + 1)
+        choices[0][0] = ContributorSelection()
+        for index in indices where durations[index] >= 1 && durations[index] <= budget {
+            let cost = Int((durations[index] * 2).rounded(.up))
+            guard cost <= capacity else { continue }
+            for spent in stride(from: capacity - cost, through: 0, by: -1) {
+                for previous in choices[spent] {
+                    guard var candidate = previous, candidate.indices.count < limit else { continue }
+                    candidate.indices.append(index)
+                    candidate.score += scores[index]
+                    let count = min(2, candidate.indices.count)
+                    if candidate.outranks(choices[spent + cost][count]) {
+                        choices[spent + cost][count] = candidate
+                    }
+                }
+            }
+        }
+        let best = choices.reduce(into: Array<ContributorSelection?>(repeating: nil, count: 3)) { best, atDuration in
+            for count in 1...2 {
+                if let candidate = atDuration[count], candidate.outranks(best[count]) { best[count] = candidate }
+            }
+        }
+        // Preserve the contributor's strongest full play when their share can only fit one.
+        return (best[2] ?? best[1])?.indices ?? []
     }
 
     private static func editorialScore(_ clip: MontageClip) -> Int {

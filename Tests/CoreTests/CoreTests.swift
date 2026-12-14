@@ -38,6 +38,34 @@ import ClipEngine
     #expect(plan.clips.reduce(0) { $0 + $1.duration } <= Double(request.maxSeconds))
 }
 
+@Test func dailyReelFavorsSeveralPlaysOverOneTakingAnEntireShare() {
+    // Synthetic candidates reproduce the 150-second reel budget with two long streaks.
+    let origin = Date(timeIntervalSince1970: 0)
+    let localID = UUID()
+    let childID = UUID()
+    let child = ChildMontageMedia(instanceID: UUID(), name: "Child fixture", duration: 145, bytes: 1,
+                                sha256: String(repeating: "a", count: 64))
+    func clip(_ id: UUID, start: Double, duration: Double, eliminations: Int, child: ChildMontageMedia? = nil) -> MontageClip {
+        MontageClip(recordingID: id, sourceFingerprint: id.uuidString, sourceReelID: id, recordingTitle: "Fixture",
+                    start: start, end: start + duration, activity: (1...eliminations).map {
+                        ReelActivityCue(time: start + Double($0), kind: .elimination)
+                    }, child: child)
+    }
+    let local = [clip(localID, start: 0, duration: 68, eliminations: 6),
+                 clip(localID, start: 70, duration: 20, eliminations: 2),
+                 clip(localID, start: 95, duration: 18, eliminations: 2)]
+    let remote = [clip(childID, start: 0, duration: 73, eliminations: 5, child: child),
+                  clip(childID, start: 75, duration: 33, eliminations: 2, child: child),
+                  clip(childID, start: 112, duration: 31, eliminations: 2, child: child)]
+    let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                     transition: .slide, transitionSeconds: 0.25, title: "Fixture reel", maxSeconds: 150)
+    let plan = DailyMontagePlanner.combine(.init(request: request, clips: local), localDates: [localID: origin],
+                                          remote: remote.map { ($0, origin.addingTimeInterval(1)) })
+    #expect(plan.clips.filter { $0.child != nil } == Array(remote.dropFirst()))
+    #expect(plan.clips.filter { $0.child == nil } == Array(local.dropFirst()))
+    #expect(plan.clips.reduce(0) { $0 + $1.duration } <= 148.05)
+}
+
 @Test func dailyReelCanReplayTwoDifferentPlaysFromOneMatch() {
     // Both original-recording angles are in the same fixture match and have no qualifying play of their own.
     let origin = Date(timeIntervalSince1970: 0)
