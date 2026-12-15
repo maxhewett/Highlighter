@@ -51,15 +51,16 @@ export function ClipDestinationSettings({ canManage }: {canManage: boolean}) {
       </label>}
       {!canManage && <p>Use a full-access Highlighter address to set a custom folder.</p>}
       <p>Highlighter skips its own exported videos. Daily reels with sources in different folders use the app’s export folder unless a custom destination is set.</p>
-      <label>Video layout
+      <label>Individual highlight layout
         <select value={draft.presentation ?? 'framed'} onChange={event => {
           setSaved(false);
           setDraft({...draft, presentation: event.target.value as ClipExportSettings['presentation']});
         }}>
-          <option value="framed">Highlighter frame · details below gameplay</option>
+          <option value="framed">Arena · gameplay with player and match details</option>
           <option value="fullFrame">Full-screen gameplay</option>
         </select>
       </label>
+      <p>Reels use the Arena layout.</p>
       <div><button className="primary-button" type="submit" disabled={busy || (!canManage && draft.destination === 'custom')}>Save export settings</button>
         {saved && <span role="status"> Saved for future exports.</span>}
       </div>

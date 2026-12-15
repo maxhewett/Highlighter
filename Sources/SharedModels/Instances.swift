@@ -170,10 +170,11 @@ public struct SharedHighlight: Codable, Sendable {
     public let sha256: String
     public let plays: [SharedHighlightPlay]
     public let presentation: ReelPresentation?
+    public let graphicsVersion: Int?
 
     public init(recordingID: UUID, recordingFingerprint: String, reelID: UUID, recordedAt: Date, title: String,
                 duration: Double, bytes: Int64, sha256: String, plays: [SharedHighlightPlay],
-                presentation: ReelPresentation? = nil) {
+                presentation: ReelPresentation? = nil, graphicsVersion: Int? = nil) {
         self.recordingID = recordingID
         self.recordingFingerprint = recordingFingerprint
         self.reelID = reelID
@@ -184,6 +185,7 @@ public struct SharedHighlight: Codable, Sendable {
         self.sha256 = sha256
         self.plays = plays
         self.presentation = presentation
+        self.graphicsVersion = graphicsVersion
     }
 }
 
@@ -282,14 +284,16 @@ public struct ChildMontageMedia: Codable, Sendable, Equatable {
     public let bytes: Int64
     public let sha256: String
     public let presentation: ReelPresentation?
+    public let graphicsVersion: Int?
 
     public init(instanceID: UUID, name: String, duration: Double, bytes: Int64, sha256: String,
-                presentation: ReelPresentation? = nil) {
+                presentation: ReelPresentation? = nil, graphicsVersion: Int? = nil) {
         self.instanceID = instanceID
         self.name = name
         self.duration = duration
         self.bytes = bytes
         self.sha256 = sha256
         self.presentation = presentation
+        self.graphicsVersion = graphicsVersion
     }
 }

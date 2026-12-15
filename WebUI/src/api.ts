@@ -161,6 +161,7 @@ export const bytes=(b:number)=>b>=1e9?`${(b/1e9).toFixed(1)} GB`:`${(b/1e6).toFi
 
 export const reelURL = (id: string, download = false) => `/api/v1/reels/${id}/video${download ? "?download=true" : ""}`;
 
+export type ReelCadence = 'daily' | 'weekly' | 'monthly' | 'rankedSeason';
 export interface DailyMontageRequest {
  day: string;
  throughDay?: string;
@@ -175,6 +176,7 @@ export interface DailyMontageRequest {
  cueOverlays?: boolean;
  players?: string[];
  includeChildren?: boolean;
+ cadence?: ReelCadence;
 }
 export interface MontageReport {
  jobID: string;
@@ -190,14 +192,17 @@ export interface MontageReport {
 }
 export const montageURL = (id: string, download = false) => `/api/v1/montages/${id}/video${download ? '?download=true' : ''}`;
 
+export interface RankedReelSeason { name: string; startDay: string; endDay: string }
 export interface DiscordSchedule {
  enabled:boolean; time:string; timeZone:string; dateBasis:'recorded'|'imported';
  maxSeconds:number; players:string[]; clubURL?:string; sessionStart?:string; sessionEnd?:string;
  savedPlayersOnly?:boolean;
  uploadLimitMB?:number;
+ cadences?:ReelCadence[];
+ rankedSeason?:RankedReelSeason;
 }
 export interface DiscordDelivery {
- kind?:'individual'|'daily'; title?:string;
+ kind?:'individual'|'daily'; title?:string; cadence?:ReelCadence;
  id:string; reelID:string; day:string; scheduled:boolean; requestedManually?:boolean; state:'queued'|'sending'|'posted'|'failed'|'uncertain';
  createdAt:string; detail?:string; retryAfter?:string; postedAt?:string; messageURL?:string;
  attachmentBytes?:number; attachmentCompressed?:boolean; fallbackLimitMB?:number;
@@ -208,5 +213,6 @@ export interface DiscordStatus {
  latestSession?:DiscordSessionWindow; nextSession?:DiscordSessionWindow;
  builds?:{reelID:string; state:Job['state']; progress:number}[];
  problem?:string; lastCheckedAt?:string; preparingDelivery?:string; effectiveUploadLimitMB?:number; managedByParent?:boolean;
+ periods?: {cadence:ReelCadence; latest?:DiscordSessionWindow; next?:string; waiting?:string}[];
 }
 export interface DiscordWebhookConnection { name?:string; channelURL?:string }

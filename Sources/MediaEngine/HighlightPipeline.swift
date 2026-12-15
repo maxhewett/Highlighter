@@ -189,7 +189,7 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : 15,
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.arenaGraphicsVersion,
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
             finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation
         )

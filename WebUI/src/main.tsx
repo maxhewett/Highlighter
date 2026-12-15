@@ -48,6 +48,8 @@ function App() {
   const focusSkipped = page.id === 'settings' && params.get('focus') === 'skipped';
   const [status, setStatus] = useState<ServerStatus>();
   const canManage = status?.canManageSettings ?? status?.localOnly ?? false;
+  const canBuildReels = location.protocol !== 'https:' || canManage;
+  const focusedReel = page.id === 'daily-reels' && (params.has('reel') || (params.get('view') === 'new' && canBuildReels));
   const [library, setLibrary] = useState(emptyLibrary);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -169,10 +171,11 @@ function App() {
       {error && page.id !== 'settings' && <div className="error" role="alert"><span>{error}</span><button onClick={() => void refresh()}>Retry</button></div>}
       {actionError && <div className="error" role="alert"><span>{actionError}</span><button onClick={() => setActionError('')}>Dismiss</button></div>}
       <div className="page-enter" key={page.id}>
-        <h1 ref={heading} tabIndex={-1} className={page.id === 'dashboard' ? 'sr-only' : 'page-title'}>{page.label}</h1>
+        <h1 ref={heading} tabIndex={-1} className={page.id === 'dashboard' || focusedReel ? 'sr-only' : 'page-title'}>{page.label}</h1>
         {!loaded && page.id !== 'settings' ? <div className="empty" role="status"><LoaderCircle className="spin" size={24}/>
           <p>{error ? 'Waiting for the server' : 'Opening your library…'}</p></div> : <>
-          {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}/>}
+          {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}
+            canBuildReels={canBuildReels}/>}
           {page.id === 'library' && <>
             <nav className="activity-tabs library-tabs" aria-label="Library views">
               <a className="secondary-button" href="#library" aria-current={!recordingsView ? 'page' : undefined}>Games</a>
@@ -188,7 +191,7 @@ function App() {
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             includeChildSources={status?.instanceRole === 'parent'}
             recordingID={recordingID} onSelect={id => { location.hash = highlightLink(id); }} refresh={refresh}/>}
-          {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} canManage={canManage}
+          {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} canManage={canManage} canEdit={canBuildReels}
             includeChildSources={status?.instanceRole === 'parent'} sourceDate={params.get('sourceDate') ?? undefined}
             linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
           {page.id === 'activity' && <>

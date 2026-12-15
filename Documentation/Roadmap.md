@@ -119,6 +119,12 @@
 - [x] E36 Share structured parent and child troubleshooting reports through Activity and the read-only command-line client.
 - [x] E37 Cut between corroborated player views on one fight timeline and preserve separate plays from the same match.
 - [x] E38 Style framed exports with arena artwork, match labels, official rank badges, and an animated player-card handoff.
+- [x] E39 Browse reel covers and build a session, week, month, ranked season, or custom range from one form.
+- [x] E40 Attach an optional gameplay cover to Discord posts without opening an authenticated reel URL.
+- [ ] E41 Sync and review SwiftBot comments and reaction counts for weekly reels. See [the proposal](SwiftBot-Reel-Comments.md).
+- [x] E42 Use the Arena frame, intact rank crests, a consistent transition and a matching opener for new reels. Render timed commentary from the edit plan when present.
+- [x] E43 Schedule daily, weekly, monthly and ranked-season reels for Discord. Run a completed period on demand or rebuild a saved reel as a separate export.
+- [x] E44 Match Arena typography to the WebUI. Use a gameplay still and edit summary in the opener and finish within the last shot.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

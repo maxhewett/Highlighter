@@ -12,6 +12,7 @@ struct DiscordReel: Sendable {
     let caption: String
     let filename: String
     let artifact: ReelArtifact
+    let opening: Double
 }
 
 public actor DiscordPublisher {
@@ -23,6 +24,7 @@ public actor DiscordPublisher {
         var schedule = DiscordSchedule()
         var webhook: String?
         var enabledSince = Date.distantFuture
+        var cadenceEnabledSince: [String: Date]?
         var acceptedFallbackMB: Int?
     }
 
@@ -34,7 +36,8 @@ public actor DiscordPublisher {
     private let transport: DiscordTransport
     private let instances: InstanceHub?
     private var cached: Preferences?
-    private var waiting: String?
+    private var waiting: [ReelCadence: String] = [:]
+    private var nextPlanCheck: [ReelCadence: Date] = [:]
     private var lastScheduleCheck = Date.distantPast
     private var ticking = false
     private var problem: String?
@@ -68,18 +71,28 @@ public actor DiscordPublisher {
         for delivery in deliveries where [.queued, .failed].contains(delivery.state) {
             if let job = try await store.job(delivery.reelID) { builds.append(DiscordBuildStatus(job)) }
         }
-        let nextPost = child ? nil : settings.schedule.nextPost(after: now)
-        let next = nextPost.flatMap { settings.schedule.session(forPostingOn: $0) }
+        let next = child ? nil : settings.schedule.selectedCadences.compactMap { settings.schedule.next($0, after: now) }
+            .min { $0.post < $1.post }
         let latest = settings.schedule.latestCompletedSession(at: now)
-        var status = DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: nextPost,
-                             waiting: settings.schedule.enabled && !child ? waiting : nil, deliveries: deliveries,
+        var status = DiscordStatus(schedule: settings.schedule, configured: settings.webhook != nil, nextPost: next?.post,
+                             waiting: settings.schedule.enabled && !child ? waiting[.daily] : nil, deliveries: deliveries,
                              latestSession: latest.map { DiscordSessionWindow(day: $0.day, window: $0.window) },
-                             nextSession: next.map { DiscordSessionWindow(day: $0.day, window: $0.window) }, builds: builds)
+                             nextSession: next.map { DiscordSessionWindow(day: $0.period.day, window: $0.period.window) },
+                             builds: builds)
         status.problem = problem
         status.lastCheckedAt = lastCheckedAt
         status.preparingDelivery = preparingDelivery
         status.effectiveUploadLimitMB = settings.acceptedFallbackMB
         status.managedByParent = child ? true : nil
+        if !child {
+            status.periods = ReelCadence.allCases.map { cadence in
+                let latest = settings.schedule.latestCompleted(cadence, at: now)
+                return DiscordCadenceStatus(cadence: cadence,
+                    latest: latest.map { DiscordSessionWindow(day: $0.day, window: $0.window) },
+                    next: settings.schedule.next(cadence, after: now)?.post,
+                    waiting: settings.schedule.enabled ? waiting[cadence] : nil)
+            }
+        }
         return status
     }
 
@@ -110,6 +123,14 @@ public actor DiscordPublisher {
             schedule.timeZone != settings.schedule.timeZone || schedule.dateBasis != settings.schedule.dateBasis ||
             schedule.sessionStart != settings.schedule.sessionStart || schedule.sessionEnd != settings.schedule.sessionEnd {
             settings.enabledSince = now
+            settings.cadenceEnabledSince = nil
+        } else if schedule.enabled {
+            for cadence in schedule.selectedCadences where !settings.schedule.selectedCadences.contains(cadence) ||
+                (cadence == .rankedSeason && schedule.rankedSeason != settings.schedule.rankedSeason) {
+                var dates = settings.cadenceEnabledSince ?? [:]
+                dates[cadence.rawValue] = now
+                settings.cadenceEnabledSince = dates
+            }
         }
         settings.schedule = schedule
         try save(settings)
@@ -138,7 +159,8 @@ public actor DiscordPublisher {
     private func save(_ settings: Preferences) throws {
         try writePreferences(settings)
         cached = settings
-        waiting = nil
+        waiting = [:]
+        nextPlanCheck = [:]
         lastScheduleCheck = .distantPast
     }
 
@@ -151,14 +173,15 @@ public actor DiscordPublisher {
                                                                        kind: reel.kind, title: reel.title))
     }
 
-    public func runLatestSession(now: Date = Date()) async throws -> DiscordDelivery {
+    public func runLatestSession(now: Date = Date(), cadence: ReelCadence = .daily) async throws -> DiscordDelivery {
         try await requirePublisher()
         let settings = try preferences()
         guard let webhook = try endpoint() else { throw PlatformError.invalid("Save a Discord webhook first.") }
-        guard let session = settings.schedule.latestCompletedSession(at: now) else {
-            throw PlatformError.invalid("There is no completed session for the saved schedule.")
+        guard let session = settings.schedule.latestCompleted(cadence, at: now) else {
+            throw PlatformError.invalid("There is no completed period for this schedule.")
         }
-        if let existing = try await store.discordSessionDelivery(day: session.day, webhookID: webhook.destination, requestedManually: true) {
+        if let existing = try await store.discordSessionDelivery(day: session.day, webhookID: webhook.destination,
+                                                                  requestedManually: true, cadence: cadence) {
             return existing
         }
         switch try await planSession(request: session.request, window: session.window) {
@@ -169,7 +192,7 @@ public actor DiscordPublisher {
                 throw PlatformError.invalid("The publishing settings changed. Review them and try again.")
             }
             return try await store.scheduleDiscordMontage(plan, day: session.day, webhookID: webhook.destination, now: now,
-                                                            requestedManually: true)
+                                                           requestedManually: true, cadence: cadence)
         }
     }
 
@@ -290,7 +313,7 @@ public actor DiscordPublisher {
             let request = report.plan.request
             return DiscordReel(kind: .daily, title: request.title ?? request.defaultTitle, day: request.dateLabel,
                                caption: montageCaption(request), filename: request.downloadName + ".mp4",
-                               artifact: report.artifact)
+                               artifact: report.artifact, opening: request.title == nil ? 0 : DailyMontageRequest.openingSeconds)
         }
         guard let report = try await store.visibleReel(id), let artifact = report.artifact,
               let recording = try await store.recording(report.recordingID) else { return nil }
@@ -304,11 +327,16 @@ public actor DiscordPublisher {
         let identity = report.identity ?? ReelIdentity(recording: recording, cues: report.cues, segments: report.segments)
         return DiscordReel(kind: .individual, title: identity.title, day: day,
                            caption: "Recorded \(format.string(from: recording.recordedAt))",
-                           filename: "highlighter-\(day).mp4", artifact: artifact)
+                           filename: "highlighter-\(day).mp4", artifact: artifact, opening: 0)
     }
 
     private func montageCaption(_ request: DailyMontageRequest) -> String {
-        let prefix = request.dateBasis == .recorded ? "Highlights from " : "Highlights from recordings imported on "
+        let highlights = switch request.cadence {
+        case .monthly: "Monthly highlights"
+        case .rankedSeason: "Ranked season highlights"
+        default: request.isCalendarWeek ? "Weekly highlights" : "Highlights"
+        }
+        let prefix = request.dateBasis == .recorded ? "\(highlights) from " : "\(highlights) from recordings imported on "
         guard let timeZone = TimeZone(identifier: request.timeZone) else { return prefix + request.dateLabel }
         let date = DateFormatter()
         date.locale = Locale(identifier: "en_US_POSIX")
@@ -326,21 +354,28 @@ public actor DiscordPublisher {
     }
 
     private func schedule(_ settings: Preferences, webhook: DiscordWebhook, now: Date) async throws {
-        guard let due = settings.schedule.due(on: now, enabledSince: settings.enabledSince),
-              try await store.discordDelivery("daily-" + due.day) == nil else {
-            waiting = nil
-            return
-        }
-        switch try await planSession(request: due.request, window: due.window) {
-        case .waiting(let reason):
-            waiting = reason
-        case .ready(let plan):
-            guard try await instances?.status().role != .child else { return }
-            let unchanged = try preferences()
-            guard unchanged.schedule == settings.schedule, unchanged.enabledSince == settings.enabledSince,
-                  try endpoint()?.destination == webhook.destination else { return }
-            _ = try await store.scheduleDiscordMontage(plan, day: due.day, webhookID: webhook.destination, now: now)
-            waiting = nil
+        for cadence in settings.schedule.selectedCadences {
+            let enabled = settings.cadenceEnabledSince?[cadence.rawValue] ?? settings.enabledSince
+            guard let due = settings.schedule.due(cadence, on: now, enabledSince: enabled),
+                  try await store.discordDelivery(cadence.deliveryID(day: due.day)) == nil else {
+                waiting[cadence] = nil
+                continue
+            }
+            guard (nextPlanCheck[cadence] ?? .distantPast) <= now else { continue }
+            switch try await planSession(request: due.request, window: due.window) {
+            case .waiting(let reason):
+                waiting[cadence] = reason
+                if cadence != .daily { nextPlanCheck[cadence] = now.addingTimeInterval(120) }
+            case .ready(let plan):
+                guard try await instances?.status().role != .child else { return }
+                let unchanged = try preferences()
+                guard unchanged.schedule == settings.schedule, unchanged.enabledSince == settings.enabledSince,
+                      unchanged.cadenceEnabledSince == settings.cadenceEnabledSince,
+                      try endpoint()?.destination == webhook.destination else { return }
+                _ = try await store.scheduleDiscordMontage(plan, day: due.day, webhookID: webhook.destination,
+                                                            now: now, cadence: cadence)
+                waiting[cadence] = nil
+            }
         }
     }
 
@@ -354,9 +389,10 @@ public actor DiscordPublisher {
             return .waiting(issue.localizedDescription)
         }
         guard !plan.clips.isEmpty else {
+            if request.rankedOnly { return .waiting("No finished highlights had a confirmed Ranked mode in this season.") }
             return .waiting(request.players?.isEmpty == false
-                ? "No clips matched the saved players within the reel length. Check the roster, turn off the player filter, or increase the reel length."
-                : "No usable highlights fit this session. Check the session window, reel length and Activity.")
+                ? "No clips matched the saved players. Check the roster or turn off the player filter."
+                : "No usable highlights in this period. Check the dates and Activity.")
         }
         return .ready(plan)
     }
@@ -368,7 +404,8 @@ public actor DiscordPublisher {
     }
 
     private func canSend(_ delivery: DiscordDelivery, schedule: DiscordSchedule) -> Bool {
-        !delivery.scheduled || delivery.requestedManually == true || schedule.enabled
+        !delivery.scheduled || delivery.requestedManually == true ||
+            (schedule.enabled && schedule.selectedCadences.contains(delivery.cadence ?? .daily))
     }
 
     private func deliver(_ pending: DiscordDelivery, reel: DiscordReel, now: Date) async throws {
@@ -376,10 +413,12 @@ public actor DiscordPublisher {
         let stem = "discord-\(UUID().uuidString)"
         let destination = staging.appendingPathComponent(stem + ".mp4")
         let multipart = staging.appendingPathComponent(stem + ".upload")
+        let coverFile = staging.appendingPathComponent(stem + ".jpg")
         defer {
             preparingDelivery = nil
             try? FileManager.default.removeItem(at: destination)
             try? FileManager.default.removeItem(at: multipart)
+            try? FileManager.default.removeItem(at: coverFile)
         }
         preparingDelivery = pending.id
         let request: URLRequest
@@ -396,11 +435,24 @@ public actor DiscordPublisher {
             let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
             let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact,
                                                                   destination: destination, maxBytes: budget)
+            let poster: URL?
+            if reel.kind == .daily {
+                poster = await outputs.prepareMontagePoster(jobID: pending.reelID, source: source,
+                                                          duration: reel.artifact.duration, opening: reel.opening)
+            } else if let saved = outputs.poster(jobID: pending.reelID, montage: false) {
+                poster = saved
+            } else {
+                try? await VideoProcessor().reelCover(url: source, duration: reel.artifact.duration,
+                                                      opening: reel.opening, destination: coverFile)
+                poster = coverFile
+            }
+            let cover = poster.flatMap { try? Data(contentsOf: $0) }
+            try Task.checkCancellation()
             let current = try preferences()
             guard let webhook = try endpoint(), webhook.destination == pending.webhookID,
                   canSend(pending, schedule: current.schedule), current.schedule.configuredUploadLimitMB == configuredLimit else { return }
             request = try DiscordPost.makeRequest(webhook: webhook, source: attachment, reel: reel, maxBytes: budget,
-                                                  multipart: multipart)
+                                                  multipart: multipart, cover: cover)
             attachmentBytes = try attachment.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             attachmentCompressed = attachment != source
         } catch {

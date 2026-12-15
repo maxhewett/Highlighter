@@ -257,6 +257,7 @@ public struct PersistentJob: Codable, Sendable, Identifiable, Equatable {
     public var reelTitle: String?
     public var highlightCounts: HighlightCounts?
     public var montageRequest: DailyMontageRequest?
+    public var montageRebuild: Bool?
     public var reelProgress: ReelProcessingProgress?
     public var progressUpdatedAt: Date?
     public var renderReady: Bool?
@@ -272,7 +273,7 @@ public struct LibrarySnapshot: Codable, Sendable {
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
 public enum HighlighterVersion {
-    public static let current = "1.0.18"
+    public static let current = "1.0.19"
 }
 
 public struct ServerStatus: Codable, Sendable {

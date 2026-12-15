@@ -2,12 +2,20 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, CalendarClock, Check, Link2, RotateCcw, Send, UsersRound } from 'lucide-react';
 import { bytes, montageURL, reelURL, request } from './api';
 import { CopyLogs } from './Diagnostics';
-import type { DiscordDelivery, DiscordSchedule, DiscordSessionWindow, DiscordStatus, DiscordWebhookConnection } from './api';
+import type { DiscordDelivery, DiscordSchedule, DiscordSessionWindow, DiscordStatus, DiscordWebhookConnection, RankedReelSeason, ReelCadence } from './api';
 import './publishing.css';
 
 const stateLabels: Record<DiscordDelivery['state'], string> = {
   queued: 'Queued', sending: 'Sending', posted: 'Posted', failed: 'Failed', uncertain: 'Check Discord',
 };
+const cadenceLabels: Record<ReelCadence, string> = {
+  daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', rankedSeason: 'Ranked season',
+};
+const cadences = Object.keys(cadenceLabels) as ReelCadence[];
+const cadenceNotes: Record<ReelCadence, string> = {
+  daily: 'After each session', weekly: 'Mondays', monthly: 'First of the month', rankedSeason: 'After the season ends',
+};
+const emptySeason = {name: '', startDay: '', endDay: ''};
 const defaultZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const timeZones = [...new Set([defaultZone, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])];
 
@@ -22,12 +30,12 @@ function formatTime(value: string, timeZone: string) {
   }).format(new Date(value));
 }
 
-function formatSession(session: DiscordSessionWindow, timeZone: string) {
+function formatSession(session: DiscordSessionWindow, timeZone: string, cadence: ReelCadence = 'daily') {
   const formatter = new Intl.DateTimeFormat(undefined, {
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone,
+    month: 'short', day: 'numeric', ...(cadence === 'daily' ? {hour: 'numeric', minute: '2-digit'} as const : {}), timeZone,
   });
   const start = new Date(session.start);
-  const end = new Date(session.end);
+  const end = new Date(new Date(session.end).getTime() - (cadence === 'daily' ? 0 : 1));
   return formatter.formatRange?.(start, end) ?? `${formatter.format(start)} – ${formatter.format(end)}`;
 }
 
@@ -36,7 +44,8 @@ function deliveryLabel(delivery: DiscordDelivery, status: DiscordStatus) {
   if (delivery.state !== 'queued') return stateLabels[delivery.state];
   if (delivery.retryAfter) return 'Retry scheduled';
   if (delivery.fallbackLimitMB) return 'Smaller upload queued';
-  if (delivery.scheduled && !status.schedule.enabled && !delivery.requestedManually) return 'Paused';
+  if (delivery.scheduled && !delivery.requestedManually &&
+      (!status.schedule.enabled || !(status.schedule.cadences ?? ['daily']).includes(delivery.cadence ?? 'daily'))) return 'Paused';
   const build = status.builds?.find(item => item.reelID === delivery.reelID);
   if (build?.state === 'running') return `Building · ${Math.round(build.progress * 100)}%`;
   if (build?.state === 'queued') return 'Build queued';
@@ -127,15 +136,14 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
     }
   }
 
-  async function runLatest() {
+  async function runLatest(cadence: ReelCadence) {
     setWorking(true);
     setError('');
     setNotice('');
     try {
-      const delivery = await request<DiscordDelivery>('publishing/discord/run', 'POST');
+      const delivery = await request<DiscordDelivery>(`publishing/discord/run/${cadence}`, 'POST');
       setStatus(current => current && {...current, deliveries: [delivery, ...current.deliveries.filter(item => item.id !== delivery.id)]});
-      setNotice(delivery.state === 'queued' ? 'Session queued. Follow the build in Delivery history.' :
-        'This session already has a delivery. See Delivery history.');
+      setNotice(delivery.state === 'queued' ? `${cadenceLabels[cadence]} reel queued.` : 'This period already has a delivery.');
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -144,56 +152,60 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
   }
 
   const configured = status?.configured === true;
-  const latestSession = status?.latestSession;
-  const latestDelivery = status?.deliveries.find(item => item.scheduled && item.day === latestSession?.day);
-  const latestBuild = status?.builds?.find(item => item.reelID === latestDelivery?.reelID);
-  const latestNeedsBuild = latestBuild?.state === 'failed' || latestBuild?.state === 'cancelled';
-  const canRun = !latestDelivery || (
-    latestDelivery.state === 'queued' && status?.schedule.enabled === false && latestDelivery.requestedManually !== true
-  );
+  const chosen = schedule?.cadences ?? ['daily'];
+  function toggleCadence(cadence: ReelCadence) {
+    if (!schedule) return;
+    edit('cadences', chosen.includes(cadence) ? chosen.filter(value => value !== cadence) : [...chosen, cadence]);
+  }
+  function editSeason(field: keyof RankedReelSeason, value: string) {
+    if (schedule) edit('rankedSeason', {...(schedule.rankedSeason ?? emptySeason), [field]: value});
+  }
+
   if (status?.managedByParent) return <section className="publishing-card">
     <h2>Publishing on the parent</h2>
     <p>This child shares finished highlights with its parent for combined Discord reels.</p>
     <a className="secondary-button" href="#settings?section=instances">Manage instance</a>
   </section>;
   return <div className="publishing">
-    <div className="publishing-banner">
-      <div><h2>Daily reels on Discord</h2><p>Build and post a reel from each recording session.</p></div>
-      <div className="publishing-summary">
-        <CalendarClock size={19} aria-hidden="true"/>
-        <div><span>{configured && status?.nextPost ? 'Next scheduled post' : 'Discord destination'}</span>
-          <strong>{configured && status?.nextPost ? formatTime(status.nextPost, status.schedule.timeZone) :
-            !status ? 'Checking…' : configured ? 'Automatic posting paused' : 'Connect a channel'}</strong></div>
-      </div>
+    <div className="publishing-summary">
+      <CalendarClock size={19} aria-hidden="true"/>
+      <div><span>{configured && status?.nextPost ? 'Next scheduled post' : 'Discord publishing'}</span>
+        <strong>{configured && status?.nextPost ? formatTime(status.nextPost, status.schedule.timeZone)
+          : !status ? 'Checking…' : !configured ? 'Connect a channel'
+            : status.schedule.enabled ? 'No upcoming posts' : 'Automatic posting paused'}</strong></div>
     </div>
     {(error || refreshError) && <div className="error" role="alert">{error || refreshError}</div>}
     {status && <section className="publishing-card publishing-automation" aria-labelledby="automatic-reels">
-      <div className="publishing-session">
-        <div>
-          <h3 id="automatic-reels">Latest session</h3>
-          <p>{latestSession ? formatSession(latestSession, status.schedule.timeZone) : 'No completed session'}</p>
-        </div>
-        <div className="publishing-actions">
-          {latestDelivery && <span className={`publish-state ${latestDelivery.state}`}>
-            {deliveryLabel(latestDelivery, status)}
-          </span>}
-          {latestDelivery?.state === 'failed' && configured
-            ? <button className="primary-button" type="button" disabled={working} onClick={() => void retry(latestDelivery)}>
-                <RotateCcw size={15}/> {latestNeedsBuild ? 'Retry build' : 'Retry upload'}
-              </button>
-            : configured && latestSession && canRun && <button className="secondary-button" type="button" disabled={working}
-                onClick={() => void runLatest()}><Send size={15}/> Build and post latest session</button>}
-          {latestDelivery?.messageURL && <a className="secondary-button" href={latestDelivery.messageURL} target="_blank" rel="noreferrer">
-            Open in Discord <ArrowUpRight size={14}/></a>}
-        </div>
+      <h3 id="automatic-reels">Run a reel</h3>
+      <div className="publishing-periods">
+      {(status.periods ?? [{cadence: 'daily' as const, latest: status.latestSession, next: status.nextPost, waiting: status.waiting}]).map(period => {
+        const delivery = status.deliveries.find(item => item.scheduled && (item.cadence ?? 'daily') === period.cadence &&
+          item.day === period.latest?.day);
+        const queuedAndPaused = delivery && deliveryLabel(delivery, status) === 'Paused';
+        const build = status.builds?.find(item => item.reelID === delivery?.reelID);
+        return <div key={period.cadence} className="publishing-period">
+          <div><strong>{cadenceLabels[period.cadence]}</strong>
+            <p>{period.latest ? formatSession(period.latest, status.schedule.timeZone, period.cadence)
+              : period.cadence === 'rankedSeason' ? 'Runs after the configured season ends' : 'No completed period'}</p>
+            {period.next && <small>Next post {formatTime(period.next, status.schedule.timeZone)}</small>}
+            {period.waiting && <p role="status">{period.waiting}</p>}
+            {delivery?.detail && <p role="status">{delivery.detail}</p>}
+          </div>
+          <div className="publishing-actions">
+            {delivery && <span className={`publish-state ${delivery.state}`}>{deliveryLabel(delivery, status)}</span>}
+            {delivery?.state === 'failed' && configured
+              ? <button type="button" className="secondary-button" onClick={() => void retry(delivery)} disabled={working}>
+                <RotateCcw size={15}/> {build?.state === 'failed' || build?.state === 'cancelled' ? 'Retry build' : 'Retry upload'}</button>
+              : configured && period.latest && (!delivery || queuedAndPaused) && <button type="button" className="secondary-button"
+                disabled={working} onClick={() => void runLatest(period.cadence)}><Send size={15}/> Build and post</button>}
+            {delivery?.messageURL && <a className="secondary-button" href={delivery.messageURL} target="_blank" rel="noreferrer">
+              Open in Discord <ArrowUpRight size={14}/></a>}
+          </div>
+        </div>;
+      })}
       </div>
-      {latestDelivery?.detail && <p className="publishing-session-detail" role="status">{latestDelivery.detail}</p>}
-      {latestDelivery?.detail && ['failed', 'uncertain'].includes(latestDelivery.state) &&
-        <CopyLogs area="publishing" reference={latestDelivery.id} message={latestDelivery.detail}/>}
-      {status.waiting && <p className="publishing-help" role="status">{status.waiting}</p>}
-      {status.problem && <p className="error" role="alert">Scheduler · {status.problem}</p>}
+      {status.problem && <p className="error" role="alert">{status.problem}</p>}
       {status.problem && <CopyLogs area="publishing" message={status.problem}/>}
-      {status.waiting && <a href="#activity?view=logs">View logs</a>}
     </section>}
     {notice && <p className="publishing-notice" role="status"><Check size={15}/>{notice}</p>}
     {!schedule ? <p role="status">Loading publishing settings…</p> : <form className="publishing-form" onSubmit={event => { event.preventDefault(); void save(); }}>
@@ -228,30 +240,50 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
           <label>Send at<input type="time" value={schedule.time} required onChange={event => edit('time', event.target.value)}/></label>
           <label>Time zone<input list="publish-time-zones" value={schedule.timeZone} required onChange={event => edit('timeZone', event.target.value)}/></label>
           <datalist id="publish-time-zones">{timeZones.map(zone => <option key={zone} value={zone}/>)}</datalist>
-          <label>Session date<select value={schedule.dateBasis} onChange={event => edit('dateBasis', event.target.value as DiscordSchedule['dateBasis'])}>
+        </div>
+        <div className="publishing-cadences" aria-label="Automatic periods">
+          {cadences.map(cadence => <label key={cadence} className="publish-check">
+            <input type="checkbox" checked={chosen.includes(cadence)} onChange={() => toggleCadence(cadence)}/>
+            <span><strong>{cadenceLabels[cadence]}</strong><small>{cadenceNotes[cadence]}</small></span>
+          </label>)}
+        </div>
+        <details className="publishing-disclosure" open={chosen.includes('rankedSeason') || undefined}>
+          <summary>Ranked season dates</summary>
+          <p className="publishing-help">Set the season's dates once. It posts after the last day and uses confirmed Ranked footage.</p>
+          <label>Season name<input value={schedule.rankedSeason?.name ?? ''} maxLength={42}
+            required={chosen.includes('rankedSeason') || schedule.rankedSeason !== undefined}
+            onChange={event => editSeason('name', event.target.value)}/></label>
+          <div className="publishing-fields">
+            <label>First day<input type="date" value={schedule.rankedSeason?.startDay ?? ''}
+              required={chosen.includes('rankedSeason') || schedule.rankedSeason !== undefined}
+              onChange={event => editSeason('startDay', event.target.value)}/></label>
+            <label>Last day<input type="date" value={schedule.rankedSeason?.endDay ?? ''} min={schedule.rankedSeason?.startDay}
+              required={chosen.includes('rankedSeason') || schedule.rankedSeason !== undefined}
+              onChange={event => editSeason('endDay', event.target.value)}/></label>
+          </div>
+          {schedule.rankedSeason && !chosen.includes('rankedSeason') && <button type="button" className="text-button"
+            onClick={() => edit('rankedSeason', undefined)}>Clear season dates</button>}
+        </details>
+        <details className="publishing-disclosure">
+          <summary>Footage options</summary>
+          <label>Use date<select value={schedule.dateBasis} onChange={event => edit('dateBasis', event.target.value as DiscordSchedule['dateBasis'])}>
             <option value="recorded">Recorded on</option><option value="imported">Imported on</option>
           </select></label>
-          <label>Reel length<select value={schedule.maxSeconds} onChange={event => edit('maxSeconds', Number(event.target.value))}>
-            <option value={30}>30 seconds</option><option value={45}>45 seconds</option><option value={60}>1 minute</option>
-            <option value={90}>90 seconds</option><option value={150}>2 minutes 30 seconds</option>
-          </select></label>
-        </div>
-        <label className="publish-check"><input type="checkbox" checked={schedule.sessionStart !== undefined}
-          onChange={event => {
-            const enabled = event.target.checked;
-            setSchedule(current => current && {...current, sessionStart: enabled ? '21:00' : undefined,
-              sessionEnd: enabled ? '02:00' : undefined});
-            setNotice('');
-          }}/> Use a session window</label>
-        {schedule.sessionStart !== undefined && <div className="publishing-fields">
-          <label>Session start<input type="time" required value={schedule.sessionStart}
-            onChange={event => edit('sessionStart', event.target.value)}/></label>
-          <label>Session end<input type="time" required value={schedule.sessionEnd ?? ''}
-            onChange={event => edit('sessionEnd', event.target.value)}/></label>
-          <p className="publishing-help">Times use the schedule’s time zone. An end time earlier than the start falls on the posting day.</p>
-        </div>}
-        {status?.nextSession && <p className="publishing-help">Next session · {formatSession(status.nextSession, status.schedule.timeZone)}</p>}
-        <p className="publishing-help">Keep Highlighter running at the scheduled time. It can catch up later the same day.</p>
+          <label className="publish-check"><input type="checkbox" checked={schedule.sessionStart !== undefined}
+            onChange={event => {
+              const enabled = event.target.checked;
+              setSchedule(current => current && {...current, sessionStart: enabled ? '21:00' : undefined,
+                sessionEnd: enabled ? '02:00' : undefined});
+              setNotice('');
+            }}/> Limit daily posts to session hours</label>
+          {schedule.sessionStart !== undefined && <div className="publishing-fields">
+            <label>Session start<input type="time" required value={schedule.sessionStart}
+              onChange={event => edit('sessionStart', event.target.value)}/></label>
+            <label>Session end<input type="time" required value={schedule.sessionEnd ?? ''}
+              onChange={event => edit('sessionEnd', event.target.value)}/></label>
+            <p className="publishing-help">Times use the schedule’s time zone. An end time earlier than the start falls on the posting day.</p>
+          </div>}
+        </details>
       </section>
       <section className="publishing-card" aria-labelledby="publish-roster">
         <h3 id="publish-roster"><UsersRound size={18}/> Players and club</h3>
@@ -280,7 +312,7 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
         return <li key={delivery.id} data-state={delivery.state}>
         <div className="publishing-delivery-info">
           <div className="publishing-delivery-heading">
-            <strong>{delivery.title ?? `Daily highlights · ${delivery.day}`}</strong>
+            <strong>{delivery.title ?? `${cadenceLabels[delivery.cadence ?? 'daily']} highlights · ${delivery.day}`}</strong>
             <span className={`publish-state ${delivery.state}`}>{deliveryLabel(delivery, status)}</span>
           </div>
           <small>{formatTime(delivery.createdAt, status.schedule.timeZone)} · {delivery.scheduled && !delivery.requestedManually ? 'Automatic' : 'Manual'}

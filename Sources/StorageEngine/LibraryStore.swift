@@ -1029,12 +1029,13 @@ public actor LibraryStore {
         }
     }
 
-    public func enqueueMontage(_ plan: DailyMontagePlan) throws -> PersistentJob {
-        try enqueueMontage(plan, schedule: nil)
+    public func enqueueMontage(_ plan: DailyMontagePlan, rebuilding: Bool = false) throws -> PersistentJob {
+        try enqueueMontage(plan, schedule: nil, rebuilding: rebuilding)
     }
 
-    public func discordSessionDelivery(day: String, webhookID: String, requestedManually: Bool = false) throws -> DiscordDelivery? {
-        guard var delivery = try discordDelivery("daily-" + day) else { return nil }
+    public func discordSessionDelivery(day: String, webhookID: String, requestedManually: Bool = false,
+                                       cadence: ReelCadence = .daily) throws -> DiscordDelivery? {
+        guard var delivery = try discordDelivery(cadence.deliveryID(day: day)) else { return nil }
         if requestedManually, delivery.webhookID == webhookID, delivery.state == .queued, delivery.requestedManually != true {
             delivery.requestedManually = true
             try updateDiscordDelivery(delivery)
@@ -1043,17 +1044,21 @@ public actor LibraryStore {
     }
 
     public func scheduleDiscordMontage(_ plan: DailyMontagePlan, day: String, webhookID: String, now: Date,
-                                       requestedManually: Bool = false) throws -> DiscordDelivery {
-        if let existing = try discordSessionDelivery(day: day, webhookID: webhookID, requestedManually: requestedManually) {
+                                       requestedManually: Bool = false, cadence: ReelCadence = .daily) throws -> DiscordDelivery {
+        if let existing = try discordSessionDelivery(day: day, webhookID: webhookID, requestedManually: requestedManually,
+                                                     cadence: cadence) {
             return existing
         }
-        _ = try enqueueMontage(plan, schedule: (day, webhookID, now, requestedManually))
-        guard let delivery = try discordDelivery("daily-" + day) else { throw PlatformError.database("Discord delivery was not saved.") }
+        _ = try enqueueMontage(plan, schedule: (day, webhookID, now, requestedManually, cadence))
+        guard let delivery = try discordDelivery(cadence.deliveryID(day: day)) else {
+            throw PlatformError.database("Discord delivery was not saved.")
+        }
         return delivery
     }
 
     private func enqueueMontage(_ plan: DailyMontagePlan,
-                                schedule: (day: String, webhook: String, now: Date, manual: Bool)?) throws -> PersistentJob {
+                                schedule: (day: String, webhook: String, now: Date, manual: Bool, cadence: ReelCadence)?,
+                                rebuilding: Bool = false) throws -> PersistentJob {
         guard !plan.clips.isEmpty else { throw PlatformError.invalid("No analyzed clips are available on that day.") }
         let active = try query("""
             SELECT json FROM jobs WHERE json_extract(json,'$.type')='dailyMontage'
@@ -1063,11 +1068,11 @@ public actor LibraryStore {
             if let schedule {
                 try insertDiscordDelivery(DiscordDelivery(reelID: job.id, day: schedule.day, webhookID: schedule.webhook,
                     scheduled: true, now: schedule.now, kind: .daily, title: plan.request.title,
-                    requestedManually: schedule.manual ? true : nil))
+                    requestedManually: schedule.manual ? true : nil, cadence: schedule.cadence))
             }
         }
         if let current = try active.first(where: {
-            guard $0.montageRequest == plan.request else { return false }
+            guard $0.montageRequest == plan.request, ($0.montageRebuild == true) == rebuilding else { return false }
             if schedule == nil { return true }
             return try montagePlan($0.id) == plan
         }) {
@@ -1076,6 +1081,7 @@ public actor LibraryStore {
         }
         var job = PersistentJob(recordingID: nil, priority: -1, type: .dailyMontage)
         job.montageRequest = plan.request
+        job.montageRebuild = rebuilding ? true : nil
         try transaction {
             try insertJob(job)
             try write("INSERT INTO montages(job_id,plan) VALUES(?,?)", [job.id.uuidString, try json(plan)])

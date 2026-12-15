@@ -24,13 +24,17 @@ public struct DailyMontagePipeline: Sendable {
     }
 
     public static func enqueue(_ input: DailyMontageRequest, in store: LibraryStore,
-                               instances: InstanceHub? = nil, roster: [String] = []) async throws -> PersistentJob {
+                               instances: InstanceHub? = nil, roster: [String] = [],
+                               rebuilding: Bool = false) async throws -> PersistentJob {
         let plan = try await plan(input, in: store, instances: instances, roster: roster)
+        if input.rankedOnly && plan.clips.isEmpty {
+            throw PlatformError.invalid("No finished highlights had a confirmed Ranked mode in this season.")
+        }
         if plan.clips.isEmpty, let children = plan.childSummaries, children.allSatisfy({ $0.availableHighlights == 0 }) {
             let dateBasis = input.dateBasis == .recorded ? "recording dates" : "import dates"
             throw PlatformError.invalid("The parent and connected children have no finished highlights in these \(dateBasis).")
         }
-        return try await store.enqueueMontage(plan)
+        return try await store.enqueueMontage(plan, rebuilding: rebuilding)
     }
 
     public static func plan(_ input: DailyMontageRequest, in store: LibraryStore,
@@ -38,7 +42,7 @@ public struct DailyMontagePipeline: Sendable {
         let (request, window) = try input.validated()
         let candidates = try await store.montageSources(in: window, dateBasis: request.dateBasis, considerOverlap: instances != nil)
         let selection = try await store.highlightSelection()
-        let presentation = try await store.clipExportSettings().presentation ?? .framed
+        let presentation = ReelPresentation.framed
         var sources: [MontageSource] = []
         var timelines: [UUID: [RecordingMatchSpan]] = [:]
         let role = try await instances?.status().role ?? .standalone
@@ -49,7 +53,11 @@ public struct DailyMontagePipeline: Sendable {
             } else { timeline = [] }
             timelines[source.recording.id] = timeline
             if let range = InstanceHub.sessionRange(source, window: window, dateBasis: request.dateBasis, timeline: timeline) {
-                sources.append(.init(recording: source.recording, report: source.report, sessionRange: range))
+                var ranked = timeline.isEmpty ? nil : timeline.filter { ReelArena.isRankedMode($0.mode) }.map(\.range)
+                if timeline.isEmpty, request.rankedOnly, let mode = try await store.recordingMatch(source.recording.id)?.mode {
+                    ranked = ReelArena.isRankedMode(mode) ? [range] : []
+                }
+                sources.append(.init(recording: source.recording, report: source.report, sessionRange: range, rankedRanges: ranked))
             }
         }
         let initial = DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
@@ -133,7 +141,8 @@ public struct DailyMontagePipeline: Sendable {
                     throw PlatformError.media("The paired recording playback address is unavailable.")
                 }
                 inputs.append(MontageInput(source: original, range: range, playerCard: clip.playerCard, alternateAngle: true,
-                                           cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail))
+                                           cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail,
+                                           comments: clip.comments))
                 continue
             }
             if let media = clip.child {
@@ -151,7 +160,8 @@ public struct DailyMontagePipeline: Sendable {
                 inputs.append(MontageInput(source: url, range: range,
                     activity: reframing && plan.request.cueOverlays != false ? clip.activity : nil,
                     playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true, sourceFramed: media.presentation == .framed,
-                    cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail))
+                    cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail,
+                    sourceGraphicsVersion: media.graphicsVersion, comments: clip.comments))
                 continue
             }
             if recordings[clip.recordingID] == nil {
@@ -167,7 +177,8 @@ public struct DailyMontagePipeline: Sendable {
             inputs.append(MontageInput(source: url, range: range, caption: plan.request.cueOverlays == false ? nil : clip.caption,
                                        activity: plan.request.cueOverlays == false ? nil : clip.activity,
                                        streak: clip.streak, playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true,
-                                       cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail))
+                                       cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail,
+                                       comments: clip.comments))
         }
 
         let local = try outputs.beginRender(job.id)
@@ -189,6 +200,10 @@ public struct DailyMontagePipeline: Sendable {
 
     private func finish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID, plan: DailyMontagePlan) async throws {
         let artifact = try await outputs.publish(checkpoint, jobID: jobID)
+        if let source = try? await outputs.locate(jobID: jobID, size: artifact.fileSize).url {
+            _ = await outputs.prepareMontagePoster(jobID: jobID, source: source, duration: artifact.duration,
+                                                   opening: plan.request.title == nil ? 0 : DailyMontageRequest.openingSeconds)
+        }
         try await store.completeMontage(MontageReport(jobID: jobID, plan: plan, artifact: artifact))
         outputs.discardRender(jobID)
         await instances?.discardStagedMedia(for: jobID)

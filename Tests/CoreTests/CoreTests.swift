@@ -165,6 +165,17 @@ import ClipEngine
 }
 import GamePluginKit
 
+@Test func weeklyReelsCoverMondayThroughSundayAcrossDaylightSaving() throws {
+    // New Zealand returned to standard time on Sunday, 5 April 2026.
+    let week = DailyMontageRequest(day: "2026-03-30", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+        transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 150, throughDay: "2026-04-05")
+    #expect(week.isCalendarWeek && week.defaultTitle.hasPrefix("Weekly Highlights"))
+    #expect(try week.validated().window.duration == 169 * 3_600)
+    let partial = DailyMontageRequest(day: week.day, timeZone: week.timeZone, dateBasis: week.dateBasis,
+        transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 150, throughDay: "2026-04-04")
+    #expect(!partial.isCalendarWeek)
+}
+
 @Test func discordScheduleUsesPreviousLocalDayAndDoesNotBackdateActivation() throws {
     let clock = ISO8601DateFormatter()
     var schedule = DiscordSchedule()
@@ -201,6 +212,31 @@ import GamePluginKit
     #expect(schedule.due(on: post.addingTimeInterval(-1), enabledSince: .distantPast) == nil)
     schedule.time = "01:30"
     #expect(throws: PlatformError.self) { try schedule.validated() }
+}
+
+@Test func weeklyMonthlyAndSeasonSchedulesRunIndependentlyOnTheSameMorning() throws {
+    let clock = ISO8601DateFormatter()
+    var schedule = DiscordSchedule()
+    schedule.enabled = true
+    schedule.timeZone = "Pacific/Auckland"
+    schedule.time = "10:00"
+    schedule.cadences = [.daily, .weekly, .monthly, .rankedSeason]
+    schedule.rankedSeason = .init(name: "Fixture Season", startDay: "2027-01-01", endDay: "2027-01-31")
+    let post = try #require(clock.date(from: "2027-01-31T21:00:00Z"))
+    let before = post.addingTimeInterval(-1)
+    let earliestDays = ["2027-01-31", "2027-01-25", "2027-01-01", "2027-01-01"]
+    let all = try schedule.validated().selectedCadences
+    let due = try all.map { cadence in
+        #expect(schedule.next(cadence, after: before)?.post == post)
+        #expect(schedule.due(cadence, on: before, enabledSince: .distantPast) == nil)
+        #expect(schedule.due(cadence, on: post, enabledSince: post.addingTimeInterval(1)) == nil)
+        return try #require(schedule.due(cadence, on: post, enabledSince: .distantPast))
+    }
+    #expect(due.map(\.day) == earliestDays)
+    #expect(due.map { $0.request.throughDay } == [nil, "2027-01-31", "2027-01-31", "2027-01-31"])
+    #expect(Set(zip(all, due).map { cadence, period in cadence.deliveryID(day: period.day) }).count == 4)
+    #expect(due.filter { $0.request.rankedOnly }.map { $0.request.title } == ["Fixture Season · Ranked Highlights"])
+    #expect(schedule.next(.rankedSeason, after: post) == nil)
 }
 
 @Test func namedDailyRosterKeepsOnlyMatchingCues() throws {
@@ -267,7 +303,8 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
     for (transition, cameraCut) in modes {
         let inputs = [MontageInput(source: small, range: range),
                       MontageInput(source: framed, range: range, playerCard: .init(name: "Synthetic#0042", embarkID: "Synthetic#0042"),
-                                   alternateAngle: true, sourceFramed: true, cameraCut: cameraCut)]
+                                   alternateAngle: true, sourceFramed: true, cameraCut: cameraCut,
+                                   sourceGraphicsVersion: MontageExporter.arenaGraphicsVersion)]
         let output = root.appendingPathComponent("synthetic-\(transition.rawValue)-\(cameraCut).mp4")
         let options = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
                                           transition: transition, transitionSeconds: 0.5,
@@ -281,8 +318,9 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         let offset = options.title == nil ? 0 : DailyMontageRequest.openingSeconds
+        let overlap = transition == .cut || cameraCut ? 0 : options.transitionSeconds
+        #expect(abs(artifact.duration - offset - 3 + overlap) < 0.05)
         if cameraCut {
-            #expect(abs(artifact.duration - offset - 3 - DailyMontageRequest.closingSeconds) < 0.05)
             let before = try await generator.image(at: CMTime(seconds: offset + 1.4, preferredTimescale: 600)).image
             let after = try await generator.image(at: CMTime(seconds: offset + 1.6, preferredTimescale: 600)).image
             #expect(try centerPixel(before)[0] > 160)
@@ -295,7 +333,7 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
         #expect(red[0] > 160 && red[1] < 80 && red[2] < 80, "\(transition): first clip should still be red")
         #expect(green[0] < 80 && green[1] > 160 && green[2] < 80, "\(transition): second clip should still be green")
         // The synthetic colors must also reach the four inside corners of the gameplay area.
-        for point in [CGPoint(x: 7, y: 3), CGPoint(x: 56, y: 3), CGPoint(x: 7, y: 29), CGPoint(x: 56, y: 29)] {
+        for point in [CGPoint(x: 5, y: 7), CGPoint(x: 46, y: 7), CGPoint(x: 5, y: 28), CGPoint(x: 46, y: 28)] {
             let firstCorner = try pixel(first, at: point)
             let secondCorner = try pixel(second, at: point)
             #expect(firstCorner[0] > 160 && firstCorner[1] < 80 && firstCorner[2] < 80)
@@ -303,9 +341,11 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
         }
         if options.title != nil {
             let opening = try await generator.image(at: CMTime(value: 15, timescale: 30)).image
-            let closing = try await generator.image(at: CMTime(seconds: artifact.duration - 0.3, preferredTimescale: 600)).image
+            let ending = try await generator.image(at: CMTime(seconds: artifact.duration - 0.3, preferredTimescale: 600)).image
+            let teaser = try pixel(opening, at: CGPoint(x: 50, y: 16))
             #expect(try centerPixel(opening) != red)
-            #expect(try centerPixel(closing) != green)
+            #expect(teaser[0] > 160 && teaser[1] < 80 && teaser[2] < 80)
+            #expect(try centerPixel(ending)[1] > 160)
         }
     }
 }
@@ -978,6 +1018,12 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let job = try await store.enqueueMontage(plan)
     #expect(job.recordingID == nil)
     #expect(try await store.enqueueMontage(plan).id == job.id)
+    let scheduled = try await store.scheduleDiscordMontage(plan, day: request.day, webhookID: "fixture", now: firstTime)
+    #expect(scheduled.reelID == job.id)
+    let rebuilt = try await store.enqueueMontage(plan, rebuilding: true)
+    #expect(rebuilt.id != job.id)
+    #expect(try await store.enqueueMontage(plan, rebuilding: true).id == rebuilt.id)
+    #expect(try await store.discordDeliveries(for: rebuilt.id).isEmpty)
     let reopened = try LibraryStore(path: database)
     #expect(try await reopened.montagePlan(job.id) == plan)
     let claimed = try #require(await reopened.claimNext())

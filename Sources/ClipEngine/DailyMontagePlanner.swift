@@ -25,6 +25,16 @@ public enum DailyMontagePlanner {
             return segments.compactMap { segment in
                 var start = max(segment.start, source.sessionRange?.start ?? segment.start)
                 var end = min(segment.end, source.sessionRange?.end ?? segment.end)
+                if request.rankedOnly {
+                    let focus = segment.caption?.timestamp ?? (segment.start + segment.end) / 2
+                    if let ranges = source.rankedRanges {
+                        guard let range = ranges.first(where: { focus >= $0.start && focus < $0.end }) else { return nil }
+                        start = max(start, range.start)
+                        end = min(end, range.end)
+                    } else if segment.arena?.isRanked != true {
+                        return nil
+                    }
+                }
                 guard end - start >= 1, end.isFinite, start >= 0 else { return nil }
                 let allEvidence = HighlightScoring.mergingRepeatedCombatBanners(segment.cues.compactMap { cues[$0] }.filter {
                     $0.suitableForReel && selection.events.contains($0.kind) &&
@@ -97,8 +107,8 @@ public enum DailyMontagePlanner {
             else { ordered.1.append(candidate) }
         }
         var selected: [Candidate] = []
-        let titles = request.title == nil ? 0 : DailyMontageRequest.openingSeconds + DailyMontageRequest.closingSeconds
-        var remaining = Double(request.maxSeconds) - titles
+        let opening = request.title == nil ? 0 : DailyMontageRequest.openingSeconds
+        var remaining = Double(request.maxSeconds) - opening
         for candidate in firstPicks + additionalPicks where selected.count < 24 && remaining >= 1 {
             let clip = candidate.clip
             var start = clip.start, end = clip.end
@@ -165,8 +175,8 @@ public enum DailyMontagePlanner {
             if picks[$0].date != picks[$1].date { return picks[$0].date < picks[$1].date }
             return $0 < $1
         }
-        let cards = local.request.title == nil ? 0 : DailyMontageRequest.openingSeconds + DailyMontageRequest.closingSeconds
-        let budget = Double(local.request.maxSeconds) - cards
+        let opening = local.request.title == nil ? 0 : DailyMontageRequest.openingSeconds
+        let budget = Double(local.request.maxSeconds) - opening
 
         func selectedClips(budget: Double) -> [MontageClip] {
             guard !remote.isEmpty || budget < local.clips.reduce(0, { $0 + $1.duration }) else { return local.clips }
@@ -378,7 +388,7 @@ public enum DailyMontagePlanner {
             angleCues: source.angleCues?.filter { $0.time >= range.start && $0.time < range.end },
             alternateAngle: alternate, childRecording: source.childRecording,
             capturedAt: source.capturedAt?.addingTimeInterval(range.start - source.start), cameraCut: cameraCut,
-            arena: arena ?? source.arena)
+            arena: arena ?? source.arena, comments: source.comments?.filter { $0.time >= range.start && $0.time < range.end })
     }
 
     private static func sharedEvent(_ first: MontageClip, _ second: MontageClip) -> (MontageAngleCue, MontageAngleCue)? {

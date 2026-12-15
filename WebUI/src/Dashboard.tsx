@@ -1,12 +1,13 @@
-import { ArrowRight, CircleAlert, FolderPlus, Play } from 'lucide-react';
+import { ArrowRight, CircleAlert, Film, FolderPlus, Play } from 'lucide-react';
 import { duration, recordingTitle, reelPosterURL, thumbURL } from './api';
 import type { Job, Library, Recording } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { RecordingCard } from './LibraryView';
 import './workspace.css';
 
-export function Dashboard({library, reels, openRecording, highlightLink}: {
+export function Dashboard({library, reels, openRecording, highlightLink, canBuildReels}: {
   library: Library; reels: Map<string, Job>; openRecording: (item: Recording) => void; highlightLink: (id: string) => string;
+  canBuildReels: boolean;
 }) {
   const ready = library.recordings.filter(item => item.state === 'ready');
   const featuredJob = library.jobs.find(job => job.recordingID && reels.get(job.recordingID)?.id === job.id &&
@@ -35,6 +36,7 @@ export function Dashboard({library, reels, openRecording, highlightLink}: {
           {featured && featuredJob ? <a className="primary-button" href={highlightLink(featured.id)}><Play size={16}/> Watch highlight</a>
             : featured ? <button className="primary-button" type="button" onClick={() => openRecording(featured)}><Play size={16}/> Play recording</button>
             : <a className="primary-button" href="#folders"><FolderPlus size={16}/> Add a watch folder</a>}
+          {featuredJob && canBuildReels && <a className="secondary-button" href="#daily-reels?view=new"><Film size={16}/> New reel</a>}
         </div>
       </div>
     </section>

@@ -118,18 +118,27 @@ struct DiscordPost: Sendable {
     let messageURL: String?
 
     static func makeRequest(webhook: DiscordWebhook, source: URL, reel: DiscordReel, maxBytes: Int,
-                            multipart: URL) throws -> URLRequest {
+                            multipart: URL, cover: Data? = nil) throws -> URLRequest {
         let count = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard count > 0, count <= maxBytes else {
             throw PlatformError.media("The reel attachment is unavailable or exceeds the upload budget.")
         }
         let boundary = "highlighter-\(UUID().uuidString)"
         let filename = reel.filename
-        let payload: [String: Any] = [
+        let cover = cover.flatMap { data in
+            data.count <= min(524_288, maxBytes - count) && data.starts(with: [0xff, 0xd8, 0xff]) ? data : nil
+        }
+        let coverName = "reel-cover.jpg"
+        var attachments: [[String: Any]] = [["id": 0, "filename": filename]]
+        var payload: [String: Any] = [
             "content": reel.caption,
             "allowed_mentions": ["parse": [String]()],
-            "attachments": [["id": 0, "filename": filename]],
         ]
+        if cover != nil {
+            attachments.append(["id": 1, "filename": coverName, "description": "Gameplay frame from the reel"])
+            payload["embeds"] = [["image": ["url": "attachment://\(coverName)"]]]
+        }
+        payload["attachments"] = attachments
         guard FileManager.default.createFile(atPath: multipart.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw PlatformError.media("Could not stage the Discord upload in local storage.")
         }
@@ -148,6 +157,10 @@ struct DiscordPost: Sendable {
             try output.write(contentsOf: data)
         }
         guard written == count else { throw PlatformError.media("The reel attachment changed before delivery.") }
+        if let cover {
+            try output.write(contentsOf: Data("\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"files[1]\"; filename=\"\(coverName)\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
+            try output.write(contentsOf: cover)
+        }
         try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
         try output.close()
         var request = URLRequest(url: webhook.url)

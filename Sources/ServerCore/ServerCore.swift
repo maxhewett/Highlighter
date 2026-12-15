@@ -1180,6 +1180,16 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         catch let error as InstanceHub.ConnectionIssue { throw Abort(.conflict, reason: error.localizedDescription) }
     }
+    api.post("montages", ":id", "rebuild") { req async throws -> PersistentJob in
+        let reelID = try id(req)
+        guard let request = try await store.job(reelID)?.montageRequest else { throw Abort(.notFound) }
+        let roster = canManage(req) ? (try? await discord?.finalsRoster())?.lookupIDs ?? [] : []
+        do {
+            return try await DailyMontagePipeline.enqueue(request.refreshingEdit(), in: store,
+                instances: canManage(req) ? instances : nil, roster: roster, rebuilding: true)
+        } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        catch let error as InstanceHub.ConnectionIssue { throw Abort(.conflict, reason: error.localizedDescription) }
+    }
     api.get("montages", ":id") { req async throws -> MontageReport in
         guard let report = try await store.montage(id(req)) else { throw Abort(.notFound) }
         return report
@@ -1189,6 +1199,15 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let report = try await store.montage(montageID) else { throw Abort(.notFound) }
         return try await streamExport(req, outputs: outputs, id: montageID,
                                       size: report.artifact.fileSize, downloadName: report.plan.request.downloadName)
+    }
+    api.get("montages", ":id", "poster") { req async throws -> Response in
+        let montageID = try id(req)
+        guard try await store.montage(montageID) != nil, let poster = outputs.poster(jobID: montageID, montage: true) else {
+            throw Abort(.notFound)
+        }
+        let response = try await req.fileio.asyncStreamFile(at: poster.path)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "private, max-age=3600")
+        return response
     }
     if let discord {
         let publishing = api.grouped("publishing", "discord")
@@ -1216,6 +1235,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         publishing.post("run") { req async throws -> DiscordDelivery in
             try requireManagementAccess(req)
             do { return try await discord.runLatestSession() }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        }
+        publishing.post("run", ":cadence") { req async throws -> DiscordDelivery in
+            try requireManagementAccess(req)
+            guard let value = req.parameters.get("cadence"), let cadence = ReelCadence(rawValue: value) else {
+                throw Abort(.badRequest, reason: "Choose a known reel period.")
+            }
+            do { return try await discord.runLatestSession(cadence: cadence) }
             catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
         }
         publishing.post("reels", ":id") { req async throws -> DiscordDelivery in

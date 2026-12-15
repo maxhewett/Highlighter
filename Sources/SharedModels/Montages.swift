@@ -41,7 +41,6 @@ enum MontageClock {
 
 public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public static let openingSeconds = 1.25
-    public static let closingSeconds = 0.70
     public let day: String
     public let throughDay: String?
     public let fromTime: String?
@@ -50,17 +49,29 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public let dateBasis: MontageDateBasis
     public let transition: MontageTransition
     public let transitionSeconds: Double
-    public let title: String?
+    public private(set) var title: String?
     public let maxSeconds: Int
     public let cueOverlays: Bool?
     public let players: [String]?
     public let includeChildren: Bool?
+    public let cadence: ReelCadence?
+    public var rankedOnly: Bool { cadence == .rankedSeason }
 
     public var dateLabel: String {
         if let fromTime, let throughTime { return "\(day) \(fromTime) – \(throughDay ?? day) \(throughTime)" }
         return throughDay.map { "\(day) – \($0)" } ?? day
     }
-    public var defaultTitle: String { "\(throughDay == nil ? "Daily Highlights" : "Highlights") · \(dateLabel)" }
+    public var isCalendarWeek: Bool {
+        guard fromTime == nil, throughTime == nil, let throughDay, let zone = TimeZone(identifier: timeZone) else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard let start = try? MontageClock.dayInterval(day, in: calendar).start,
+              let end = try? MontageClock.dayInterval(throughDay, in: calendar).start else { return false }
+        return calendar.component(.weekday, from: start) == 2 && calendar.date(byAdding: .day, value: 6, to: start) == end
+    }
+    public var defaultTitle: String {
+        "\(cadence?.title ?? (isCalendarWeek ? "Weekly Highlights" : throughDay == nil ? "Daily Highlights" : "Highlights")) · \(dateLabel)"
+    }
     public var downloadName: String {
         throughDay.map { "highlights-\(day)-to-\($0)" } ?? "daily-highlights-\(day)"
     }
@@ -68,7 +79,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public init(day: String, timeZone: String, dateBasis: MontageDateBasis, transition: MontageTransition,
                 transitionSeconds: Double, title: String?, maxSeconds: Int, cueOverlays: Bool? = nil,
                 players: [String]? = nil, throughDay: String? = nil, fromTime: String? = nil, throughTime: String? = nil,
-                includeChildren: Bool? = nil) {
+                includeChildren: Bool? = nil, cadence: ReelCadence? = nil) {
         self.day = day
         self.throughDay = throughDay
         self.fromTime = fromTime
@@ -82,6 +93,27 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         self.cueOverlays = cueOverlays
         self.players = players
         self.includeChildren = includeChildren
+        self.cadence = cadence
+    }
+
+    public static func automatic(day: String, throughDay: String?, timeZone: String,
+                                 dateBasis: MontageDateBasis = .recorded, cadence: ReelCadence? = nil,
+                                 title: String? = nil, players: [String]? = nil, fromTime: String? = nil,
+                                 throughTime: String? = nil, includeChildren: Bool? = nil, length: Int? = nil) -> Self {
+        let duration = length ?? cadence?.defaultLength ?? 90
+        var request = Self(day: day, timeZone: timeZone, dateBasis: dateBasis, transition: .stinger,
+            transitionSeconds: 0.45, title: title, maxSeconds: duration, cueOverlays: true,
+            players: players, throughDay: throughDay, fromTime: fromTime, throughTime: throughTime,
+            includeChildren: includeChildren, cadence: cadence)
+        if title == nil { request.title = request.defaultTitle }
+        return request
+    }
+
+    public func refreshingEdit() -> Self {
+        let kind = cadence ?? (isCalendarWeek ? .weekly : nil)
+        return Self.automatic(day: day, throughDay: throughDay, timeZone: timeZone, dateBasis: dateBasis,
+            cadence: kind, title: title, players: players, fromTime: fromTime, throughTime: throughTime,
+            includeChildren: includeChildren)
     }
 
     public func validated() throws -> (request: DailyMontageRequest, window: DateInterval) {
@@ -115,7 +147,8 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
             transitionSeconds: transition == .cut ? 0 : transitionSeconds,
             title: cleanTitle?.isEmpty == false ? cleanTitle : nil, maxSeconds: maxSeconds, cueOverlays: cueOverlays,
             players: handles.isEmpty ? nil : handles, throughDay: throughDay == day ? nil : throughDay,
-            fromTime: fromTime, throughTime: throughTime, includeChildren: includeChildren == false ? false : nil
+            fromTime: fromTime, throughTime: throughTime, includeChildren: includeChildren == false ? false : nil,
+            cadence: cadence
         ), window)
     }
 }
@@ -124,11 +157,38 @@ public struct MontageSource: Sendable {
     public let recording: Recording
     public let report: ReelReport
     public let sessionRange: ScanRange?
+    public let rankedRanges: [ScanRange]?
 
-    public init(recording: Recording, report: ReelReport, sessionRange: ScanRange? = nil) {
+    public init(recording: Recording, report: ReelReport, sessionRange: ScanRange? = nil, rankedRanges: [ScanRange]? = nil) {
         self.recording = recording
         self.report = report
         self.sessionRange = sessionRange
+        self.rankedRanges = rankedRanges
+    }
+}
+
+/// An approved comment or reaction connected to a time in the source video.
+public struct MontageComment: Codable, Sendable, Equatable {
+    public struct Reaction: Codable, Sendable, Equatable {
+        public let symbol: String
+        public let count: Int
+
+        public init(symbol: String, count: Int) {
+            self.symbol = symbol
+            self.count = count
+        }
+    }
+
+    public let time: Double
+    public let author: String?
+    public let text: String?
+    public let reactions: [Reaction]?
+
+    public init(time: Double, author: String? = nil, text: String? = nil, reactions: [Reaction]? = nil) {
+        self.time = time
+        self.author = author
+        self.text = text
+        self.reactions = reactions
     }
 }
 
@@ -150,6 +210,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
     /// This shot continues the preceding shot on the same game timeline.
     public let cameraCut: Bool?
     public var arena: ReelArena?
+    public var comments: [MontageComment]?
     public var capturedAt: Date?
     public var contributorID: UUID? { child?.instanceID ?? childRecording?.instanceID }
     public var duration: Double { streak?.elapsed(at: end, from: start) ?? (end - start) }
@@ -159,7 +220,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
                 streak: ReelStreak? = nil, child: ChildMontageMedia? = nil, playerCard: MontagePlayerCard? = nil,
                 angleCues: [MontageAngleCue]? = nil, alternateAngle: Bool? = nil,
                 childRecording: ChildMontageRecording? = nil, capturedAt: Date? = nil, cameraCut: Bool? = nil,
-                arena: ReelArena? = nil) {
+                arena: ReelArena? = nil, comments: [MontageComment]? = nil) {
         self.recordingID = recordingID
         self.sourceFingerprint = sourceFingerprint
         self.sourceReelID = sourceReelID
@@ -177,6 +238,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
         self.cameraCut = cameraCut
         self.capturedAt = capturedAt
         self.arena = arena
+        self.comments = comments
     }
 }
 

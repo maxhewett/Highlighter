@@ -433,6 +433,11 @@ public struct ReelSegment: Codable, Sendable, Equatable {
 public struct ReelArena: Codable, Equatable, Sendable {
     public let map: String?
     public let mode: String?
+    public var isRanked: Bool { Self.isRankedMode(mode) }
+
+    public static func isRankedMode(_ mode: String?) -> Bool {
+        ["ranked", "ranked cashout", "ranked tournament"].contains(mode?.trimmingCharacters(in: .whitespaces).lowercased() ?? "")
+    }
 
     public init?(map: String?, mode: String?) {
         self.map = Self.label(map)

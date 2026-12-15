@@ -895,7 +895,7 @@ private actor CapturedDiscordPosts {
         #expect(body.range(of: Data("name=\"files[0]\"; filename=\"\(prefix)-2026-12-04.mp4\"".utf8)) != nil)
         let payload = try discordPayload(from: body)
         #expect(payload["content"] as? String == (count == 1 ? "Highlights from 4 December 2026" : "Recorded 4 December 2026"))
-        #expect(payload["embeds"] == nil)
+        #expect(payload["embeds"] == nil) // This test deliberately uses a non-video fixture.
         #expect((payload["allowed_mentions"] as? [String: [String]])?["parse"] == [])
         #expect((payload["attachments"] as? [[String: Any]])?.first?["filename"] as? String == "\(prefix)-2026-12-04.mp4")
         #expect(body.range(of: Data("SYNTHETIC_DISCORD_ATTACHMENT".utf8)) != nil)
@@ -919,7 +919,11 @@ private actor ScheduledUploadFixture {
         #expect(body.range(of: Data("ftyp".utf8)) != nil)
         let payload = try discordPayload(from: body)
         captions.append(try #require(payload["content"] as? String))
-        #expect(payload["embeds"] == nil)
+        let embeds = try #require(payload["embeds"] as? [[String: Any]])
+        #expect((embeds.first?["image"] as? [String: String])?["url"] == "attachment://reel-cover.jpg")
+        #expect((payload["attachments"] as? [[String: Any]])?.last?["filename"] as? String == "reel-cover.jpg")
+        #expect(body.range(of: Data("name=\"files[1]\"; filename=\"reel-cover.jpg\"".utf8)) != nil)
+        #expect(body.range(of: Data([0xff, 0xd8, 0xff])) != nil)
         receivedBytes.append(body.count)
         if let acceptedBytes, body.count > acceptedBytes {
             let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil))
@@ -1296,6 +1300,12 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
             let completed = try #require(await parentStore.job(job.id))
             try #require(completed.state == .completed, "\(completed.error ?? "Missing result")")
             #expect(try await parentStore.montage(job.id)?.plan.clips.count == 2)
+            try await renderApp.testing().test(.GET, "/api/v1/montages/\(job.id)/poster",
+                headers: ["Host": "127.0.0.1:8797"], afterResponse: {
+                    #expect($0.status == .ok)
+                    #expect($0.headers.first(name: .cacheControl) == "private, max-age=3600")
+                    #expect($0.body.readableBytesView.starts(with: [0xff, 0xd8, 0xff]))
+                })
             await renderApp.server.shutdown()
             renderListening = false
             try await renderApp.asyncShutdown()

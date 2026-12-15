@@ -155,6 +155,14 @@ public struct VideoProcessor: Sendable {
         return best.time
     }
 
+    public func reelCover(url: URL, duration: Double, opening: Double, destination: URL) async throws {
+        guard duration.isFinite, duration > 0 else { throw PlatformError.media("The reel duration is unavailable.") }
+        let start = min(opening + 0.15, duration / 2)
+        let end = min(duration, start + 4)
+        _ = try await highlightPoster(url: url, within: .init(start: start, end: end),
+                                      near: start + min(1.6, (end - start) / 2), destination: destination)
+    }
+
     private static func writeJPEG(_ image: CGImage, to destination: URL) throws {
         let data = NSMutableData()
         guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {

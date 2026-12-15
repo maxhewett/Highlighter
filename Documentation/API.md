@@ -38,13 +38,16 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/calibration/profiles | Validate and save an uncalibrated HUD draft by ID |
 | POST | /api/v1/calibration/profiles/validate | Validate and return a draft without saving |
 | POST | /api/v1/calibration/recordings/:uuid/inspect | Original frame and optional HUD crop and OCR |
-| POST | /api/v1/montages | Queued or matching active daily montage job |
+| POST | /api/v1/montages | Queued or matching active montage job |
 | GET | /api/v1/montages/:jobUUID | Completed MontageReport with its request, source clip ranges and MP4 metadata |
+| POST | /api/v1/montages/:jobUUID/rebuild | Queue a fresh edit from current analyses for the saved period without posting to Discord |
 | GET | /api/v1/montages/:jobUUID/video | Completed MP4 with byte ranges and optional `?download=true` |
-| GET | /api/v1/publishing/discord | Schedule, latest and next session windows, pending builds, and recent deliveries. Optional `?reelID=` lists deliveries for that reel and its current destination. |
+| GET | /api/v1/montages/:jobUUID/poster | Authorized JPEG cover for a completed montage when available |
+| GET | /api/v1/publishing/discord | Schedules, status by cadence, pending builds, and recent deliveries. Optional `?reelID=` lists deliveries for that reel and its current destination. |
 | POST | /api/v1/publishing/discord/settings | Save schedule and optionally replace or clear the webhook |
 | POST | /api/v1/publishing/discord/check | Verify a draft or saved Discord webhook without sending a post |
 | POST | /api/v1/publishing/discord/run | Build and queue the latest completed session using saved settings, or return its existing delivery |
+| POST | /api/v1/publishing/discord/run/:cadence | Build and post the latest completed `daily`, `weekly`, `monthly`, or `rankedSeason` period, or return its existing delivery |
 | POST | /api/v1/publishing/discord/reels/:jobUUID | Queue a finished individual or daily reel for the configured Discord destination |
 | POST | /api/v1/publishing/discord/deliveries/:deliveryID/retry | Retry a failed scheduled build or a failed upload |
 | GET | /api/v1/jobs | PersistentJob[] |

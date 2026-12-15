@@ -152,7 +152,8 @@ summary::-webkit-details-marker { display: none; }
   font: italic 800 clamp(32px, 4vw, 51px)/1 'Barlow Condensed', sans-serif;
 }
 .page-title:focus { outline: none; }
-.page-enter { animation: page-in var(--durations-normal) ease-out; }
+.page-enter { animation: page-enter var(--durations-normal) cubic-bezier(.2,.75,.25,1); }
+@keyframes page-enter { from { opacity: .6; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes page-in { from { opacity: .55; } to { opacity: 1; } }
 @keyframes panel-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
 

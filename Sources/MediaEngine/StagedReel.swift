@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import SharedModels
 import StorageEngine
+import VideoEngine
 
 /// Resolve the owner's destination for new exports and the recorded location for finished ones.
 public struct ClipOutputs: Sendable {
@@ -10,11 +11,32 @@ public struct ClipOutputs: Sendable {
     private let webRoot: URL
     private let revalidation = ExportRevalidation()
     private var managed: URL { storage.appendingPathComponent("exports", isDirectory: true) }
+    private var montagePosters: URL { storage.appendingPathComponent("montage-posters", isDirectory: true) }
 
     public init(store: LibraryStore, storage: URL, webRoot: URL) {
         self.store = store
         self.storage = storage.resolvingSymlinksInPath().standardizedFileURL
         self.webRoot = webRoot.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    public func poster(jobID: UUID, montage: Bool) -> URL? {
+        let root = montage ? montagePosters : storage.appendingPathComponent("reel-posters", isDirectory: true)
+        let file = root.appendingPathComponent(jobID.uuidString + ".jpg")
+        guard Self.canonical(file).path == file.path,
+              let size = try? Self.signature(file).size, (1...524_288).contains(size) else { return nil }
+        return file
+    }
+
+    func prepareMontagePoster(jobID: UUID, source: URL, duration: Double, opening: Double) async -> URL? {
+        if let existing = poster(jobID: jobID, montage: true) { return existing }
+        guard Self.canonical(montagePosters).path == montagePosters.path else { return nil }
+        let file = montagePosters.appendingPathComponent(jobID.uuidString + ".jpg")
+        do {
+            try FileManager.default.createDirectory(at: montagePosters, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try await VideoProcessor().reelCover(url: source, duration: duration, opening: opening, destination: file)
+        } catch { return nil }
+        return poster(jobID: jobID, montage: true)
     }
 
     public func update(_ settings: ClipExportSettings) async throws -> ClipExportSettings {

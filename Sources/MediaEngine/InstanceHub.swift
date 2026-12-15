@@ -472,7 +472,7 @@ public actor InstanceHub {
                                reelID: source.report.jobID, recordedAt: source.recording.recordedAt,
                                title: String(source.recording.displayTitle.prefix(160)), duration: artifact.duration,
                                bytes: artifact.fileSize, sha256: export.fingerprint, plays: Array(plays.prefix(24)),
-                               presentation: source.report.presentation)
+                               presentation: source.report.presentation, graphicsVersion: source.report.graphicsVersion)
     }
 
     public func matchTimeline(recording: Recording, cues: [HUDCue], player: String? = nil) async throws -> [RecordingMatchSpan] {
@@ -561,6 +561,7 @@ public actor InstanceHub {
             for highlight in response.highlights {
                 let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection,
                                             timeline: timelines[highlight.recordingID] ?? [])
+                    .filter { !request.rankedOnly || $0.arena?.isRanked == true }
                 if !picks.isEmpty, fingerprints.insert(highlight.recordingFingerprint).inserted {
                     clips += picks.map { ($0, highlight.recordedAt) }
                 }
@@ -637,7 +638,8 @@ public actor InstanceHub {
               highlight.duration > 0, validDigest(highlight.sha256),
               !highlight.recordingFingerprint.isEmpty, highlight.recordingFingerprint.utf8.count <= 128 else { return [] }
         let media = ChildMontageMedia(instanceID: child.id, name: child.name, duration: highlight.duration,
-                                      bytes: highlight.bytes, sha256: highlight.sha256, presentation: highlight.presentation)
+                                      bytes: highlight.bytes, sha256: highlight.sha256,
+                                      presentation: highlight.presentation, graphicsVersion: highlight.graphicsVersion)
         return highlight.plays.prefix(24).compactMap { play in
             guard play.start >= 0, play.end <= highlight.duration, play.end - play.start >= 1,
                   players.isEmpty || !players.isDisjoint(with: play.players.compactMap(WatchRoster.handle)) else { return nil }

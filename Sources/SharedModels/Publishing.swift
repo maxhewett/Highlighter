@@ -55,6 +55,52 @@ public struct FinalsRoster: Codable, Sendable {
     }
 }
 
+public enum ReelCadence: String, Codable, CaseIterable, Sendable {
+    case daily, weekly, monthly, rankedSeason
+
+    public var title: String {
+        switch self {
+        case .daily: "Daily Highlights"
+        case .weekly: "Weekly Highlights"
+        case .monthly: "Monthly Highlights"
+        case .rankedSeason: "Ranked Season Highlights"
+        }
+    }
+
+    public var defaultLength: Int {
+        switch self {
+        case .daily: 90
+        case .weekly: 150
+        case .monthly, .rankedSeason: 180
+        }
+    }
+
+    public func deliveryID(day: String) -> String { "\(rawValue)-\(day)" }
+}
+
+public struct RankedReelSeason: Codable, Equatable, Sendable {
+    public var name: String
+    public var startDay: String
+    public var endDay: String
+
+    public init(name: String, startDay: String, endDay: String) {
+        self.name = name
+        self.startDay = startDay
+        self.endDay = endDay
+    }
+
+    func window(in calendar: Calendar) throws -> DateInterval {
+        let start = try MontageClock.dayInterval(startDay, in: calendar).start
+        let end = try MontageClock.dayInterval(endDay, in: calendar).end
+        guard start < end, end.timeIntervalSince(start) <= 367 * 86_400,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 42,
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            throw PlatformError.invalid("Enter a season name and an inclusive date range of up to one year.")
+        }
+        return DateInterval(start: start, end: end)
+    }
+}
+
 public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var enabled = false
     public var time = "10:00"
@@ -67,8 +113,13 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var sessionEnd: String?
     public var savedPlayersOnly: Bool?
     public var uploadLimitMB: Int?
+    public var cadences: [ReelCadence]?
+    public var rankedSeason: RankedReelSeason?
 
     public var reelPlayers: [String] { savedPlayersOnly == false ? [] : players }
+    public var selectedCadences: [ReelCadence] {
+        ReelCadence.allCases.filter { (cadences ?? [.daily]).contains($0) }
+    }
     public var configuredUploadLimitMB: Int { uploadLimitMB ?? 20 }
     public static func attachmentBudget(limitMB: Int) -> Int { limitMB * 1_000_000 - 200_000 }
     public var attachmentBudget: Int { Self.attachmentBudget(limitMB: configuredUploadLimitMB) }
@@ -95,6 +146,16 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
             guard sessionStart < sessionEnd || time >= sessionEnd else {
                 throw PlatformError.invalid("Choose a posting time at or after the overnight session ends.")
             }
+        }
+        if let rankedSeason {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            _ = try rankedSeason.window(in: calendar)
+        } else if selectedCadences.contains(.rankedSeason) {
+            throw PlatformError.invalid("Enter the ranked season dates before adding a season schedule.")
+        }
+        if enabled && selectedCadences.isEmpty {
+            throw PlatformError.invalid("Choose at least one period for automatic publishing.")
         }
         return self
     }
@@ -135,11 +196,9 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
         formatter.dateFormat = "yyyy-MM-dd"
         let day = formatter.string(from: prior)
         let wraps = sessionStart.flatMap { start in sessionEnd.map { $0 < start } } ?? false
-        let request = DailyMontageRequest(day: day, timeZone: timeZone, dateBasis: dateBasis, transition: .stinger,
-                                          transitionSeconds: 0.75, title: "Daily Highlights · \(day)",
-                                          maxSeconds: maxSeconds, cueOverlays: true, players: reelPlayers,
-                                          throughDay: wraps ? formatter.string(from: today) : nil,
-                                          fromTime: sessionStart, throughTime: sessionEnd)
+        let request = DailyMontageRequest.automatic(day: day, throughDay: wraps ? formatter.string(from: today) : nil,
+            timeZone: timeZone, dateBasis: dateBasis, cadence: .daily, title: "Daily Highlights · \(day)",
+            players: reelPlayers, fromTime: sessionStart, throughTime: sessionEnd, length: maxSeconds)
         guard let result = try? request.validated() else { return nil }
         return (day, result.request, result.window)
     }
@@ -151,6 +210,76 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
         calendar.timeZone = zone
         guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return nil }
         return postingTime(on: tomorrow, in: zone)
+    }
+
+    public typealias Period = (day: String, request: DailyMontageRequest, window: DateInterval)
+
+    public func latestCompleted(_ cadence: ReelCadence, at now: Date) -> Period? {
+        if cadence == .daily { return latestCompletedSession(at: now) }
+        guard let calendar = reelCalendar(), let window = periodWindow(cadence, at: now, calendar: calendar),
+              window.end <= now else { return nil }
+        return period(cadence, window: window, calendar: calendar)
+    }
+
+    public func due(_ cadence: ReelCadence, on now: Date, enabledSince: Date) -> Period? {
+        guard enabled, selectedCadences.contains(cadence) else { return nil }
+        if cadence == .daily { return due(on: now, enabledSince: enabledSince) }
+        guard let completed = latestCompleted(cadence, at: now), let calendar = reelCalendar(),
+              let post = MontageClock.date(time, on: completed.window.end, in: calendar),
+              post <= now, post >= enabledSince else { return nil }
+        return completed
+    }
+
+    public func next(_ cadence: ReelCadence, after now: Date) -> (post: Date, period: Period)? {
+        guard enabled, selectedCadences.contains(cadence) else { return nil }
+        if cadence == .daily {
+            guard let post = nextPost(after: now), let period = session(forPostingOn: post) else { return nil }
+            return (post, period)
+        }
+        guard let calendar = reelCalendar() else { return nil }
+        let window: DateInterval?
+        if cadence == .rankedSeason {
+            window = periodWindow(cadence, at: now, calendar: calendar)
+        } else if let completed = periodWindow(cadence, at: now, calendar: calendar),
+                  let post = MontageClock.date(time, on: completed.end, in: calendar), post > now {
+            return period(cadence, window: completed, calendar: calendar).map { (post, $0) }
+        } else {
+            window = calendar.dateInterval(of: cadence == .weekly ? .weekOfYear : .month, for: now)
+        }
+        guard let window, let post = MontageClock.date(time, on: window.end, in: calendar), post > now,
+              let period = period(cadence, window: window, calendar: calendar) else { return nil }
+        return (post, period)
+    }
+
+    private func reelCalendar() -> Calendar? {
+        guard let zone = TimeZone(identifier: timeZone) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    private func periodWindow(_ cadence: ReelCadence, at now: Date, calendar: Calendar) -> DateInterval? {
+        if cadence == .rankedSeason { return try? rankedSeason?.window(in: calendar) }
+        let component: Calendar.Component = cadence == .weekly ? .weekOfYear : .month
+        guard let current = calendar.dateInterval(of: component, for: now) else { return nil }
+        return calendar.dateInterval(of: component, for: current.start.addingTimeInterval(-1))
+    }
+
+    private func period(_ cadence: ReelCadence, window: DateInterval, calendar: Calendar) -> Period? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = formatter.string(from: window.start)
+        let endDay = formatter.string(from: window.end.addingTimeInterval(-1))
+        let season = cadence == .rankedSeason
+        let title = season ? "\(rankedSeason?.name ?? cadence.title) · Ranked Highlights" : "\(cadence.title) · \(day) – \(endDay)"
+        let request = DailyMontageRequest.automatic(day: day, throughDay: endDay, timeZone: timeZone,
+            dateBasis: season ? .recorded : dateBasis, cadence: cadence, title: title, players: reelPlayers)
+        guard let validated = try? request.validated() else { return nil }
+        return (day, validated.request, validated.window)
     }
 }
 
@@ -188,6 +317,7 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public var requestedManually: Bool?
     public let createdAt: Date
     public let kind: DiscordReelKind?
+    public let cadence: ReelCadence?
     public let title: String?
     public var attempts = 0
     public var retryAfter: Date?
@@ -201,8 +331,9 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public var state = DiscordDeliveryState.queued
 
     public init(reelID: UUID, day: String, webhookID: String, scheduled: Bool, now: Date = Date(),
-                kind: DiscordReelKind? = nil, title: String? = nil, requestedManually: Bool? = nil) {
-        id = scheduled ? "daily-\(day)" : "reel-\(reelID.uuidString)-\(webhookID)"
+                kind: DiscordReelKind? = nil, title: String? = nil, requestedManually: Bool? = nil,
+                cadence: ReelCadence? = nil) {
+        id = scheduled ? (cadence ?? .daily).deliveryID(day: day) : "reel-\(reelID.uuidString)-\(webhookID)"
         self.reelID = reelID
         self.day = day
         self.webhookID = webhookID
@@ -210,6 +341,7 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
         self.requestedManually = requestedManually
         createdAt = now
         self.kind = kind
+        self.cadence = cadence
         self.title = title
     }
 }
@@ -238,6 +370,20 @@ public struct DiscordBuildStatus: Codable, Sendable {
     }
 }
 
+public struct DiscordCadenceStatus: Codable, Sendable {
+    public let cadence: ReelCadence
+    public let latest: DiscordSessionWindow?
+    public let next: Date?
+    public let waiting: String?
+
+    public init(cadence: ReelCadence, latest: DiscordSessionWindow?, next: Date?, waiting: String?) {
+        self.cadence = cadence
+        self.latest = latest
+        self.next = next
+        self.waiting = waiting
+    }
+}
+
 public struct DiscordStatus: Codable, Sendable {
     public let schedule: DiscordSchedule
     public let configured: Bool
@@ -252,6 +398,7 @@ public struct DiscordStatus: Codable, Sendable {
     public var preparingDelivery: String?
     public var effectiveUploadLimitMB: Int?
     public var managedByParent: Bool?
+    public var periods: [DiscordCadenceStatus]?
 
     public init(schedule: DiscordSchedule, configured: Bool, nextPost: Date?, waiting: String?, deliveries: [DiscordDelivery],
                 latestSession: DiscordSessionWindow? = nil, nextSession: DiscordSessionWindow? = nil,
