@@ -1202,14 +1202,18 @@ public actor LibraryStore {
         }
     }
 
-    public func prepareMontagePlan(_ plan: DailyMontagePlan, jobID: UUID) throws {
+    public func prepareMontagePlan(_ plan: DailyMontagePlan, jobID: UUID) throws -> DailyMontagePlan {
         try Task.checkCancellation()
         guard let job = try job(jobID), job.type == .dailyMontage, job.state == .running,
               let original = try montagePlan(jobID), original.request == plan.request, original.contextPrepared != true,
               try renderCheckpoint(jobID) == nil else {
             throw PlatformError.invalid("The daily reel plan can no longer be updated.")
         }
-        try write("UPDATE montages SET plan=? WHERE job_id=?", [try json(plan), jobID.uuidString])
+        let data = try encoder.encode(plan)
+        // The renderer and completion check must use the same stored date precision.
+        let saved = try decoder.decode(DailyMontagePlan.self, from: data)
+        try write("UPDATE montages SET plan=? WHERE job_id=?", [String(decoding: data, as: UTF8.self), jobID.uuidString])
+        return saved
     }
 
     public func completeMontage(_ report: MontageReport) throws {

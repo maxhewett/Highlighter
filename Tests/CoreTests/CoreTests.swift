@@ -1221,8 +1221,15 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     #expect(try await reopened.montagePlan(job.id) == plan)
     let claimed = try #require(await reopened.claimNext())
     #expect(claimed.type == .dailyMontage)
+    var clips = plan.clips
+    var rank = RankedPlayerSnapshot(hudName: "Fixture", embarkID: "Fixture#0001", score: 20_000, source: .finalsID)
+    rank.capturedAt = firstTime.addingTimeInterval(0.375)
+    clips[0].playerCard = MontagePlayerCard(name: "Fixture", rank: rank)
+    let enriched = DailyMontagePlan(request: request, clips: clips, contextPrepared: true)
+    let prepared = try await reopened.prepareMontagePlan(enriched, jobID: job.id)
     let artifact = ReelArtifact(duration: 34.5, width: 1920, height: 1080, videoCodec: "avc1", audioTracks: 1, fileSize: 4)
-    try await reopened.completeMontage(MontageReport(jobID: job.id, plan: plan, artifact: artifact))
+    try await reopened.completeMontage(MontageReport(jobID: job.id, plan: prepared, artifact: artifact))
     #expect(try await reopened.job(job.id)?.state == .completed)
     #expect(try await reopened.montage(job.id)?.artifact == artifact)
+    #expect(try await reopened.montage(job.id)?.plan.clips[0].playerCard?.rank?.score == 20_000)
 }

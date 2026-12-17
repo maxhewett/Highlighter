@@ -312,8 +312,7 @@ public struct DailyMontagePipeline: Sendable {
                     message: "Couldn’t read SwiftBot commentary for this reel. The render can continue."), repeatAfter: 60)
             }
         }
-        try await store.prepareMontagePlan(result, jobID: jobID)
-        return result
+        return try await store.prepareMontagePlan(result, jobID: jobID)
     }
 
     private func childPlayerCard(for clip: MontageClip, export: ChildExport, media: ChildMontageMedia,
