@@ -29,7 +29,11 @@ extension SharedGameLibrary: @retroactive Content {}
 extension DiscordSettingsUpdate: @retroactive Content {}
 extension DiscordStatus: @retroactive Content {}
 extension DiscordDelivery: @retroactive Content {}
+extension SwiftBotReplyTargets: @retroactive Content {}
+extension SwiftBotReplyScan: @retroactive Content {}
+extension SwiftBotReplyReview: @retroactive Content {}
 extension DiscordWebhookConnection: @retroactive Content {}
+extension DiscordPlayerLinks: @retroactive Content {}
 extension HUDProfile: @retroactive Content {}
 extension HUDInspectionRequest: @retroactive Content {}
 extension HUDInspection: @retroactive Content {}
@@ -83,9 +87,19 @@ private struct InstanceChildInput: Content { let name: String; let address: URL;
 private struct InstanceShareKey: Content { let key: String }
 private struct ArenyzeKeyUpdate: Content { let apiKey: String }
 private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
+private struct PlayerLinkUpdate: Content { let embarkID: String; let discordUserID: String? }
+private struct SwiftBotControlRequest: Content {
+    enum Action: String, Codable { case status, scan, reel }
+    let action: Action
+    let guildID: String
+    let channelID: String
+}
+private struct SwiftBotControlOptions: Content { let enabled: Bool }
+private struct SwiftBotControlResult: Content { let message: String }
 private struct FinalsAccountStatus: Content { let embarkID: String? }
 private struct RecordingTitleRequest: Content { let title: String }
 private struct DiscordCheckRequest: Content { let webhook: String? }
+private struct SwiftBotPairingKey: Content { let key: String }
 private struct HUDProfiles: Content {
     let reference: HUDProfile
     let drafts: [HUDProfile]
@@ -134,6 +148,8 @@ private struct AccessMiddleware: AsyncMiddleware {
         let host = request.headers.first(name: .host)?.lowercased() ?? ""
         let origin = request.headers.first(name: .origin)
         let isRead = [.GET, .HEAD].contains(request.method)
+        let swiftBot = request.url.path == "/api/v1/swiftbot/replies" && [.GET, .PUT].contains(request.method)
+            || request.url.path == "/api/v1/swiftbot/control" && request.method == .POST
         let librarySharing = request.url.path.hasPrefix("/api/v1/instance-share/library/")
         let sharing = isRead && request.url.path.hasPrefix("/api/v1/instance-share/") || request.method == .POST && librarySharing
         if let phone {
@@ -153,6 +169,12 @@ private struct AccessMiddleware: AsyncMiddleware {
             }
             let sessions = phone.sessions(for: host)
             let expectedOrigin = (sessions == nil ? "http://" : "https://") + host
+            if swiftBot {
+                guard origin == nil, sessions != nil else {
+                    throw Abort(.forbidden, reason: "Use a loopback or HTTPS address for the SwiftBot connection.")
+                }
+                return headers(try await next.respond(to: request))
+            }
             guard origin == expectedOrigin || (origin == nil && (isRead || sharing)) else {
                 throw Abort(.forbidden, reason: "Same-origin access required.")
             }
@@ -170,8 +192,11 @@ private struct AccessMiddleware: AsyncMiddleware {
                                      "/phone/passkeys/enroll/options", "/phone/passkeys/enroll/finish"]
                 let passkeyPage = path == "/phone/enroll" || path == "/auth/passkeys.js"
                 if !supportsPasskeys, passkeyPage || passkeyRoutes.contains(path) { throw Abort(.notFound) }
+                let signInAssets = ["/brand/wordmark.png", "/brand/icon.png", "/auth/appearance.js",
+                                   "/auth/sign-in.css", "/auth/afterimage.css",
+                                   "/fonts/BarlowCondensed-ExtraBold.ttf", "/embark/arenas/skyway-stadium.jpg"]
                 let publicRoute = request.method == .POST && ((phone.hasAccessCode && path == "/phone/sign-in") || passkeyRoutes.contains(path)) ||
-                    isRead && (passkeyPage || ["/brand/wordmark.png", "/brand/icon.png"].contains(path))
+                    isRead && (passkeyPage || signInAssets.contains(path))
                 if !publicRoute, let identity = await sessions.identity(PhoneAccess.token(request)) {
                     request.storage[SignedInRemotely.self] = true
                     if case .account(let id) = identity {
@@ -211,6 +236,7 @@ private struct AccessMiddleware: AsyncMiddleware {
             guard origin == nil || origin == "http://" + host || origin == "https://" + host else {
                 throw Abort(.forbidden, reason: "Cross-origin access denied.")
             }
+            if swiftBot, origin != nil { throw Abort(.forbidden, reason: "Use the SwiftBot integration for this route.") }
             if sharing { return try await shareResponse(request, next: next) }
         }
         return headers(try await next.respond(to: request))
@@ -233,7 +259,7 @@ private struct AccessMiddleware: AsyncMiddleware {
             ?? "ws://localhost:* ws://127.0.0.1:*"
         response.headers.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
         response.headers.replaceOrAdd(name: "Referrer-Policy", value: "same-origin")
-        response.headers.replaceOrAdd(name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data: https://images.squarespace-cdn.com/content/62d66fa29e72c560f8efc020/; media-src 'self' blob:; connect-src 'self' \(socket); style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        response.headers.replaceOrAdd(name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com/avatars/ https://images.squarespace-cdn.com/content/62d66fa29e72c560f8efc020/; media-src 'self' blob:; connect-src 'self' \(socket); style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if phone != nil { response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store") }
         return response
     }
@@ -526,6 +552,19 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let discord else { throw Abort(.serviceUnavailable) }
         let input = try req.content.decode(FinalsRosterUpdate.self)
         do { return try await discord.updateFinalsRoster(players: input.players, clubURL: input.clubURL) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    let playerLinks = api.grouped("settings", "player-links")
+    playerLinks.get { req async throws -> Response in
+        try requireManagementAccess(req)
+        guard let discord else { throw Abort(.serviceUnavailable) }
+        return try await privateJSON(discord.playerLinks())
+    }
+    playerLinks.put { req async throws -> Response in
+        try requireManagementAccess(req)
+        guard let discord else { throw Abort(.serviceUnavailable) }
+        let link = try req.content.decode(PlayerLinkUpdate.self)
+        do { return try await privateJSON(discord.updatePlayerLink(embarkID: link.embarkID, memberID: link.discordUserID)) }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     let arenyze = api.grouped("settings", "arenyze")
@@ -1183,12 +1222,35 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     api.post("montages", ":id", "rebuild") { req async throws -> PersistentJob in
         let reelID = try id(req)
         guard let request = try await store.job(reelID)?.montageRequest else { throw Abort(.notFound) }
+        if let plan = try await store.montagePlan(reelID), plan.hasManualComments {
+            try requireManagementAccess(req)
+            return try await store.enqueueMontage(plan.refreshingContext(), rebuilding: true)
+        }
         let roster = canManage(req) ? (try? await discord?.finalsRoster())?.lookupIDs ?? [] : []
         do {
             return try await DailyMontagePipeline.enqueue(request.refreshingEdit(), in: store,
                 instances: canManage(req) ? instances : nil, roster: roster, rebuilding: true)
         } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         catch let error as InstanceHub.ConnectionIssue { throw Abort(.conflict, reason: error.localizedDescription) }
+    }
+    api.post("montages", ":id", "comments") { req async throws -> PersistentJob in
+        try requireManagementAccess(req)
+        guard let report = try await store.montage(id(req)) else { throw Abort(.notFound) }
+        let input = try req.content.decode(MontageCommentEdit.self)
+        let draft = input.comment
+        let comment: MontageComment
+        if let replyID = input.discordReplyID {
+            guard let discord else { throw Abort(.notFound, reason: "SwiftBot replies are unavailable.") }
+            do { comment = try await discord.approvedDiscordComment(replyID, for: report.jobID, draft: draft) }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        } else {
+            comment = .init(time: draft.time, author: draft.author, text: draft.text, reactions: draft.reactions)
+        }
+        do {
+            let revised = try report.plan.refreshingContext().addingComment(.init(clipIndex: input.clipIndex, comment: comment))
+            return try await store.enqueueMontage(revised, rebuilding: true)
+        }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
     api.get("montages", ":id") { req async throws -> MontageReport in
         guard let report = try await store.montage(id(req)) else { throw Abort(.notFound) }
@@ -1211,6 +1273,79 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     if let discord {
         let publishing = api.grouped("publishing", "discord")
+        let swiftBot = publishing.grouped("swiftbot")
+        swiftBot.get { req async throws -> Response in
+            try requireManagementAccess(req)
+            return try await privateJSON(discord.swiftBotReview(reelID: req.query[UUID.self, at: "reelID"]))
+        }
+        swiftBot.post("pair") { req async throws -> Response in
+            try requireManagementAccess(req)
+            do { return try await privateJSON(SwiftBotPairingKey(key: discord.rotateSwiftBotKey())) }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        }
+        swiftBot.delete("pair") { req async throws -> HTTPStatus in
+            try requireManagementAccess(req)
+            try await discord.revokeSwiftBotKey()
+            return .noContent
+        }
+        swiftBot.put("controls") { req async throws -> HTTPStatus in
+            try requireManagementAccess(req)
+            let options = try req.content.decode(SwiftBotControlOptions.self)
+            do { try await discord.setSwiftBotControls(options.enabled) }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+            return .noContent
+        }
+        let bridge = api.grouped("swiftbot")
+        bridge.on(.POST, "control", body: .collect(maxSize: "2kb")) { req async throws -> Response in
+            let input = try req.content.decode(SwiftBotControlRequest.self)
+            let key = req.headers.bearerAuthorization?.token
+            do {
+                try await discord.authorizeSwiftBotControl(key: key, guildID: input.guildID,
+                                                           channelID: input.channelID, write: input.action != .status)
+                let message: String
+                switch input.action {
+                case .status:
+                    let active = try await store.jobs().filter { $0.state == .queued || $0.state == .running }.count
+                    message = active == 0 ? "Highlighter v\(HighlighterVersion.current) is online and idle."
+                                          : "Highlighter v\(HighlighterVersion.current) is online. Active or queued jobs: \(active)."
+                case .scan:
+                    Task { await ingestor.scan() }
+                    message = "Highlighter is checking its watched folders."
+                case .reel:
+                    let status = try await discord.status()
+                    guard let period = status.schedule.latestCompletedSession(at: Date()) else {
+                        throw PlatformError.invalid("There isn’t a finished session to build yet.")
+                    }
+                    let plan = try await DailyMontagePipeline.plan(period.request, in: store, instances: instances,
+                                                                   roster: discord.finalsRoster().lookupIDs)
+                    try await discord.authorizeSwiftBotControl(key: key, guildID: input.guildID, channelID: input.channelID, write: true)
+                    let job = try await store.enqueueMontage(plan)
+                    message = "Reel queued for \(period.day). Follow \(job.id.uuidString.prefix(8)) in Highlighter Activity."
+                }
+                return try privateJSON(SwiftBotControlResult(message: message))
+            } catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
+                throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
+            } catch PlatformError.invalid(let reason) {
+                throw Abort(.conflict, reason: reason)
+            }
+        }
+        bridge.get("replies") { req async throws -> Response in
+            let guild = req.query[String.self, at: "guildID"] ?? ""
+            let channel = req.query[String.self, at: "channelID"] ?? ""
+            do { return try await privateJSON(discord.swiftBotReplyTargets(key: req.headers.bearerAuthorization?.token,
+                                                                           guildID: guild, channelID: channel)) }
+            catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
+                throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
+            }
+        }
+        bridge.on(.PUT, "replies", body: .collect(maxSize: "32kb")) { req async throws -> HTTPStatus in
+            let scan = try req.content.decode(SwiftBotReplyScan.self)
+            do { try await discord.acceptSwiftBotScan(scan, key: req.headers.bearerAuthorization?.token) }
+            catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
+                throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
+            } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+            return .noContent
+        }
         publishing.get { req async throws -> Response in
             try requireManagementAccess(req)
             do {
@@ -1255,6 +1390,13 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             try requireManagementAccess(req)
             guard let delivery = req.parameters.get("delivery") else { throw Abort(.badRequest) }
             do { return try await discord.retry(delivery) }
+            catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        }
+        publishing.post("deliveries", ":delivery", "reactions") { req async throws -> DiscordDelivery in
+            try requireManagementAccess(req)
+            guard let delivery = req.parameters.get("delivery") else { throw Abort(.badRequest) }
+            do { return try await discord.refreshReactions(delivery) }
+            catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
             catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
         }
     }

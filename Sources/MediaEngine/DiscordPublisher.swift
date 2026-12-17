@@ -1,6 +1,8 @@
 import ClipEngine
+import CryptoKit
 import Darwin
 import Foundation
+import NaturalLanguage
 import SharedModels
 import StorageEngine
 import VideoEngine
@@ -16,6 +18,7 @@ struct DiscordReel: Sendable {
 }
 
 public actor DiscordPublisher {
+    public enum SwiftBotAccessError: Error { case invalidPairing }
     private enum SessionPlan {
         case waiting(String)
         case ready(DailyMontagePlan)
@@ -26,7 +29,28 @@ public actor DiscordPublisher {
         var enabledSince = Date.distantFuture
         var cadenceEnabledSince: [String: Date]?
         var acceptedFallbackMB: Int?
+        var swiftBot: SwiftBotPairing?
+        var swiftBotControls: Bool?
+        var playerLinks: SavedPlayerLinks?
     }
+    private struct SavedPlayerLinks: Codable {
+        let channelURL: String
+        var players: [String: SharedMember]
+    }
+    private struct SharedMember: Codable, Equatable, Sendable {
+        let member: DiscordPlayerMember
+        let avatarHash: String?
+        let replyID: UInt64
+    }
+    private struct SwiftBotPairing: Codable, Equatable {
+        let digest: Data
+        let webhookID: String
+        let guildID: String
+        let channelID: String
+        var channelURL: String { "https://discord.com/channels/\(guildID)/\(channelID)" }
+        var scope: String { "\(webhookID)/\(guildID)/\(channelID)" }
+    }
+    private static let swiftBotKeyPrefix = "hl_bot_"
 
     private let store: LibraryStore
     private let storage: URL
@@ -35,6 +59,7 @@ public actor DiscordPublisher {
     private let privateStorage: Bool
     private let transport: DiscordTransport
     private let instances: InstanceHub?
+    private let finalsLookup: ArenyzeMatches?
     private var cached: Preferences?
     private var waiting: [ReelCadence: String] = [:]
     private var nextPlanCheck: [ReelCadence: Date] = [:]
@@ -43,9 +68,11 @@ public actor DiscordPublisher {
     private var problem: String?
     private var lastCheckedAt: Date?
     private var preparingDelivery: String?
+    private var checkingReactions: Set<String> = []
+    private lazy var replyEmbedding = NLEmbedding.sentenceEmbedding(for: .english)
 
     public init(store: LibraryStore, storage: URL, webRoot: URL, sharedOutputs: ClipOutputs? = nil,
-                transport: DiscordTransport = .live, instances: InstanceHub? = nil) {
+                transport: DiscordTransport = .live, instances: InstanceHub? = nil, finalsLookup: ArenyzeMatches? = nil) {
         self.store = store
         self.storage = storage
         outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
@@ -55,6 +82,7 @@ public actor DiscordPublisher {
         privateStorage = storagePath != publicPath && !storagePath.hasPrefix(publicPath == "/" ? "/" : publicPath + "/")
         self.transport = transport
         self.instances = instances
+        self.finalsLookup = finalsLookup
     }
 
     public func status(now: Date = Date(), reelID: UUID? = nil) async throws -> DiscordStatus {
@@ -84,6 +112,7 @@ public actor DiscordPublisher {
         status.preparingDelivery = preparingDelivery
         status.effectiveUploadLimitMB = settings.acceptedFallbackMB
         status.managedByParent = child ? true : nil
+        if reelID == nil { status.latestPost = try await store.latestDiscordPost() }
         if !child {
             status.periods = ReelCadence.allCases.map { cadence in
                 let latest = settings.schedule.latestCompleted(cadence, at: now)
@@ -94,6 +123,438 @@ public actor DiscordPublisher {
             }
         }
         return status
+    }
+
+    public func refreshReactions(_ deliveryID: String, now: Date = Date()) async throws -> DiscordDelivery {
+        guard var delivery = try await store.discordDelivery(deliveryID), delivery.state == .posted,
+              let messageID = delivery.messageID else {
+            throw PlatformError.missing("Select a confirmed Discord post to read its reactions.")
+        }
+        guard let webhook = try endpoint(), webhook.destination == delivery.webhookID else {
+            throw PlatformError.invalid("Reconnect the webhook used for this post to refresh its reactions.")
+        }
+        if let saved = delivery.feedback, now.timeIntervalSince(saved.checkedAt) < 30 { return delivery }
+        guard checkingReactions.insert(deliveryID).inserted else { return delivery }
+        defer { checkingReactions.remove(deliveryID) }
+        let request = try webhook.reactionsRequest(messageID: messageID)
+        let (data, response): (Data, HTTPURLResponse)
+        do { (data, response) = try await transport.send(request, nil) }
+        catch {
+            try Task.checkCancellation()
+            throw PlatformError.invalid("Couldn’t reach Discord to check reactions. Try again shortly.")
+        }
+        let post = try webhook.confirmedReactions(data, response: response, messageID: messageID, now: now)
+        delivery.feedback = post.feedback
+        if delivery.messageURL == nil, let channel = post.channelID ?? webhook.thread,
+           let connection = try? await transport.send(webhook.connectionRequest, nil),
+           let verified = try? webhook.confirmedConnection(data: connection.0, response: connection.1),
+           let guild = verified.channelURL.flatMap({ URL(string: $0) })?.pathComponents.dropLast().last,
+           DiscordWebhook.snowflake(guild) {
+            delivery.messageURL = "https://discord.com/channels/\(guild)/\(channel)/\(messageID)"
+        }
+        try await store.updateDiscordDelivery(delivery)
+        return delivery
+    }
+
+    public func rotateSwiftBotKey() async throws -> String {
+        try await requirePublisher()
+        guard privateStorage, let webhook = try endpoint(), webhook.thread == nil else {
+            throw PlatformError.invalid("Connect a Discord text-channel webhook before pairing SwiftBot.")
+        }
+        let connection = try await checkWebhook(nil)
+        guard let channelURL = connection.channelURL, let url = URL(string: channelURL),
+              url.pathComponents.count == 4, try endpoint() == webhook else {
+            throw PlatformError.invalid("Check the webhook’s Discord channel and try again.")
+        }
+        let parts = url.pathComponents
+        let key = Self.swiftBotKeyPrefix + (UUID().uuidString + UUID().uuidString)
+            .replacingOccurrences(of: "-", with: "").lowercased()
+        var settings = try preferences()
+        let pairing = SwiftBotPairing(digest: Data(SHA256.hash(data: Data(key.utf8))), webhookID: webhook.destination,
+                                      guildID: parts[2], channelID: parts[3])
+        if settings.swiftBot?.scope != pairing.scope { settings.swiftBotControls = nil }
+        settings.swiftBot = pairing
+        try writePreferences(settings)
+        cached = settings
+        return key
+    }
+
+    public func revokeSwiftBotKey() throws {
+        var settings = try preferences()
+        guard settings.swiftBot != nil else { return }
+        settings.swiftBot = nil
+        settings.swiftBotControls = nil
+        try writePreferences(settings)
+        cached = settings
+    }
+
+    private func swiftBotPairing() throws -> SwiftBotPairing? {
+        guard let pairing = try preferences().swiftBot, try endpoint()?.destination == pairing.webhookID else { return nil }
+        return pairing
+    }
+
+    private func authorizeSwiftBot(key: String?, guildID: String, channelID: String) throws -> SwiftBotPairing {
+        guard let key, key.hasPrefix(Self.swiftBotKeyPrefix), key.utf8.count == Self.swiftBotKeyPrefix.count + 64,
+              let pairing = try swiftBotPairing(), pairing.guildID == guildID, pairing.channelID == channelID,
+              pairing.digest.count == SHA256.Digest.byteCount else { throw SwiftBotAccessError.invalidPairing }
+        let digest = SHA256.hash(data: Data(key.utf8))
+        guard zip(pairing.digest, digest).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0 else { throw SwiftBotAccessError.invalidPairing }
+        return pairing
+    }
+
+    public func setSwiftBotControls(_ enabled: Bool) throws {
+        guard try swiftBotPairing() != nil else {
+            throw PlatformError.invalid("Pair SwiftBot before enabling Discord commands.")
+        }
+        var settings = try preferences()
+        settings.swiftBotControls = enabled
+        try writePreferences(settings)
+        cached = settings
+    }
+
+    public func authorizeSwiftBotControl(key: String?, guildID: String, channelID: String, write: Bool) throws {
+        _ = try authorizeSwiftBot(key: key, guildID: guildID, channelID: channelID)
+        if write, try preferences().swiftBotControls != true {
+            throw PlatformError.invalid("Enable SwiftBot commands in Highlighter’s Publishing settings.")
+        }
+    }
+
+    private func replyPosts(_ pairing: SwiftBotPairing, now: Date) async throws -> [DiscordDelivery] {
+        try await store.recentDiscordPosts(webhookID: pairing.webhookID, since: now.addingTimeInterval(-14 * 86_400))
+    }
+
+    public func swiftBotReplyTargets(key: String?, guildID: String, channelID: String,
+                                     now: Date = Date()) async throws -> SwiftBotReplyTargets {
+        let pairing = try authorizeSwiftBot(key: key, guildID: guildID, channelID: channelID)
+        return try await .init(postIDs: replyPosts(pairing, now: now).compactMap(\.messageID))
+    }
+
+    public func acceptSwiftBotScan(_ scan: SwiftBotReplyScan, key: String?, now: Date = Date()) async throws {
+        let pairing = try authorizeSwiftBot(key: key, guildID: scan.guildID, channelID: scan.channelID)
+        let oldest = scan.oldestSeenID.flatMap(UInt64.init)
+        guard scan.postIDs.count <= 40, scan.replies.count <= 40,
+              scan.oldestSeenID == nil || scan.oldestSeenID.map(DiscordWebhook.snowflake) == true && oldest != nil else {
+            throw PlatformError.invalid("Send at most 40 confirmed posts and replies in a SwiftBot scan.")
+        }
+        let current = try await Set(replyPosts(pairing, now: now).compactMap(\.messageID))
+        let scanned = Set(scan.postIDs)
+        guard scanned.isSubset(of: current), try swiftBotPairing() == pairing else {
+            throw PlatformError.invalid("Refresh the SwiftBot post list and try again.")
+        }
+        var seen = Set<String>()
+        let replies = try scan.replies.compactMap { reply -> SwiftBotReply? in
+            guard DiscordWebhook.snowflake(reply.id), let id = UInt64(reply.id), let postID = UInt64(reply.postID),
+                  id > postID, oldest.map({ id >= $0 }) ?? true, scanned.contains(reply.postID), seen.insert(reply.id).inserted else {
+                throw PlatformError.invalid("A SwiftBot reply must point to a confirmed post in this scan.")
+            }
+            if reply.relation == .nearby, (id >> 22) - (postID >> 22) > 180_000 {
+                throw PlatformError.invalid("A nearby Discord message must be within three minutes of its post.")
+            }
+            guard let cleaned = try? MontageComment(time: 0, author: reply.author, text: reply.text, reactions: reply.reactions).sanitized(),
+                  let text = cleaned.text else { return nil }
+            let username = reply.username.flatMap { value in
+                value.range(of: #"^[a-z0-9_.]{2,32}$"#, options: .regularExpression) == nil ? nil : value
+            }
+            let userID = reply.userID.flatMap { DiscordWebhook.snowflake($0) ? $0 : nil }
+            let avatar = reply.avatarHash.flatMap { value in
+                value.range(of: #"^(a_)?[a-f0-9]{32}$"#, options: .regularExpression) == nil ? nil : value
+            }
+            return SwiftBotReply(id: reply.id, postID: reply.postID, text: text, author: cleaned.author,
+                                 reactions: cleaned.reactions ?? [], relation: reply.relation ?? .direct, username: username,
+                                 userID: userID, avatarHash: userID == nil ? nil : avatar)
+        }
+        try await store.recordSwiftBotScan(scope: pairing.scope, currentPostIDs: current, scannedPostIDs: scanned,
+                                          oldestSeenID: oldest, unreadable: scan.unreadableReplies == true, replies: replies, now: now)
+        if try swiftBotPairing() == pairing {
+            var settings = try preferences()
+            if var linked = settings.playerLinks, linked.channelURL == pairing.channelURL {
+                let members = Self.sharedMembers(replies)
+                let refreshed = linked.players.mapValues { saved in
+                    members[saved.member.id].flatMap { $0.replyID > saved.replyID ? $0 : nil } ?? saved
+                }
+                if refreshed != linked.players {
+                    linked.players = refreshed
+                    settings.playerLinks = linked
+                    try writePreferences(settings)
+                    cached = settings
+                }
+            }
+        }
+    }
+
+    private static func sharedMembers(_ replies: [SwiftBotReply]) -> [String: SharedMember] {
+        Dictionary(replies.compactMap { reply -> (String, SharedMember)? in
+            guard let id = reply.userID, let sent = UInt64(reply.id),
+                  let name = reply.author ?? reply.username else { return nil }
+            return (id, .init(member: .init(id: id, displayName: name, username: reply.username),
+                              avatarHash: reply.avatarHash, replyID: sent))
+        }, uniquingKeysWith: { $0.replyID >= $1.replyID ? $0 : $1 })
+    }
+
+    public func playerLinks() async throws -> DiscordPlayerLinks {
+        let verified = await verifiedPlayer()
+        let automatic = verified.map { DiscordPlayerLinks.Link(embarkID: $0.id, member: $0.profile.member) }
+        let roster = try finalsRoster().lookupIDs
+        guard let pairing = try swiftBotPairing() else { return .init(paired: false, players: roster, automatic: automatic) }
+        let inbox = try await store.swiftBotInbox(scope: pairing.scope)
+        guard try swiftBotPairing() == pairing else { return .init(paired: false, players: roster, automatic: automatic) }
+        let links = try preferences().playerLinks
+        let current = links?.channelURL == pairing.channelURL ? links?.players ?? [:] : [:]
+        let saved = roster.compactMap { id -> DiscordPlayerLinks.Link? in
+            guard id.caseInsensitiveCompare(verified?.id ?? "") != .orderedSame,
+                  let profile = current[id.lowercased()], profile.member.id != verified?.profile.member.id else { return nil }
+            return DiscordPlayerLinks.Link(embarkID: id, member: profile.member)
+        }
+        let members = Self.sharedMembers(inbox?.replies ?? []).values.map(\.member)
+            .filter { $0.id != verified?.profile.member.id }
+            .sorted { ($0.displayName.lowercased(), $0.id) < ($1.displayName.lowercased(), $1.id) }
+        return .init(paired: true, players: roster.filter { $0.caseInsensitiveCompare(verified?.id ?? "") != .orderedSame },
+                     members: members, links: saved, automatic: automatic)
+    }
+
+    public func updatePlayerLink(embarkID: String, memberID: String?) async throws -> DiscordPlayerLinks {
+        let id = embarkID.lowercased()
+        let pairing = try swiftBotPairing()
+        var member: SharedMember?
+        if let memberID {
+            let verified = await verifiedPlayer()
+            guard verified?.id.lowercased() != id, verified?.profile.member.id != memberID else {
+                throw PlatformError.invalid("The connected finals.id account already links this Discord profile.")
+            }
+            guard let pairing, DiscordWebhook.snowflake(memberID) else {
+                throw PlatformError.invalid("Choose a profile shared by SwiftBot in the paired channel.")
+            }
+            let inbox = try await store.swiftBotInbox(scope: pairing.scope)
+            member = Self.sharedMembers(inbox?.replies ?? [])[memberID]
+            guard member != nil, try swiftBotPairing() == pairing else {
+                throw PlatformError.invalid("That Discord profile is unavailable. Refresh the list and choose again.")
+            }
+        }
+        guard privateStorage, try finalsRoster().lookupIDs.contains(where: { $0.lowercased() == id }) else {
+            throw PlatformError.invalid("Choose a full Embark ID from your saved players.")
+        }
+        var settings = try preferences()
+        if let member, let pairing {
+            var links = settings.playerLinks.flatMap { $0.channelURL == pairing.channelURL ? $0 : nil }
+                ?? SavedPlayerLinks(channelURL: pairing.channelURL, players: [:])
+            guard !links.players.contains(where: { $0.key != id && $0.value.member.id == member.member.id }) else {
+                throw PlatformError.invalid("This Discord profile is already linked to another saved player.")
+            }
+            links.players[id] = member
+            settings.playerLinks = links
+        } else {
+            settings.playerLinks?.players[id] = nil
+        }
+        try writePreferences(settings)
+        cached = settings
+        return try await playerLinks()
+    }
+
+    private func verifiedPlayer() async -> (id: String, profile: SharedMember)? {
+        guard let account = try? await finalsLookup?.accountIdentity(), let userID = account.discordUserID,
+              DiscordWebhook.snowflake(userID) else { return nil }
+        let username = account.discordUsername.flatMap { value in
+            value.range(of: #"^[a-z0-9_.]{2,32}$"#, options: .regularExpression) == nil ? nil : value
+        }
+        let supplied = account.discordAvatar ?? ""
+        let url = URL(string: supplied)
+        let cdnHash: String?
+        if let url, url.scheme == "https", url.host == "cdn.discordapp.com",
+           url.pathComponents.dropLast() == ["/", "avatars", userID] {
+            cdnHash = url.deletingPathExtension().lastPathComponent
+        } else {
+            cdnHash = supplied
+        }
+        let display = username ?? String(account.embarkID.prefix(while: { $0 != "#" }))
+        return (account.embarkID, .init(member: .init(id: userID, displayName: display, username: username),
+                                        avatarHash: cdnHash, replyID: 0))
+    }
+
+    public func cardsWithPlayerProfiles(_ input: [MontagePlayerCard?]) async throws -> [MontagePlayerCard?] {
+        let cards = input.map { card in
+            var card = card
+            card?.discord = nil
+            return card
+        }
+        guard cards.contains(where: { $0 != nil }) else { return cards }
+        let verified = await verifiedPlayer()
+        let pairing = try swiftBotPairing()
+        let saved = try preferences().playerLinks
+        var links = saved?.channelURL == pairing?.channelURL ? saved?.players ?? [:] : [:]
+        if let verified {
+            links = links.filter { $0.value.member.id != verified.profile.member.id }
+            links[verified.id.lowercased()] = verified.profile
+        }
+        guard !links.isEmpty else { return cards }
+        let roster = WatchRoster.lookupIDs(try finalsRoster().lookupIDs + [verified?.id].compactMap { $0 })
+        let byHandle = Dictionary(grouping: roster, by: { WatchRoster.handle($0) ?? "" })
+        let ids = cards.map { card -> String? in
+            guard let card else { return nil }
+            if let explicit = card.embarkID ?? card.matchRank?.embarkID ?? card.rank?.embarkID {
+                return WatchRoster.lookupIDs([explicit]).first
+            }
+            guard let handle = WatchRoster.handle(card.name), let matching = byHandle[handle],
+                  matching.count == 1 else { return nil }
+            return matching.first
+        }
+        var seen = Set<String>()
+        let matched = ids.compactMap { $0?.lowercased() }.filter { links[$0] != nil && seen.insert($0).inserted }
+        let transport = self.transport
+        let profiles = await withTaskGroup(of: (String, MontagePlayerCard.DiscordProfile).self) { group in
+            for id in matched.prefix(16) {
+                guard let shared = links[id] else { continue }
+                group.addTask {
+                    let avatar = await Self.discordAvatar(userID: shared.member.id, hash: shared.avatarHash, transport: transport)
+                    return (id, .init(displayName: shared.member.displayName, username: shared.member.username, avatarPNG: avatar))
+                }
+            }
+            var result: [String: MontagePlayerCard.DiscordProfile] = [:]
+            for await (id, profile) in group { result[id] = profile }
+            return result
+        }
+        try Task.checkCancellation()
+        let automaticID = verified?.id.lowercased()
+        let currentAccount = automaticID.map { profiles[$0] != nil } == true ? await verifiedPlayer() : nil
+        let current = try preferences().playerLinks
+        let samePairing = try swiftBotPairing() == pairing && current?.channelURL == pairing?.channelURL
+        return zip(cards, ids).map { card, id in
+            guard var card, let id, let profile = profiles[id.lowercased()] else { return card }
+            let key = id.lowercased()
+            if key == automaticID {
+                guard currentAccount?.id.lowercased() == key, currentAccount?.profile == links[key] else { return card }
+            } else {
+                guard samePairing, current?.players[key] == links[key] else { return card }
+            }
+            card.embarkID = id
+            card.discord = profile
+            return card
+        }
+    }
+
+    public func swiftBotReview(reelID: UUID? = nil, now: Date = Date()) async throws -> SwiftBotReplyReview {
+        let plan: DailyMontagePlan?
+        if let reelID { plan = try await store.montage(reelID)?.plan } else { plan = nil }
+        return try await swiftBotReview(for: plan, now: now)
+    }
+
+    private func swiftBotReview(for plan: DailyMontagePlan?, now: Date) async throws -> SwiftBotReplyReview {
+        guard let pairing = try swiftBotPairing() else { return .init() }
+        let snapshot = try await store.swiftBotInbox(scope: pairing.scope)
+        let posts = try await replyPosts(pairing, now: now)
+        let replies = (snapshot?.replies ?? []).compactMap { reply -> SwiftBotReplyReview.Entry? in
+            guard let post = posts.first(where: { $0.messageID == reply.postID }) else { return nil }
+            let suggestion: (index: Int, evidence: SwiftBotReplyReview.Entry.Evidence)?
+            if let plan {
+                guard post.day >= plan.request.day, post.day <= (plan.request.throughDay ?? plan.request.day) else { return nil }
+                suggestion = suggestPlay(for: reply, post: post, plan: plan)
+            } else { suggestion = nil }
+            return .init(reply: reply, day: post.day, reelID: post.reelID, title: post.title,
+                         sourceURL: pairing.channelURL + "/" + reply.id, suggestedClip: suggestion?.index, evidence: suggestion?.evidence)
+        }
+        return .init(channelURL: pairing.channelURL, checkedAt: snapshot?.checkedAt,
+                     unreadableReplies: snapshot?.unreadableReplies == true, replies: replies,
+                     controlsEnabled: try preferences().swiftBotControls == true)
+    }
+
+    public func attachWeeklyCommentary(to plan: DailyMontagePlan, now: Date = Date()) async throws -> DailyMontagePlan {
+        guard plan.request.cadence == .weekly || plan.request.isCalendarWeek,
+              plan.request.cueOverlays != false, plan.presentation != .fullFrame else { return plan }
+        let inbox = try await swiftBotReview(for: plan, now: now)
+        let candidates = inbox.replies.filter { entry in
+            switch entry.evidence {
+            case .sourceHighlight, .matchingDetails: return true
+            case .similarDescription: return entry.reply.relation != .nearby
+            case nil: return false
+            }
+        }.sorted {
+            func rank(_ entry: SwiftBotReplyReview.Entry) -> (Int, Int, Date) {
+                let source = entry.evidence == .sourceHighlight ? 3 : entry.reply.relation == .nearby ? 1 : 2
+                return (source, entry.reply.reactions.reduce(0) { $0 + $1.count }, entry.reply.sentAt ?? .distantPast)
+            }
+            return rank($0) > rank($1)
+        }
+        var revised = plan
+        var added = 0
+        for entry in candidates {
+            try Task.checkCancellation()
+            guard added < 3 else { break }
+            guard let index = entry.suggestedClip, revised.clips.indices.contains(index) else { continue }
+            let clip = revised.clips[index]
+            guard clip.comments?.isEmpty != false, clip.cameraCut != true, clip.alternateAngle != true, clip.duration >= 2.5 else { continue }
+            let displayOffset = min(1, clip.duration * 0.2)
+            let time = clip.streak?.sourceTime(at: displayOffset, from: clip.start) ?? clip.start + displayOffset
+            let credited = entry.reply.author != nil || entry.reply.username != nil
+            let comment = await swiftBotComment(entry.reply, time: time, credited: credited, automatic: true)
+            revised = try revised.addingComment(.init(clipIndex: index, comment: comment))
+            added += 1
+        }
+        return revised
+    }
+
+    public func approvedDiscordComment(_ id: String, for reelID: UUID, draft: MontageComment) async throws -> MontageComment {
+        let inbox = try await swiftBotReview(reelID: reelID)
+        guard let reply = inbox.replies.first(where: { $0.reply.id == id })?.reply, reply.text == draft.text,
+              reply.reactions == (draft.reactions ?? []) else {
+            throw PlatformError.invalid("This Discord reply changed. Refresh the reply list before approving it.")
+        }
+        return await swiftBotComment(reply, time: draft.time, credited: draft.author != nil)
+    }
+
+    private func swiftBotComment(_ reply: SwiftBotReply, time: Double, credited: Bool, automatic: Bool? = nil) async -> MontageComment {
+        let avatar = credited ? await Self.discordAvatar(userID: reply.userID, hash: reply.avatarHash, transport: transport) : nil
+        return .init(time: time, author: credited ? reply.author : nil, text: reply.text, reactions: reply.reactions,
+                     discord: .init(username: credited ? reply.username : nil, avatarPNG: avatar), automatic: automatic)
+    }
+
+    private static func discordAvatar(userID: String?, hash: String?, transport: DiscordTransport) async -> Data? {
+        guard let userID, DiscordWebhook.snowflake(userID),
+              let hash, hash.range(of: #"^(a_)?[a-f0-9]{32}$"#, options: .regularExpression) != nil,
+              let url = URL(string: "https://cdn.discordapp.com/avatars/\(userID)/\(hash).png?size=64") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 5
+        guard let result = try? await transport.send(request, nil), result.1.statusCode == 200,
+              result.0.count <= 32_768, result.0.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { return nil }
+        return result.0
+    }
+
+    private func suggestPlay(for reply: SwiftBotReply, post: DiscordDelivery,
+                             plan: DailyMontagePlan) -> (index: Int, evidence: SwiftBotReplyReview.Entry.Evidence)? {
+        let linked = plan.clips.indices.filter { plan.clips[$0].sourceReelID == post.reelID }
+        if reply.relation != .nearby, linked.count == 1, let index = linked.first { return (index, .sourceHighlight) }
+        let noise: Set<String> = ["nice", "great", "good", "lol", "lmao", "this", "that", "there", "they", "team",
+                                  "with", "from", "clip", "reel", "your", "were", "have", "look", "what", "about", "just"]
+        func terms(_ text: String) -> Set<String> {
+            Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+                .filter { $0.count >= 3 }).subtracting(noise)
+        }
+        let words = terms(reply.text)
+        guard words.count >= 2 else { return nil }
+        let date = DateFormatter()
+        date.calendar = Calendar(identifier: .gregorian)
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.timeZone = TimeZone(identifier: plan.request.timeZone)
+        date.dateFormat = "yyyy-MM-dd"
+        let sameDay = plan.clips.indices.filter { index in
+            plan.clips[index].capturedAt.map { date.string(from: $0) == post.day } ?? false
+        }
+        let candidates = linked.isEmpty ? (sameDay.isEmpty ? Array(plan.clips.indices) : sameDay) : linked
+        let ranked = candidates.prefix(40).compactMap { index -> (index: Int, words: Int, distance: Double)? in
+            let clip = plan.clips[index]
+            let description = [clip.caption?.story?.title, clip.caption?.player, clip.arena?.map,
+                               clip.arena?.mode, clip.playerCard?.loadout?.weapon, clip.recordingTitle]
+                .compactMap { $0 }.joined(separator: " ")
+            let overlap = terms(description).intersection(words).count
+            guard overlap > 0 else { return nil }
+            let distance = replyEmbedding?.distance(between: reply.text, and: description) ?? 2
+            return (index, overlap, distance.isFinite ? distance : 2)
+        }.sorted { ($0.words, -$0.distance) > ($1.words, -$1.distance) }
+        guard let best = ranked.first else { return nil }
+        let runner = ranked.dropFirst().first
+        if best.words >= 2, best.words > (runner?.words ?? 0) { return (best.index, .matchingDetails) }
+        if words.count >= 3, best.distance <= 0.36, (runner?.distance ?? 2) - best.distance >= 0.09 {
+            return (best.index, .similarDescription)
+        }
+        return nil
     }
 
     public func update(_ change: DiscordSettingsUpdate, now: Date = Date()) async throws -> DiscordStatus {
@@ -115,6 +576,10 @@ public actor DiscordPublisher {
         }
         guard !schedule.enabled || settings.webhook != nil else {
             throw PlatformError.invalid("Connect a Discord webhook before enabling automatic posts.")
+        }
+        if previousWebhook != settings.webhook {
+            settings.swiftBot = nil
+            settings.swiftBotControls = nil
         }
         if previousWebhook != settings.webhook || schedule.configuredUploadLimitMB != settings.schedule.configuredUploadLimitMB {
             settings.acceptedFallbackMB = nil
@@ -152,6 +617,11 @@ public actor DiscordPublisher {
         let club = clubURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         settings.schedule.clubURL = club?.isEmpty == false ? club : nil
         _ = try settings.schedule.validated()
+        let ids = Set(WatchRoster.lookupIDs(settings.schedule.players).map { $0.lowercased() })
+        if var links = settings.playerLinks {
+            links.players = links.players.filter { ids.contains($0.key) }
+            settings.playerLinks = links
+        }
         try save(settings)
         return try finalsRoster()
     }
@@ -435,24 +905,27 @@ public actor DiscordPublisher {
             let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
             let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact,
                                                                   destination: destination, maxBytes: budget)
-            let poster: URL?
-            if reel.kind == .daily {
-                poster = await outputs.prepareMontagePoster(jobID: pending.reelID, source: source,
-                                                          duration: reel.artifact.duration, opening: reel.opening)
-            } else if let saved = outputs.poster(jobID: pending.reelID, montage: false) {
-                poster = saved
-            } else {
-                try? await VideoProcessor().reelCover(url: source, duration: reel.artifact.duration,
-                                                      opening: reel.opening, destination: coverFile)
-                poster = coverFile
+            var cover: Data?
+            if settings.schedule.includeCoverImage == true {
+                let poster: URL?
+                if reel.kind == .daily {
+                    poster = await outputs.prepareMontagePoster(jobID: pending.reelID, source: source,
+                                                              duration: reel.artifact.duration, opening: reel.opening)
+                } else if let saved = outputs.poster(jobID: pending.reelID, montage: false) {
+                    poster = saved
+                } else {
+                    try? await VideoProcessor().reelCover(url: source, duration: reel.artifact.duration,
+                                                          opening: reel.opening, destination: coverFile)
+                    poster = coverFile
+                }
+                cover = poster.flatMap { try? Data(contentsOf: $0) }
             }
-            let cover = poster.flatMap { try? Data(contentsOf: $0) }
             try Task.checkCancellation()
             let current = try preferences()
             guard let webhook = try endpoint(), webhook.destination == pending.webhookID,
                   canSend(pending, schedule: current.schedule), current.schedule.configuredUploadLimitMB == configuredLimit else { return }
             request = try DiscordPost.makeRequest(webhook: webhook, source: attachment, reel: reel, maxBytes: budget,
-                                                  multipart: multipart, cover: cover)
+                                                  multipart: multipart, cover: current.schedule.includeCoverImage == true ? cover : nil)
             attachmentBytes = try attachment.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             attachmentCompressed = attachment != source
         } catch {

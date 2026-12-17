@@ -128,19 +128,17 @@ public struct PhoneAccess: Sendable {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Sign in · Highlighter</title>
         <link rel="icon" type="image/png" href="/brand/icon.png">
-        <style>
-        :root {font:16px system-ui;color-scheme:dark;background:#111114;color:#f5f4f0}
-        body {margin:0;padding:0 24px;min-height:100svh;display:grid;place-items:center}
-        main {width:min(100%,360px)} h1 {margin-bottom:.4em} h1 img {display:block;width:220px;height:auto}
-        p {line-height:1.5;color:#b8b7c0}
-        form,label {display:grid;gap:10px} form {margin-top:24px}
-        input,button {box-sizing:border-box;width:100%;border:1px solid #53535d;border-radius:6px;padding:12px;font:inherit}
-        button {background:#d21f3c;color:white;border-color:transparent;font-weight:650;cursor:pointer}
-        [role=alert] {color:#ffb2be}
-        </style>
+        <script src="/auth/appearance.js"></script>
+        <link rel="stylesheet" href="/auth/afterimage.css">
+        <link rel="stylesheet" href="/auth/sign-in.css">
         </head>
-        <body><main>
-        <h1><img src="/brand/wordmark.png" alt="Highlighter"></h1>
+        <body><main class="auth-layout">
+        <figure class="auth-art" aria-hidden="true">
+        <div class="auth-frame"><img src="/embark/arenas/skyway-stadium.jpg" alt=""></div>
+        <figcaption>Skyway Stadium <span>Embark Studios</span></figcaption>
+        </figure>
+        <div class="auth-content">
+        <h1><img class="auth-logo" src="/brand/wordmark.png" alt="Highlighter"><span class="auth-afterimage-heading">Sign in</span></h1>
         \(passkeys ? """
         <p id="passkey-hint">Sign in with your saved passkey.</p>
         <button type="button" id="use-passkey">Sign in with a passkey</button>
@@ -160,7 +158,15 @@ public struct PhoneAccess: Sendable {
         </form>
         """ : "")
         \(passkeys && accessCode ? "</details>" : "")
-        </main></body>
+        <footer class="auth-appearance">
+        <button class="auth-theme" type="button" data-appearance-toggle>
+        <span class="auth-theme-afterimage">Try Afterimage theme</span><span class="auth-theme-classic">Switch to Classic theme</span>
+        </button>
+        <label class="auth-color">Color scheme
+          <select data-color-preference-control><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+        </label>
+        </footer>
+        </div></main></body>
         </html>
         """))
     }

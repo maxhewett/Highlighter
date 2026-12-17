@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CalendarDays, Clapperboard, LoaderCircle, Play, RefreshCw, Search, Shield } from 'lucide-react';
-import { duration, request, thumbURL } from './api';
+import { ArrowRight, CalendarDays, Clapperboard, LoaderCircle, Play, RefreshCw, Search } from 'lucide-react';
+import { duration, loadoutLabel, request, thumbURL } from './api';
+import type { DetectedLoadout } from './api';
 import { arenaImage } from './arenaImages';
+import { EmbarkCredit, LoadoutStrip, PlayerRankMark } from './LoadoutStrip';
 
 type GamePerspective = {
   recordingID: string;
@@ -19,7 +21,7 @@ type Game = {
   endedAt: string;
   maps: string[];
   mode?: string;
-  players: {embarkID: string; rank?: {score: number; league?: string; capturedAt?: string}}[];
+  players: {embarkID: string; rank?: {score: number; league?: string; capturedAt?: string}; loadouts?: DetectedLoadout[]}[];
   perspectives: GamePerspective[];
 };
 type GameLibrary = {games: Game[]; warnings: string[]; lookupAvailable: boolean};
@@ -70,9 +72,12 @@ function GameCard({game}: {game: Game}) {
         {game.players.map(player => <li key={player.embarkID}
           title={player.rank ? [player.rank.league, player.rank.score.toLocaleString() + ' RS',
             player.rank.capturedAt && 'Snapshot ' + matchTime.format(new Date(player.rank.capturedAt))].filter(Boolean).join(' · ') : undefined}>
-          {player.rank && <Shield size={13} aria-hidden="true"/>}
-          <span>{player.embarkID.split('#')[0]}</span>
-          {player.rank && <small>{player.rank.league ?? player.rank.score.toLocaleString() + ' RS'}</small>}
+          <span className="game-player-identity">
+            {player.rank && <PlayerRankMark league={player.rank.league}/>}
+            <strong>{player.embarkID.split('#')[0]}</strong>
+            {player.rank && <small>{player.rank.league ?? player.rank.score.toLocaleString() + ' RS'}</small>}
+          </span>
+          {player.loadouts && <LoadoutStrip loadouts={player.loadouts}/>}
         </li>)}
       </ul>
       <div className="game-card-actions">
@@ -118,10 +123,11 @@ export function GamesLibrary() {
 
   const filter = query.trim().toLowerCase();
   const games = (library?.games ?? []).filter(game => !filter ||
-    [...game.maps, game.mode, ...game.players.map(player => player.embarkID)].join(' ').toLowerCase().includes(filter));
+    [...game.maps, game.mode, ...game.players.flatMap(player => [player.embarkID, ...(player.loadouts ?? []).map(loadoutLabel)])]
+      .join(' ').toLowerCase().includes(filter));
   return <section className="games-library" aria-label="Games">
     <div className="library-toolbar games-toolbar">
-      <label className="search"><Search size={18}/><input type="search" placeholder="Search games, maps or players"
+      <label className="search"><Search size={18}/><input type="search" placeholder="Search maps, players or loadouts"
         aria-label="Search games" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => setGeneration(n => n + 1)}>
         <RefreshCw size={16} className={busy ? 'spin' : undefined}/> Refresh games
@@ -143,7 +149,8 @@ export function GamesLibrary() {
         onClick={() => setBefore((before ?? Date.now() / 1000) - 14 * 86_400)}>Older games</button>
       <span className="game-credits">
         <a href="https://finals.id/" target="_blank" rel="noreferrer">Match data by finals.id</a>
-        <a href="https://www.reachthefinals.com/roadmap" target="_blank" rel="noreferrer">Arena art by Embark Studios</a>
+        <EmbarkCredit/>
+        <a href="https://www.thefinals.wiki/wiki/Weapons" target="_blank" rel="noreferrer">Weapon reference</a>
       </span>
     </div>
   </section>;

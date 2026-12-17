@@ -224,6 +224,7 @@ public struct Recording: Codable, Sendable, Identifiable, Equatable {
     public var usesCustomTitle: Bool?
     public var linkedGameMode: String?
     public var rankedPlayers: [RankedPlayerSnapshot]?
+    public var loadoutSightings: [LoadoutSighting]?
     public var highlightProcessingSkipped: Bool?
     public var gameMode: String? { linkedGameMode ?? detectedGameMode }
     public var hasCustomTitle: Bool { usesCustomTitle == true || title != (filename as NSString).deletingPathExtension }
@@ -273,7 +274,7 @@ public struct LibrarySnapshot: Codable, Sendable {
     public init(recordings: [Recording], jobs: [PersistentJob], folders: [WatchedFolder], scanErrors: [String] = []) { self.recordings = recordings; self.jobs = jobs; self.folders = folders; self.scanErrors = scanErrors }
 }
 public enum HighlighterVersion {
-    public static let current = "1.0.19"
+    public static let current = "1.0.20"
 }
 
 public struct ServerStatus: Codable, Sendable {

@@ -46,7 +46,8 @@ import ServerCore
         let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
             environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
         let instances = InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup)
-        let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs, instances: instances)
+        let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs,
+                                       instances: instances, finalsLookup: finalsLookup)
         let ingestor = FolderIngestor(store: store, configuration: c)
         let validateSource: @Sendable (Recording) async throws -> URL = {
             try await MediaPaths.authorized($0, folders: store.watchedFolders(configured: c.watchedFolders))
@@ -70,13 +71,13 @@ import ServerCore
                                           posters: storage.appendingPathComponent("reel-posters"),
                                           previews: storage.appendingPathComponent("reel-scan-previews"), theme: theme,
                                           finalsLookup: finalsLookup, finalsRoster: { try await discord.finalsRoster() },
-                                          video: video, validateSource: validateSource)
+                                          discord: discord, video: video, validateSource: validateSource)
         var localOrigin = URLComponents()
         localOrigin.scheme = "http"
         localOrigin.host = c.host == "::1" ? "[::1]" : c.host
         localOrigin.port = c.port
         let montages = DailyMontagePipeline(store: store, outputs: outputs, theme: theme, instances: instances,
-                                            localOrigin: localOrigin.url, validateSource: validateSource)
+                                            discord: discord, localOrigin: localOrigin.url, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
             do {
                 switch job.type {

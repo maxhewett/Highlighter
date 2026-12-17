@@ -48,7 +48,20 @@ public actor ArenyzeMatches {
     }
 
     private struct FinalsAccount: Decodable {
+        struct Discord: Decodable {
+            let id: String
+            let username: String?
+            let avatar: String?
+        }
         let username: String?
+        let discord: Discord?
+    }
+
+    struct AccountIdentity: Sendable {
+        let embarkID: String
+        let discordUserID: String?
+        let discordUsername: String?
+        let discordAvatar: String?
     }
 
     private struct FinalsCard: Decodable {
@@ -94,7 +107,7 @@ public actor ArenyzeMatches {
     private let clock = ContinuousClock()
     private var cache: [HistoryKey: Cached] = [:]
     private var profiles: [String: (storedAt: ContinuousClock.Instant, player: RankedPlayerLookup)] = [:]
-    private var account: (storedAt: ContinuousClock.Instant, username: String?)?
+    private var account: (storedAt: ContinuousClock.Instant, identity: AccountIdentity?)?
     private var loading = false
     private var nextAllowed: ContinuousClock.Instant?
 
@@ -347,15 +360,22 @@ public actor ArenyzeMatches {
     }
 
     public func accountUsername() async throws -> String? {
+        try await accountIdentity()?.embarkID
+    }
+
+    func accountIdentity() async throws -> AccountIdentity? {
         guard service == .finalsID else { throw LookupError.unavailable }
-        if let account, clock.now - account.storedAt < .seconds(90) { return account.username }
+        if let account, clock.now - account.storedAt < .seconds(90) { return account.identity }
         guard !loading else { throw LookupError.busy }
         if let nextAllowed, clock.now < nextAllowed { throw LookupError.quota }
         loading = true
         defer { loading = false }
         let data = try await fetchPath("/v1/me")
-        let username = try JSONDecoder().decode(FinalsAccount.self, from: data).username
-        let valid = username.flatMap { try? MatchSnapshot.validatedEmbarkID($0) }
+        let result = try JSONDecoder().decode(FinalsAccount.self, from: data)
+        let valid = result.username.flatMap { try? MatchSnapshot.validatedEmbarkID($0) }.map {
+            AccountIdentity(embarkID: $0, discordUserID: result.discord?.id, discordUsername: result.discord?.username,
+                            discordAvatar: result.discord?.avatar)
+        }
         account = (clock.now, valid)
         return valid
     }

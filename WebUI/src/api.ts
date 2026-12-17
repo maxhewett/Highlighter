@@ -1,7 +1,9 @@
 // Mirrors SharedModels. Dates are ISO-8601 strings on the wire.
 export type RecordingState = 'queued'|'processing'|'ready'|'failed';
 export interface Metadata { duration:number; width:number; height:number; frameRate:number; codec:string; bitrate:number; audioTracks:number; playbackCompatible:boolean }
-export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; detectedEliminations?:number; usesCustomTitle?:boolean; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean }
+export interface DetectedLoadout { build: 'Light' | 'Medium' | 'Heavy'; weapon?:string }
+export interface LoadoutSighting { time:number; player:string; perspective:HUDCue['perspective']; loadout:DetectedLoadout }
+export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; detectedEliminations?:number; usesCustomTitle?:boolean; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean; loadoutSightings?:LoadoutSighting[] }
 export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
 export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
@@ -48,6 +50,12 @@ export interface RecordingMatchSpan {
 }
 export type FinalsContextState = 'needsPlayer'|'needsKey'|'profileOnly'|'ambiguousMatch'|'matched'|'unavailable';
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
+export interface DiscordPlayerMember { id:string; displayName:string; username?:string }
+export interface DiscordPlayerLinks {
+  paired:boolean; players:string[]; members:DiscordPlayerMember[];
+  links:{embarkID:string; member:DiscordPlayerMember}[];
+  automatic?:{embarkID:string; member:DiscordPlayerMember};
+}
 export type MatchSource = 'manual' | 'arenyze' | 'finalsID';
 export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string; source?:MatchSource }
 export interface FolderScanStatus {
@@ -84,6 +92,7 @@ export interface ReelMatchRank { embarkID:string; scoreAtStart?:number; delta?:n
 export const signedRankScore = (score: number) => `${score > 0 ? '+' : ''}${score.toLocaleString('en-NZ')} RS`;
 export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cashGain'> & {
  timestamp:number; rankedPlayer?:RankedPlayerSnapshot; play?:ReelPlayStats; story?:{title:string};
+ loadout?:DetectedLoadout;
  matchRank?:ReelMatchRank; lowHealth?:{current:number; maximum:number};
  rankedElimination?:{opponent:string; playerScore:number; opponentScore:number};
  cashoutSequence?:{projectionStart:number; contest:ScanRange; teamStealCall?:number};
@@ -142,6 +151,13 @@ export interface HUDImage { jpeg:string; width:number; height:number }
 export type HUDLine = Omit<HUDRegion, 'id'> & {text:string; confidence:number};
 export interface HUDInspection { time:number; frame:HUDImage; crop?:HUDImage; lines:HUDLine[] }
 export const gameMode = (recording: Recording) => recording.linkedGameMode ?? recording.detectedGameMode;
+export const loadoutLabel = (value: DetectedLoadout) => [value.build, value.weapon].filter(Boolean).join(' · ');
+export function recordingLoadouts(recording: Recording) {
+  const values = (recording.loadoutSightings ?? []).filter(item => item.perspective === 'firstPerson').map(item => item.loadout);
+  const armed = new Set(values.filter(item => item.weapon).map(item => item.build));
+  const distinct = new Map(values.filter(item => item.weapon || !armed.has(item.build)).map(item => [loadoutLabel(item), item]));
+  return Array.from(distinct.values()).sort((a, b) => loadoutLabel(a).localeCompare(loadoutLabel(b)));
+}
 export function customRecordingTitle(recording: Recording) {
  return recording.usesCustomTitle || recording.title !== recording.filename.replace(/\.[^.]+$/, '') ? recording.title : undefined;
 }
@@ -178,6 +194,13 @@ export interface DailyMontageRequest {
  includeChildren?: boolean;
  cadence?: ReelCadence;
 }
+export interface MontageComment {
+ time:number; author?:string; text?:string; reactions?:{symbol:string; count:number}[]; automatic?:boolean;
+}
+export interface MontagePlayerCard {
+  name:string; embarkID?:string; rank?:RankedPlayerSnapshot; matchRank?:ReelMatchRank; loadout?:DetectedLoadout;
+  discord?:{displayName:string; username?:string; avatarPNG?:string};
+}
 export interface MontageReport {
  jobID: string;
  plan: {
@@ -185,8 +208,8 @@ export interface MontageReport {
    childSummaries?: {instanceID:string; name:string; availableHighlights:number; eligiblePlays:number}[];
    clips: {recordingID: string; recordingTitle: string; start: number; end: number; caption?: ReelCaption; streak?: ReelStreak;
     activity?:ReelActivityCue[]; child?:{instanceID:string; name:string}; childRecording?:{instanceID:string; name:string}; alternateAngle?:boolean;
-    cameraCut?:boolean;
-    playerCard?:{name:string; embarkID?:string}}[];
+    cameraCut?:boolean; comments?:MontageComment[];
+    playerCard?:MontagePlayerCard}[];
  };
  artifact: NonNullable<ReelReport['artifact']>;
 }
@@ -198,18 +221,21 @@ export interface DiscordSchedule {
  maxSeconds:number; players:string[]; clubURL?:string; sessionStart?:string; sessionEnd?:string;
  savedPlayersOnly?:boolean;
  uploadLimitMB?:number;
+ includeCoverImage?:boolean;
  cadences?:ReelCadence[];
  rankedSeason?:RankedReelSeason;
 }
 export interface DiscordDelivery {
  kind?:'individual'|'daily'; title?:string; cadence?:ReelCadence;
  id:string; reelID:string; day:string; scheduled:boolean; requestedManually?:boolean; state:'queued'|'sending'|'posted'|'failed'|'uncertain';
- createdAt:string; detail?:string; retryAfter?:string; postedAt?:string; messageURL?:string;
+ createdAt:string; detail?:string; retryAfter?:string; postedAt?:string; messageURL?:string; messageID?:string;
+ feedback?:{checkedAt:string; reactions:{name:string; customID?:string; count:number}[]};
  attachmentBytes?:number; attachmentCompressed?:boolean; fallbackLimitMB?:number;
 }
 export interface DiscordSessionWindow { day:string; start:string; end:string }
 export interface DiscordStatus {
  schedule:DiscordSchedule; configured:boolean; nextPost?:string; waiting?:string; deliveries:DiscordDelivery[];
+ latestPost?:DiscordDelivery;
  latestSession?:DiscordSessionWindow; nextSession?:DiscordSessionWindow;
  builds?:{reelID:string; state:Job['state']; progress:number}[];
  problem?:string; lastCheckedAt?:string; preparingDelivery?:string; effectiveUploadLimitMB?:number; managedByParent?:boolean;

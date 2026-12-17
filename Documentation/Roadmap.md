@@ -121,10 +121,22 @@
 - [x] E38 Style framed exports with arena artwork, match labels, official rank badges, and an animated player-card handoff.
 - [x] E39 Browse reel covers and build a session, week, month, ranked season, or custom range from one form.
 - [x] E40 Attach an optional gameplay cover to Discord posts without opening an authenticated reel URL.
-- [ ] E41 Sync and review SwiftBot comments and reaction counts for weekly reels. See [the proposal](SwiftBot-Reel-Comments.md).
+- [x] E41 Sync and review SwiftBot comments and reaction counts for weekly reels. See [the setup and matching rules](SwiftBot-Reel-Comments.md).
 - [x] E42 Use the Arena frame, intact rank crests, a consistent transition and a matching opener for new reels. Render timed commentary from the edit plan when present.
 - [x] E43 Schedule daily, weekly, monthly and ranked-season reels for Discord. Run a completed period on demand or rebuild a saved reel as a separate export.
 - [x] E44 Match Arena typography to the WebUI. Use a gameplay still and edit summary in the opener and finish within the last shot.
+- [x] E45 Try the Afterimage WebUI and sign-in theme and browse recordings and reels in Time Machine.
+- [x] E46 Make the separate Discord cover image optional.
+- [x] E47 Read repeated class and equipped weapon labels on the measured HUD layouts. Show supported sightings in the library, match windows and Arena edits.
+- [ ] E48 Validate loadout coverage across resolutions, alternate HUD layouts and other game modes.
+- [x] E49 Rebuild Afterimage around a contact sheet and directional archive, with Light, Dark and System appearance through sign-in.
+- [x] E50 Read aggregate reactions for the latest Highlighter Discord post, and import reviewed SwiftBot quotes into a reel copy.
+- [x] E51 Pair SwiftBot to sync direct replies and nearby messages and propose source plays for review.
+- [ ] E52 Measure Discord-to-play matching against reviewed replies from live weekly sessions.
+- [x] E53 Automatically add matched Discord commentary to weekly renders and check selected local plays for missing loadouts.
+- [x] E54 Add depth and motion to Arena exports with gameplay and weapon artwork, a floating Discord reply, and a matching opener and cut.
+- [x] E55 Link Discord profiles to saved Embark IDs and show the featured players with their available ranks in reel openers and playback.
+- [x] E56 Read the connected finals.id account’s Discord link and support paired SwiftBot commands for status, scanning, and building a session reel.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

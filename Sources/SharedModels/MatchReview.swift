@@ -345,6 +345,7 @@ public struct GameRecordingSample: Codable, Sendable {
     public let confirmedMatchID: String?
     public let thumbnail: Bool
     public let ranks: [RankedPlayerSnapshot]
+    public let loadoutSightings: [LoadoutSighting]?
 
     public init(recording: Recording, playerNames: [String], perspectives: [RecordingMatchSpan],
                 confirmedMatchID: String?, ranks: [RankedPlayerSnapshot]) {
@@ -356,6 +357,7 @@ public struct GameRecordingSample: Codable, Sendable {
         self.confirmedMatchID = confirmedMatchID
         thumbnail = recording.thumbnail
         self.ranks = ranks
+        loadoutSightings = recording.loadoutSightings
     }
 
     public init?(shared recording: SharedRecording) {
@@ -368,6 +370,7 @@ public struct GameRecordingSample: Codable, Sendable {
         confirmedMatchID = nil
         thumbnail = recording.thumbnail ?? false
         ranks = []
+        loadoutSightings = nil
     }
 }
 
@@ -395,6 +398,7 @@ public struct GameLibrary: Codable, Sendable {
         public struct Player: Codable, Sendable {
             public let embarkID: String
             public let rank: RankedPlayerSnapshot?
+            public let loadouts: [DetectedLoadout]?
         }
         public struct Perspective: Codable, Sendable {
             public enum Evidence: String, Codable, Sendable { case confirmed, hudActivity, timeOverlap }
@@ -450,6 +454,7 @@ public struct GameLibrary: Codable, Sendable {
             guard let start = rows.compactMap(\.startedAt).min(),
                   let end = rows.compactMap(\.endedAt).max(), start < end else { continue }
             var perspectives: [Game.Perspective] = []
+            var loadouts: [String: [DetectedLoadout]] = [:]
             for (recording, child) in samples {
                 let matches = rows.filter { match in
                     recording.playerNames.contains { name in
@@ -478,6 +483,13 @@ public struct GameLibrary: Codable, Sendable {
                     evidence = .timeOverlap
                 }
                 guard range.duration > 0 else { continue }
+                if evidence != .timeOverlap, let player, let handle = WatchRoster.handle(player) {
+                    for sighting in (recording.loadoutSightings ?? []).prefix(48)
+                        where sighting.perspective == .firstPerson && sighting.time >= range.start && sighting.time < range.end &&
+                              WatchRoster.handle(sighting.player) == handle {
+                        loadouts[player.lowercased(), default: []].append(sighting.loadout)
+                    }
+                }
                 perspectives.append(.init(recordingID: recording.recordingID, title: recording.title, childID: child?.id,
                     childName: child?.name, embarkID: player, range: range, evidence: evidence, thumbnail: recording.thumbnail))
             }
@@ -485,7 +497,8 @@ public struct GameLibrary: Codable, Sendable {
                 guard let player = entries.first else { return nil }
                 let rank = ranks.filter { $0.embarkID.caseInsensitiveCompare(player) == .orderedSame }
                     .max(by: { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) })
-                return Game.Player(embarkID: player, rank: rank)
+                return Game.Player(embarkID: player, rank: rank,
+                    loadouts: loadouts[player.lowercased()].map(DetectedLoadout.distinct))
             }.sorted { $0.embarkID.localizedCaseInsensitiveCompare($1.embarkID) == .orderedAscending }
             let maps = Set(rows.flatMap { row in [row.map].compactMap { $0 } + (row.rounds ?? []).compactMap(\.map) })
             games.append(.init(id: id, startedAt: start, endedAt: end, maps: maps.sorted(), mode: rows.sorted {

@@ -169,6 +169,15 @@ public struct MontageSource: Sendable {
 
 /// An approved comment or reaction connected to a time in the source video.
 public struct MontageComment: Codable, Sendable, Equatable {
+    public struct DiscordCredit: Codable, Sendable, Equatable {
+        public let username: String?
+        public let avatarPNG: Data?
+
+        public init(username: String?, avatarPNG: Data?) {
+            self.username = username
+            self.avatarPNG = avatarPNG
+        }
+    }
     public struct Reaction: Codable, Sendable, Equatable {
         public let symbol: String
         public let count: Int
@@ -183,12 +192,60 @@ public struct MontageComment: Codable, Sendable, Equatable {
     public let author: String?
     public let text: String?
     public let reactions: [Reaction]?
+    public let discord: DiscordCredit?
+    public let automatic: Bool?
 
-    public init(time: Double, author: String? = nil, text: String? = nil, reactions: [Reaction]? = nil) {
+    public init(time: Double, author: String? = nil, text: String? = nil, reactions: [Reaction]? = nil,
+                discord: DiscordCredit? = nil, automatic: Bool? = nil) {
         self.time = time
         self.author = author
         self.text = text
         self.reactions = reactions
+        self.discord = discord
+        self.automatic = automatic
+    }
+
+    public func sanitized() throws -> Self {
+        func clean(_ value: String?, limit: Int) -> String? {
+            guard let value, value.utf8.count <= 1_024 else { return nil }
+            let text = value.replacingOccurrences(
+                of: #"(?i)<(?:[@#/]|a?:)[^>]+>|@(?:everyone|here)\b|(?:https?://|www\.|discord\.gg/)\S+"#,
+                with: " ", options: .regularExpression
+            ).split(whereSeparator: { $0.isWhitespace || $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) })
+                .joined(separator: " ")
+            return text.isEmpty ? nil : String(text.prefix(limit))
+        }
+        var reactions: [MontageComment.Reaction] = []
+        var symbols = Set<String>()
+        for reaction in (self.reactions ?? []).prefix(16) {
+            guard (1...9_999).contains(reaction.count), reaction.symbol.count == 1,
+                  reaction.symbol.utf8.count <= 48,
+                  reaction.symbol.unicodeScalars.contains(where: \.properties.isEmojiPresentation) ||
+                    reaction.symbol.unicodeScalars.contains("\u{FE0F}"),
+                  symbols.insert(reaction.symbol).inserted else { continue }
+            reactions.append(reaction)
+        }
+        reactions.sort { ($0.count, $0.symbol) > ($1.count, $1.symbol) }
+        let text = clean(self.text, limit: 66)
+        guard text != nil || !reactions.isEmpty else {
+            throw PlatformError.invalid("Add a short quote or at least one standard emoji reaction.")
+        }
+        let credit = discord.map { DiscordCredit(username: clean($0.username, limit: 32),
+            avatarPNG: $0.avatarPNG.flatMap { $0.count <= 32_768 ? $0 : nil }) }
+        return MontageComment(time: time, author: text == nil ? nil : clean(author, limit: 26), text: text,
+                              reactions: reactions.isEmpty ? nil : Array(reactions.prefix(3)), discord: credit, automatic: automatic)
+    }
+}
+
+public struct MontageCommentEdit: Codable, Sendable {
+    public let clipIndex: Int
+    public let comment: MontageComment
+    public let discordReplyID: String?
+
+    public init(clipIndex: Int, comment: MontageComment, discordReplyID: String? = nil) {
+        self.clipIndex = clipIndex
+        self.comment = comment
+        self.discordReplyID = discordReplyID
     }
 }
 
@@ -243,16 +300,43 @@ public struct MontageClip: Codable, Sendable, Equatable {
 }
 
 public struct MontagePlayerCard: Codable, Sendable, Equatable {
+    public struct DiscordProfile: Codable, Sendable, Equatable {
+        public let displayName: String
+        public let username: String?
+        public let avatarPNG: Data?
+
+        public init(displayName: String, username: String?, avatarPNG: Data?) {
+            self.displayName = displayName
+            self.username = username
+            self.avatarPNG = avatarPNG
+        }
+    }
+
     public let name: String
-    public let embarkID: String?
+    public var embarkID: String?
     public let rank: RankedPlayerSnapshot?
     public let matchRank: ReelMatchRank?
+    public var loadout: DetectedLoadout?
+    public var discord: DiscordProfile?
 
-    public init(name: String, embarkID: String? = nil, rank: RankedPlayerSnapshot? = nil, matchRank: ReelMatchRank? = nil) {
+    public init(name: String, embarkID: String? = nil, rank: RankedPlayerSnapshot? = nil, matchRank: ReelMatchRank? = nil,
+                loadout: DetectedLoadout? = nil, discord: DiscordProfile? = nil) {
         self.name = name
         self.embarkID = embarkID
         self.rank = rank
         self.matchRank = matchRank
+        self.loadout = loadout
+        self.discord = discord
+    }
+
+    public var featureKey: String {
+        (embarkID ?? matchRank?.embarkID ?? rank?.embarkID ?? name).lowercased()
+    }
+
+    public init?(caption: ReelCaption?) {
+        guard let caption, let name = caption.player else { return nil }
+        self.init(name: name, embarkID: caption.matchRank?.embarkID ?? caption.rankedPlayer?.embarkID,
+                  rank: caption.rankedPlayer, matchRank: caption.matchRank, loadout: caption.loadout)
     }
 }
 
@@ -298,13 +382,47 @@ public struct DailyMontagePlan: Codable, Sendable, Equatable {
     public let clips: [MontageClip]
     public let presentation: ReelPresentation?
     public let childSummaries: [MontageChildSummary]?
+    public let contextPrepared: Bool?
 
     public init(request: DailyMontageRequest, clips: [MontageClip], presentation: ReelPresentation? = nil,
-                childSummaries: [MontageChildSummary]? = nil) {
+                childSummaries: [MontageChildSummary]? = nil, contextPrepared: Bool? = nil) {
         self.request = request
         self.clips = clips
         self.presentation = presentation
         self.childSummaries = childSummaries
+        self.contextPrepared = contextPrepared
+    }
+
+    public var hasManualComments: Bool { clips.contains { $0.comments?.contains { $0.automatic != true } == true } }
+
+    public func refreshingContext() -> Self {
+        let retained = clips.map { clip in
+            var result = clip
+            result.comments = clip.comments?.filter { $0.automatic != true }
+            result.playerCard?.discord = nil
+            return result
+        }
+        return .init(request: request, clips: retained, presentation: presentation, childSummaries: childSummaries)
+    }
+
+    public func addingComment(_ edit: MontageCommentEdit) throws -> Self {
+        guard clips.indices.contains(edit.clipIndex), request.cueOverlays != false else {
+            throw PlatformError.invalid("Choose a play in a reel with overlays enabled.")
+        }
+        let clip = clips[edit.clipIndex]
+        let input = edit.comment
+        guard input.time.isFinite, input.time >= clip.start, input.time < clip.end else {
+            throw PlatformError.invalid("Choose a time inside the selected play in the original recording.")
+        }
+        let comment = try input.sanitized()
+        var comments = clip.comments ?? []
+        if comments.contains(comment) { return self }
+        guard comments.count < 4 else { throw PlatformError.invalid("This play already has four comments.") }
+        comments.append(comment)
+        var revised = clips
+        revised[edit.clipIndex].comments = comments.sorted { $0.time < $1.time }
+        return .init(request: request, clips: revised, presentation: .framed, childSummaries: childSummaries,
+                     contextPrepared: contextPrepared)
     }
 }
 

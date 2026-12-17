@@ -623,6 +623,78 @@ extension FrameAnalyzer {
         return context.makeImage()
     }
 
+    /// Experimental loadout labels from the 1080p first-person and spectator samples.
+    public static func observedLoadouts(source: URL, within range: ScanRange, cues: [HUDCue],
+                                        configuredPlayer: String) async throws -> [LoadoutSighting] {
+        let regions = TheFinalsHUDTracker.profile.regions
+        guard range.duration >= 2,
+              let active = regions.first(where: { $0.id == TheFinalsHUDTracker.activePlayer }),
+              let footer = regions.first(where: { $0.id == TheFinalsHUDTracker.spectator }),
+              let death = regions.first(where: { $0.id == TheFinalsHUDTracker.death }) else { return [] }
+        let combat = cues.filter { ($0.kind == .elimination || $0.kind == .assist) && $0.player != nil &&
+            $0.perspective != .unknown && !$0.deathOverlay && $0.suitableForReel }
+        let stride = max(1, (combat.count + 11) / 12)
+        var samples = combat.enumerated().compactMap { index, cue -> (Double, String, HUDPerspective)? in
+            guard index % stride == 0, let player = cue.player else { return nil }
+            return (cue.firstSeen, player, cue.perspective)
+        }
+        let recordingPlayer = WatchRoster.handle(configuredPlayer)
+            ?? combat.first(where: { $0.perspective == .firstPerson })?.player.flatMap(WatchRoster.handle)
+        if let recordingPlayer {
+            let count = Int(min(12, max(1, range.duration / 7)))
+            for index in 0..<count {
+                let timestamp = range.start + range.duration * (Double(index) + 0.5) / Double(count)
+                samples.append((timestamp, recordingPlayer, .firstPerson))
+            }
+        }
+        let playerWeapon = HUDRegion(id: "equipped-weapon", x: 0.786, y: 0.801, width: 0.139, height: 0.043)
+        let spectatorWeapon = HUDRegion(id: "spectated-weapon", x: 0.792, y: 0.722, width: 0.136, height: 0.043)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1920, height: 1080)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.10, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+
+        func reading(_ source: CGImage, _ region: HUDRegion) throws -> HUDReading? {
+            guard let image = bannerCrop(source, region: region) else { return nil }
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            let lines = (request.results ?? []).compactMap { observation -> HUDTextLine? in
+                guard let text = observation.topCandidates(1).first else { return nil }
+                return .init(text: text.string, x: observation.boundingBox.minX, y: 1 - observation.boundingBox.midY,
+                             confidence: Double(text.confidence))
+            }
+            return HUDReading(text: lines.map(\.text).joined(separator: " "), confidence: lines.first?.confidence ?? 0, lines: lines)
+        }
+
+        var found: [LoadoutSighting] = []
+        for (timestamp, player, perspective) in samples.sorted(by: { $0.0 < $1.0 }) {
+            try Task.checkCancellation()
+            guard timestamp - 0.15 >= range.start, timestamp + 0.53 < range.end else { continue }
+            var observations: [DetectedLoadout] = []
+            let equipment = perspective == .spectator ? spectatorWeapon : playerWeapon
+            for time in [timestamp - 0.15, timestamp + 0.53] {
+                guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)),
+                      frame.image.width >= 1280, abs(Double(frame.image.width) / Double(frame.image.height) - 16 / 9) < 0.02,
+                      let playerHUD = try reading(frame.image, active), !playerHUD.lines.isEmpty,
+                      let footerHUD = try reading(frame.image, footer),
+                      let deathHUD = try reading(frame.image, death),
+                      let equipped = try reading(frame.image, equipment),
+                      let loadout = TheFinalsHUDTracker.loadoutReading(active: playerHUD, footer: footerHUD,
+                          death: deathHUD, equipment: equipped, player: player, perspective: perspective) else { break }
+                observations.append(loadout)
+            }
+            guard observations.count == 2, observations[0].build == observations[1].build else { continue }
+            let weapon = observations[0].weapon == observations[1].weapon ? observations[0].weapon : nil
+            found.append(.init(time: timestamp, player: player, perspective: perspective,
+                               loadout: .init(build: observations[0].build, weapon: weapon)))
+        }
+        return found
+    }
+
     /// A bounded probe independent of cue selection so saved analyses can acquire a mode on re-edit.
     public static func hasPointBreakHUD(source: URL, within range: ScanRange) async throws -> Bool {
         guard range.duration >= 4 else { return false }

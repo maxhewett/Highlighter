@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CalendarClock, CalendarDays, ChevronRight, Download, Film, Play, Plus, RotateCcw, Settings2 } from 'lucide-react';
+import { ArrowLeft, CalendarClock, CalendarDays, ChevronRight, Clapperboard, Download, Film, MessageSquareText, Play, Plus, RotateCcw, Settings2 } from 'lucide-react';
 import { ReelProcessing } from './ReelProcessing';
 import { VideoPlayer } from './VideoPlayer';
 import { PlaybackDetails } from './PlaybackDetails';
 import { playbackTimeline, playbackTitle } from './playback-events';
 import { DiscordReelButton } from './Publishing';
 import { CopyLogs } from './Diagnostics';
+import { DiscordMessage, useReplyInbox } from './SwiftBotReplies';
+import { PlayerRankMark } from './LoadoutStrip';
 import { bytes, duration, featuredReels, montageURL, recordingTitle, request } from './api';
-import type { DailyMontageRequest, DiscordSchedule, DiscordStatus, Job, MontageReport, Recording, ReelCadence } from './api';
+import type { DailyMontageRequest, DiscordSchedule, DiscordStatus, Job, MontageComment, MontagePlayerCard, MontageReport, Recording, ReelCadence } from './api';
 import './daily-reels.css';
 
 const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -224,7 +226,9 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
         {selected.state !== 'completed' && <span className={`reels-state ${selected.state}`}>{stateNames[selected.state]}</span>}
       </div>
       {visibleReport ? <ReelPlayback report={visibleReport} canManage={canManage}
-        rebuild={canEdit && savedSettings ? () => void build(undefined, selected.id) : undefined} busy={busy}/>
+        rebuild={canEdit && savedSettings && (canManage || !visibleReport.plan.clips.some(clip => clip.comments?.some(comment => !comment.automatic)))
+          ? () => void build(undefined, selected.id) : undefined} busy={busy}
+        onCommentCopy={job => { setSubmitted(job); location.hash = reelLink(job.id); void refresh(); }}/>
         : <div className="reels-panel">
           {reportError && <p className="error" role="alert">{reportError}</p>}
           {selected.state === 'completed' && !reportError && <p role="status">Opening reel…</p>}
@@ -253,7 +257,9 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
   </div>;
 }
 
-function ReelPlayback({report, canManage, rebuild, busy}: {report: MontageReport; canManage: boolean; rebuild?: () => void; busy: boolean}) {
+function ReelPlayback({report, canManage, rebuild, busy, onCommentCopy}: {
+  report: MontageReport; canManage: boolean; rebuild?: () => void; busy: boolean; onCommentCopy: (job: Job) => void;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const pending = useRef<number | null>(null);
   const {request: options, clips} = report.plan;
@@ -287,6 +293,7 @@ function ReelPlayback({report, canManage, rebuild, busy}: {report: MontageReport
       {rebuild && <button type="button" className="secondary-button" onClick={rebuild} disabled={busy}
         title="Make a new copy with the current editor and saved analyses"><RotateCcw size={15}/> Rebuild reel</button>}
     </div>
+    <ReelCast clips={clips} starts={edited.starts} jump={jump}/>
     <PlaybackDetails chapters={withActivity.map((clip, index) => ({
       id: index, time: duration(edited.starts[index]), jump: () => jump(edited.starts[index]),
       title: clip.cameraCut ? 'Switch to ' + (clip.playerCard?.name ?? clip.contributor?.name ?? clip.recordingTitle)
@@ -294,6 +301,8 @@ function ReelPlayback({report, canManage, rebuild, busy}: {report: MontageReport
         : (clip.contributor ? (clip.playerCard?.name ?? clip.contributor.name) + ' · ' : '') +
           playbackTitle(index, clip.caption, clip.streak, clip.activity[0]?.kind),
     }))} details={<>
+      {canManage && options.cueOverlays !== false && clips.length > 0 &&
+        <DiscordCommentary report={report} onBuilt={onCommentCopy}/>}
     {Boolean(report.plan.childSummaries?.length) && <ul className="reels-child-summary" aria-label="Child highlights">
       {report.plan.childSummaries?.map(child => {
         const included = withActivity.filter(clip => clip.contributor?.instanceID === child.instanceID);
@@ -324,6 +333,167 @@ function ReelPlayback({report, canManage, rebuild, busy}: {report: MontageReport
 
     </>}/>
   </div>;
+}
+
+function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips']; starts: number[]; jump: (time:number) => void}) {
+  const cast = new Map<string, {player: MontagePlayerCard; time: number}>();
+  clips.forEach(({playerCard: player}, index) => {
+    if (!player || !Number.isFinite(starts[index])) return;
+    const key = (player.embarkID ?? player.matchRank?.embarkID ?? player.rank?.embarkID ?? player.name).toLowerCase();
+    if (!cast.has(key)) cast.set(key, {player, time: starts[index]});
+  });
+  if (!cast.size) return null;
+  return <section className="reels-cast" aria-label="Featuring">
+    <h3>Featuring</h3>
+    <ul>{Array.from(cast, ([key, {player, time}]) => {
+      const id = player.embarkID ?? player.matchRank?.embarkID ?? player.rank?.embarkID;
+      const score = player.matchRank?.scoreAtStart ?? player.rank?.score;
+      const league = player.rank?.score === score ? player.rank?.league : undefined;
+      const ranked = score !== undefined || Boolean(league);
+      const profile = player.discord;
+      return <li key={key}>
+        <button type="button" onClick={() => jump(time)} aria-label={`Jump to ${player.name} at ${duration(time)}`}>
+          <span className="reels-cast-avatar" aria-hidden="true">{profile?.avatarPNG
+            ? <img src={`data:image/png;base64,${profile.avatarPNG}`} alt="" width={48} height={48}/>
+            : <span>{Array.from(player.name.trim())[0]?.toUpperCase()}</span>}</span>
+          <span className="reels-cast-name">
+            <strong>{player.name}</strong>
+            {profile && <small>{profile.displayName}{profile.username && ` · @${profile.username}`}</small>}
+            {id && <small className="reels-cast-id">{id}</small>}
+          </span>
+          {ranked && <span className="reels-cast-rank" title={league}>
+            {league && <PlayerRankMark league={league}/>}
+            {score !== undefined ? <span>{score.toLocaleString('en-NZ')} <small>RS</small></span>
+              : <span>{league}</span>}
+          </span>}
+          <ChevronRight className="reels-cast-arrow" size={16} aria-hidden="true"/>
+        </button>
+      </li>;
+    })}</ul>
+  </section>;
+}
+
+function DiscordCommentary({report, onBuilt}: {report: MontageReport; onBuilt: (job: Job) => void}) {
+  const [sample, setSample] = useState('');
+  const [index, setIndex] = useState(report.plan.clips.length === 1 ? 0 : -1);
+  const [seconds, setSeconds] = useState('');
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [replyID, setReplyID] = useState('');
+  const [credit, setCredit] = useState(true);
+  const {inbox, problem: inboxProblem, refresh} = useReplyInbox(opened, report.jobID);
+  const selected = inbox?.replies.find(entry => entry.reply.id === replyID);
+  const clip = report.plan.clips[index];
+  const saved = report.plan.clips.flatMap((part, i) => (part.comments ?? []).map(comment => ({comment, index: i})));
+  let draft: Partial<MontageComment> | undefined;
+  if (selected) draft = {...selected.reply, author: credit ? selected.reply.author ?? selected.reply.username : undefined};
+  else if (!replyID && sample.trim()) {
+    try {
+      const block = sample.match(/```(?:json)?\s*([\s\S]+?)```/i);
+      const value: unknown = JSON.parse(block?.[1] ?? sample);
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const candidate = value as Partial<MontageComment>;
+        draft = {
+          text: typeof candidate.text === 'string' ? candidate.text : undefined,
+          author: typeof candidate.author === 'string' ? candidate.author : undefined,
+          time: Number.isFinite(candidate.time) ? candidate.time : undefined,
+          reactions: Array.isArray(candidate.reactions)
+            ? candidate.reactions.filter(item => item && typeof item.symbol === 'string' && Number.isInteger(item.count)).slice(0, 16)
+            : undefined,
+        };
+      }
+    } catch { /* Keep the input available while an export is pasted or edited. */ }
+  }
+  const time = seconds !== '' ? Number(seconds) : draft?.time ?? clip?.start;
+  const validTime = time !== undefined && clip && Number.isFinite(time) && time >= clip.start && time < clip.end;
+  const ready = draft && (draft.text?.trim() || draft.reactions?.length);
+  async function buildCopy() {
+    if (!draft || !ready || !validTime) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const job = await request<Job>(`montages/${encodeURIComponent(report.jobID)}/comments`, 'POST',
+        {clipIndex: index, discordReplyID: selected?.reply.id, comment: {...draft, time}});
+      onBuilt(job);
+    } catch (error) { setProblem(String(error)); }
+    finally { setBusy(false); }
+  }
+  return <details className="reel-discord-commentary" onToggle={event => setOpened(event.currentTarget.open)}>
+    <summary><MessageSquareText size={16}/> Discord commentary {saved.length > 0 && <span>{saved.length}</span>}</summary>
+    {report.plan.request.cadence === 'weekly' &&
+      <p className="publishing-help">Weekly reels include matched Discord replies automatically when SwiftBot is paired.</p>}
+    {saved.length > 0 && <ul className="reel-saved-comments" aria-label="Comments rendered in this reel">
+      {saved.map(({comment, index}, i) => <li key={i}><small>Play {index + 1} · {duration(comment.time)} in source
+        {comment.automatic && ' · Added automatically'}</small>
+        {comment.text && <q>{comment.text}</q>}
+        {comment.reactions?.length ? <span>{comment.reactions.map(item => `${item.symbol} ${item.count}`).join(' · ')}</span> : null}
+      </li>)}
+    </ul>}
+    <details className="reel-discord-manual">
+    <summary>Add a specific message</summary>
+    <form onSubmit={event => { event.preventDefault(); void buildCopy(); }}>
+      {inbox?.channelURL && <div className="swiftbot-quote-picker">
+        <label>From SwiftBot <select value={replyID} onChange={event => {
+          const id = event.target.value;
+          const entry = inbox.replies.find(item => item.reply.id === id);
+          setReplyID(id);
+          setIndex(entry?.suggestedClip ?? (report.plan.clips.length === 1 ? 0 : -1));
+          setCredit(true);
+          setSeconds('');
+          setProblem('');
+        }}>
+          <option value="">Choose a Discord message</option>
+          {inbox.replies.map(entry => <option key={entry.reply.id} value={entry.reply.id}>
+            {entry.reply.author ?? entry.reply.username ?? 'Discord member'} · {entry.reply.text}
+          </option>)}
+        </select></label>
+        {inbox.replies.length === 0 && <p className="publishing-help">SwiftBot has no synced messages for these dates yet.</p>}
+        {replyID && !selected && <p className="media-error" role="status">This reply is no longer available. Pick another message.</p>}
+        {selected && <div className="swiftbot-selected-quote">
+          <DiscordMessage entry={selected}/>
+          {selected.evidence && <p className="publishing-help">Suggested from {
+            selected.evidence === 'sourceHighlight' ? 'the linked highlight' :
+              selected.evidence === 'matchingDetails' ? 'matching play details' : 'similarity to the play description'
+          }. Review the play before building.</p>}
+          {(selected.reply.author || selected.reply.username) && <label className="swiftbot-credit">
+            <input type="checkbox" checked={credit} onChange={event => setCredit(event.target.checked)}/> Show Discord name and avatar in the reel
+          </label>}
+        </div>}
+      </div>}
+      {inboxProblem && <p className="media-error" role="status">{inboxProblem} <button type="button" className="text-button"
+        onClick={() => void refresh()}>Retry</button></p>}
+      {!replyID && <label>Paste a SwiftBot quote or reaction totals
+        <textarea value={sample} rows={3} maxLength={4096} spellCheck={false} placeholder="Paste the JSON from Export to Highlighter"
+          onChange={event => { setSample(event.target.value); setProblem(''); }}/>
+      </label>}
+      {!replyID && sample.trim() && !ready && <p className="publishing-help">Paste a complete export with a quote or reaction counts.</p>}
+      {!replyID && ready && <div className="reel-quote-preview">
+        {draft?.text && <q>{draft.text.slice(0, 66)}</q>}
+        {draft?.author && <small>{draft.author.slice(0, 26)}</small>}
+        {draft?.reactions?.length ? <span>{draft.reactions.slice(0, 3).map(item => `${item.symbol} ${item.count}`).join(' · ')}</span> : null}
+      </div>}
+      <div className="reel-comment-fields">
+        <label>Play <select value={index} onChange={event => { setIndex(Number(event.target.value)); setSeconds(''); }}>
+          <option value={-1}>Choose a play</option>
+          {report.plan.clips.map((part, i) => <option key={i} value={i}>
+            {i + 1}. {part.caption?.story?.title ?? part.recordingTitle} ({duration(part.start)}–{duration(part.end)})
+          </option>)}
+        </select></label>
+        <label>Original time (seconds)
+          <input type="number" min={clip?.start} max={clip?.end} disabled={!clip} step="any" value={seconds}
+            placeholder={time === undefined ? undefined : String(Number(time.toFixed(2)))}
+            onChange={event => setSeconds(event.target.value)}/>
+        </label>
+      </div>
+      {clip && !validTime && <p className="media-error" role="status">Choose a time from {clip.start.toFixed(2)} to {clip.end.toFixed(2)} seconds in this play.</p>}
+      {problem && <p className="media-error" role="alert">{problem}</p>}
+      <button type="submit" className="primary-button" disabled={!ready || !validTime || busy}>
+        <Clapperboard size={16}/> {busy ? 'Queuing…' : 'Build a copy with commentary'}
+      </button>
+    </form>
+    </details>
+  </details>;
 }
 
 function ReelBuilder({draft, change, recordings, available, busy, build, includeChildSources}: {

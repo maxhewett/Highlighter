@@ -113,6 +113,7 @@ public struct DiscordSchedule: Codable, Sendable, Equatable {
     public var sessionEnd: String?
     public var savedPlayersOnly: Bool?
     public var uploadLimitMB: Int?
+    public var includeCoverImage: Bool?
     public var cadences: [ReelCadence]?
     public var rankedSeason: RankedReelSeason?
 
@@ -308,6 +309,161 @@ public enum DiscordDeliveryState: String, Codable, Sendable {
     case queued, sending, posted, failed, uncertain
 }
 
+public struct DiscordPostReactions: Codable, Sendable, Equatable {
+    public struct Reaction: Codable, Sendable, Equatable {
+        public let name: String
+        public let customID: String?
+        public let count: Int
+
+        public init(name: String, customID: String?, count: Int) {
+            self.name = name
+            self.customID = customID
+            self.count = count
+        }
+    }
+
+    public let checkedAt: Date
+    public let reactions: [Reaction]
+
+    public init(checkedAt: Date, reactions: [Reaction]) {
+        self.checkedAt = checkedAt
+        self.reactions = reactions
+    }
+}
+
+public struct SwiftBotReply: Codable, Sendable, Equatable, Identifiable {
+    public enum Relation: String, Codable, Sendable { case direct, nearby }
+    public let id: String
+    public let postID: String
+    public let text: String
+    public let author: String?
+    public let reactions: [MontageComment.Reaction]
+    public let relation: Relation?
+    public let username: String?
+    public let userID: String?
+    public let avatarHash: String?
+
+    public init(id: String, postID: String, text: String, author: String? = nil, reactions: [MontageComment.Reaction] = [],
+                relation: Relation? = nil, username: String? = nil, userID: String? = nil, avatarHash: String? = nil) {
+        self.id = id
+        self.postID = postID
+        self.text = text
+        self.author = author
+        self.reactions = reactions
+        self.relation = relation
+        self.username = username
+        self.userID = userID
+        self.avatarHash = avatarHash
+    }
+
+    public var sentAt: Date? {
+        UInt64(id).map { Date(timeIntervalSince1970: Double(($0 >> 22) + 1_420_070_400_000) / 1000) }
+    }
+}
+
+public struct SwiftBotReplyScan: Codable, Sendable {
+    public let guildID: String
+    public let channelID: String
+    public let postIDs: [String]
+    public let oldestSeenID: String?
+    public let unreadableReplies: Bool?
+    public let replies: [SwiftBotReply]
+}
+
+public struct SwiftBotReplyTargets: Codable, Sendable {
+    public let postIDs: [String]
+    public init(postIDs: [String]) { self.postIDs = postIDs }
+}
+
+public struct DiscordPlayerMember: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let displayName: String
+    public let username: String?
+
+    public init(id: String, displayName: String, username: String?) {
+        self.id = id
+        self.displayName = displayName
+        self.username = username
+    }
+}
+
+public struct DiscordPlayerLinks: Codable, Sendable {
+    public struct Link: Codable, Sendable {
+        public let embarkID: String
+        public let member: DiscordPlayerMember
+
+        public init(embarkID: String, member: DiscordPlayerMember) {
+            self.embarkID = embarkID
+            self.member = member
+        }
+    }
+
+    public let paired: Bool
+    public let players: [String]
+    public let members: [DiscordPlayerMember]
+    public let links: [Link]
+    public let automatic: Link?
+
+    public init(paired: Bool, players: [String], members: [DiscordPlayerMember] = [], links: [Link] = [], automatic: Link? = nil) {
+        self.paired = paired
+        self.players = players
+        self.members = members
+        self.links = links
+        self.automatic = automatic
+    }
+}
+
+public struct SwiftBotReplySnapshot: Codable, Sendable {
+    public let checkedAt: Date
+    public let unreadableReplies: Bool
+    public let replies: [SwiftBotReply]
+
+    public init(checkedAt: Date, unreadableReplies: Bool, replies: [SwiftBotReply]) {
+        self.checkedAt = checkedAt
+        self.unreadableReplies = unreadableReplies
+        self.replies = replies
+    }
+}
+
+public struct SwiftBotReplyReview: Codable, Sendable {
+    public struct Entry: Codable, Sendable {
+        public enum Evidence: String, Codable, Sendable { case sourceHighlight, matchingDetails, similarDescription }
+        public let reply: SwiftBotReply
+        public let day: String
+        public let reelID: UUID
+        public let title: String?
+        public let sourceURL: String
+        public let suggestedClip: Int?
+        public let evidence: Evidence?
+
+        public init(reply: SwiftBotReply, day: String, reelID: UUID, title: String?, sourceURL: String,
+                    suggestedClip: Int? = nil, evidence: Evidence? = nil) {
+            self.reply = reply
+            self.day = day
+            self.reelID = reelID
+            self.title = title
+            self.sourceURL = sourceURL
+            self.suggestedClip = suggestedClip
+            self.evidence = evidence
+        }
+    }
+
+    public let channelURL: String?
+    public let checkedAt: Date?
+    public let unreadableReplies: Bool
+    public let replies: [Entry]
+    public let controlsEnabled: Bool?
+
+    public init(channelURL: String? = nil, checkedAt: Date? = nil, unreadableReplies: Bool = false, replies: [Entry] = [],
+                controlsEnabled: Bool? = nil) {
+        self.channelURL = channelURL
+        self.checkedAt = checkedAt
+        self.unreadableReplies = unreadableReplies
+        self.replies = replies
+        self.controlsEnabled = controlsEnabled
+    }
+}
+
 public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let reelID: UUID
@@ -325,6 +481,7 @@ public struct DiscordDelivery: Codable, Sendable, Identifiable, Equatable {
     public var messageID: String?
     public var messageURL: String?
     public var postedAt: Date?
+    public var feedback: DiscordPostReactions?
     public var attachmentBytes: Int?
     public var attachmentCompressed: Bool?
     public var fallbackLimitMB: Int?
@@ -399,6 +556,7 @@ public struct DiscordStatus: Codable, Sendable {
     public var effectiveUploadLimitMB: Int?
     public var managedByParent: Bool?
     public var periods: [DiscordCadenceStatus]?
+    public var latestPost: DiscordDelivery?
 
     public init(schedule: DiscordSchedule, configured: Bool, nextPost: Date?, waiting: String?, deliveries: [DiscordDelivery],
                 latestSession: DiscordSessionWindow? = nil, nextSession: DiscordSessionWindow? = nil,

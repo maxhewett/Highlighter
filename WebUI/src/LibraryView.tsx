@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, Film, FolderPlus, Grid2X2, List, Play, Scissors, Search, SlidersHorizontal, Star, X } from 'lucide-react';
-import { bytes, customRecordingTitle, duration, gameMode, gameModeEvidence, mediaURL, recordingTitle, request, thumbURL } from './api';
+import { bytes, customRecordingTitle, duration, gameMode, gameModeEvidence, mediaURL, recordingLoadouts, recordingTitle, request, thumbURL } from './api';
+import { LoadoutStrip } from './LoadoutStrip';
 import type { Job, Library, Recording, RecordingTimeline } from './api';
 import { HighlightBadges, highlightDescription } from './HighlightBadges';
 import { RecordingTitle } from './RecordingTitle';
@@ -124,6 +125,7 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
   const ready = recording.state === 'ready';
   const mode = gameMode(recording);
   const title = recordingTitle(recording);
+  const loadouts = recordingLoadouts(recording);
   const meta = customRecordingTitle(recording)
     ? [mode, new Date(recording.recordedAt).toLocaleDateString()].filter(Boolean).join(' · ') : recording.filename;
   const content = <>
@@ -138,6 +140,7 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
     <div className="media-info">
       <strong className="media-title" title={title}>{title}</strong>
       <span className="media-meta" title={customRecordingTitle(recording) ? gameModeEvidence(recording) : recording.filename}>{meta}</span>
+      <LoadoutStrip loadouts={loadouts}/>
       {recording.error && <p className="media-error">{recording.error}</p>}
     </div>
   </>;

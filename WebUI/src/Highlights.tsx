@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Crop, Download, Film, LoaderCircle, Play, RotateCcw, Scissors, SkipForward, Trash2 } from 'lucide-react';
-import { bytes, calibrationURL, cueNames, duration, featuredReels, jobPreviewURL, mediaURL, recordingTitle, reelPosterURL, reelURL, request, signedRankScore, thumbURL } from './api';
+import { bytes, calibrationURL, cueNames, duration, featuredReels, jobPreviewURL, loadoutLabel, mediaURL, recordingTitle, reelPosterURL, reelURL, request, signedRankScore, thumbURL } from './api';
 import type { ArenyzeSettings, FinalsContextState, FinalsRoster, HighlightRemovalAction, Job, RankedPlayerLookup, RankedPlayerSnapshot, Recording, ReelEndReason, ReelReport, ScanRange } from './api';
 import { HighlightBadges } from './HighlightBadges';
 import { DeathReview, MatchReviewPanel } from './MatchReview';
@@ -561,6 +561,7 @@ function PlayContext({report}: {report: ReelReport}) {
       if (caption?.play?.teamCashGain !== undefined) context.push(`Team gained +${caption.play.teamCashGain.toLocaleString('en-NZ')}`);
       if (caption?.play?.roundSecondsRemaining !== undefined) context.push(`Round clock ${duration(caption.play.roundSecondsRemaining)}`);
       if (caption?.lowHealth) context.push(`${caption.lowHealth.current} HP at elimination`);
+      if (caption?.loadout) context.push(loadoutLabel(caption.loadout));
       if (caption?.matchRank?.scoreAtStart !== undefined) context.push(`${caption.matchRank.scoreAtStart.toLocaleString('en-NZ')} RS at start`);
       if (caption?.matchRank?.delta !== undefined) context.push(`${signedRankScore(caption.matchRank.delta)} this match`);
       if (caption?.rankedPlayer && caption.matchRank?.scoreAtStart === undefined) {

@@ -345,6 +345,35 @@ public struct TheFinalsHUDTracker: Sendable {
         isSpectatorFooter(tokens(reading?.text ?? ""))
     }
 
+    public static func loadoutReading(active: HUDReading, footer: HUDReading, death: HUDReading,
+                                      equipment: HUDReading, player: String, perspective: HUDPerspective) -> DetectedLoadout? {
+        let spectating = isSpectatorFooter(footer)
+        guard perspective != .unknown, spectating == (perspective == .spectator),
+              spectating || !tokens(death.text).joined().hasPrefix("ELIMINATEDBY"),
+              let observed = firstPersonPlayer(active),
+              WatchRoster.handle(observed) == WatchRoster.handle(player),
+              let health = healthLine(active), health.confidence >= 0.8 else { return nil }
+        let hp = health.text.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard hp.count == 2, hp[0] > 0, hp[0] <= hp[1] else { return nil }
+        let build: DetectedLoadout.Build
+        switch hp[1] {
+        case 150, 175: build = .light
+        case 250: build = .medium
+        case 325, 350: build = .heavy
+        default: return nil
+        }
+        let weapons: [DetectedLoadout.Build: [String: String]] = [
+            .light: ["XP54": "XP-54", "M11": "M11", "LH1": "LH1", "M26MATTER": "M26 Matter"],
+            .medium: ["MODEL1887": "Model 1887", "AKM": "AKM", "FCAR": "FCAR", "FAMAS": "FAMAS",
+                      "PIKE556": "Pike-556", "CHIMERAXB": "Chimera-XB"],
+            .heavy: ["LEWISGUN": "Lewis Gun", "KS23": "KS-23", "M60": "M60", "SA1216": "SA1216"],
+        ]
+        let matches = Set(equipment.lines.filter { $0.confidence >= 0.8 }.compactMap { line in
+            weapons[build]?[line.text.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }]
+        })
+        return DetectedLoadout(build: build, weapon: matches.count == 1 ? matches.first : nil)
+    }
+
     private static func isSpectatorFooter(_ words: [String]) -> Bool {
         words.contains("RESPAWN") || words.joined().contains("RESPAWNAVAILABLE")
     }

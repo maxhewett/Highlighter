@@ -165,6 +165,30 @@ import ClipEngine
 }
 import GamePluginKit
 
+@Test func loadoutReadingsRequireTheSameNamedViewAndARecognizedWeapon() {
+    let active = HUDReading(text: "250/250 TestPlayer", confidence: 0.95, lines: [
+        .init(text: "250/250", x: 0.05, y: 0.28, confidence: 0.96),
+        .init(text: "TestPlayer", x: 0.21, y: 0.58, confidence: 0.95),
+    ])
+    let clear = HUDReading(text: "", confidence: 0)
+    let weapon = HUDReading(text: "MODEL 1887", confidence: 0.94, lines: [
+        .init(text: "MODEL 1887", x: 0.12, y: 0.40, confidence: 0.94),
+    ])
+    let wrongClass = HUDReading(text: "KS-23", confidence: 0.95, lines: [
+        .init(text: "KS-23", x: 0.12, y: 0.40, confidence: 0.95),
+    ])
+    let spectator = HUDReading(text: "RESPAWN AVAILABLE IN 20", confidence: 0.95)
+    #expect(TheFinalsHUDTracker.loadoutReading(active: active, footer: clear, death: clear, equipment: weapon,
+                                               player: "TestPlayer#1234", perspective: .firstPerson) ==
+        DetectedLoadout(build: .medium, weapon: "Model 1887"))
+    #expect(TheFinalsHUDTracker.loadoutReading(active: active, footer: clear, death: clear, equipment: wrongClass,
+                                               player: "TestPlayer", perspective: .firstPerson) == DetectedLoadout(build: .medium))
+    #expect(TheFinalsHUDTracker.loadoutReading(active: active, footer: spectator, death: clear, equipment: weapon,
+                                               player: "TestPlayer", perspective: .firstPerson) == nil)
+    #expect(TheFinalsHUDTracker.loadoutReading(active: active, footer: spectator, death: clear, equipment: weapon,
+                                               player: "OtherPlayer", perspective: .spectator) == nil)
+}
+
 @Test func weeklyReelsCoverMondayThroughSundayAcrossDaylightSaving() throws {
     // New Zealand returned to standard time on Sunday, 5 April 2026.
     let week = DailyMontageRequest(day: "2026-03-30", timeZone: "Pacific/Auckland", dateBasis: .recorded,

@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 18, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 19, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -192,6 +192,14 @@ public actor LibraryStore {
                     started REAL NOT NULL, ended REAL NOT NULL, json BLOB NOT NULL, PRIMARY KEY(player, match_id));
                 CREATE INDEX finals_match_history_date ON finals_match_history(started, ended);
                 PRAGMA user_version=18;
+                COMMIT;
+                """)
+            }
+            if version < 19 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE swiftbot_inbox(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, json BLOB NOT NULL);
+                PRAGMA user_version=19;
                 COMMIT;
                 """)
             }
@@ -677,6 +685,7 @@ public actor LibraryStore {
                 if let detectedMode { updated.detectedGameMode = detectedMode }
                 if job.scanRange == nil {
                     updated.detectedEliminations = HUDCue.detectedPlayerEliminations(in: report.cues)
+                    updated.loadoutSightings = report.loadoutSightings ?? updated.loadoutSightings
                 }
                 if updated != source {
                     try write("UPDATE recordings SET json=? WHERE id=?", [try json(updated), updated.id.uuidString])
@@ -1073,7 +1082,7 @@ public actor LibraryStore {
         }
         if let current = try active.first(where: {
             guard $0.montageRequest == plan.request, ($0.montageRebuild == true) == rebuilding else { return false }
-            if schedule == nil { return true }
+            if schedule == nil && !rebuilding { return true }
             return try montagePlan($0.id) == plan
         }) {
             if schedule != nil { try transaction { try insertDelivery(for: current) } }
@@ -1106,6 +1115,46 @@ public actor LibraryStore {
     public func discordDeliveries(for reelID: UUID) throws -> [DiscordDelivery] {
         try query("SELECT json FROM discord_deliveries WHERE reel_id=? ORDER BY rowid DESC LIMIT 25",
                   [reelID.uuidString]).map { try decoder.decode(DiscordDelivery.self, from: $0) }
+    }
+
+    public func latestDiscordPost() throws -> DiscordDelivery? {
+        try query("""
+            SELECT json FROM discord_deliveries WHERE json_extract(json,'$.state')='posted'
+            AND json_extract(json,'$.messageID') IS NOT NULL
+            ORDER BY json_extract(json,'$.postedAt') DESC, rowid DESC LIMIT 1
+            """).first.map { try decoder.decode(DiscordDelivery.self, from: $0) }
+    }
+
+    public func recentDiscordPosts(webhookID: String, since: Date) throws -> [DiscordDelivery] {
+        let start = ISO8601DateFormatter().string(from: since)
+        return try query("""
+            SELECT json FROM discord_deliveries WHERE json_extract(json,'$.state')='posted'
+            AND json_extract(json,'$.webhookID')=? AND json_extract(json,'$.postedAt')>=?
+            AND json_extract(json,'$.messageID') IS NOT NULL
+            ORDER BY json_extract(json,'$.postedAt') DESC, rowid DESC LIMIT 40
+            """, [webhookID, start]).map { try decoder.decode(DiscordDelivery.self, from: $0) }
+    }
+
+    public func swiftBotInbox(scope: String) throws -> SwiftBotReplySnapshot? {
+        try query("SELECT json FROM swiftbot_inbox WHERE id=1 AND scope=?", [scope]).first.map {
+            try decoder.decode(SwiftBotReplySnapshot.self, from: $0)
+        }
+    }
+
+    public func recordSwiftBotScan(scope: String, currentPostIDs: Set<String>, scannedPostIDs: Set<String>,
+                                   oldestSeenID: UInt64?, unreadable: Bool, replies: [SwiftBotReply], now: Date) throws {
+        let existing = try swiftBotInbox(scope: scope)?.replies ?? []
+        let retained = existing.filter { reply in
+            guard currentPostIDs.contains(reply.postID) else { return false }
+            guard scannedPostIDs.contains(reply.postID), !unreadable else { return true }
+            return oldestSeenID.map { floor in UInt64(reply.id).map { $0 < floor } ?? false } ?? false
+        }
+        var combined: [String: SwiftBotReply] = [:]
+        for reply in retained + replies { combined[reply.id] = reply }
+        let latest = combined.values.sorted { (UInt64($0.id) ?? 0) > (UInt64($1.id) ?? 0) }.prefix(60)
+        let snapshot = SwiftBotReplySnapshot(checkedAt: now, unreadableReplies: unreadable, replies: Array(latest))
+        try write("INSERT INTO swiftbot_inbox VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET scope=excluded.scope, json=excluded.json",
+                  [scope, try json(snapshot)])
     }
 
     public func enqueueDiscordDelivery(_ delivery: DiscordDelivery) throws -> DiscordDelivery {
@@ -1151,6 +1200,16 @@ public actor LibraryStore {
         try query("SELECT report FROM montages WHERE job_id=? AND report IS NOT NULL", [id.uuidString]).first.map {
             try decoder.decode(MontageReport.self, from: $0)
         }
+    }
+
+    public func prepareMontagePlan(_ plan: DailyMontagePlan, jobID: UUID) throws {
+        try Task.checkCancellation()
+        guard let job = try job(jobID), job.type == .dailyMontage, job.state == .running,
+              let original = try montagePlan(jobID), original.request == plan.request, original.contextPrepared != true,
+              try renderCheckpoint(jobID) == nil else {
+            throw PlatformError.invalid("The daily reel plan can no longer be updated.")
+        }
+        try write("UPDATE montages SET plan=? WHERE job_id=?", [try json(plan), jobID.uuidString])
     }
 
     public func completeMontage(_ report: MontageReport) throws {

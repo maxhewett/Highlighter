@@ -45,6 +45,51 @@ struct DiscordWebhook: Codable, Sendable, Equatable {
         return request
     }
 
+    func reactionsRequest(messageID: String) throws -> URLRequest {
+        guard Self.snowflake(messageID), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw PlatformError.invalid("This delivery has no confirmed Discord message ID.")
+        }
+        parts.path += "/messages/\(messageID)"
+        parts.queryItems = thread.map { [URLQueryItem(name: "thread_id", value: $0)] }
+        guard let endpoint = parts.url else { throw PlatformError.invalid("Invalid Discord webhook URL.") }
+        var request = URLRequest(url: endpoint)
+        request.timeoutInterval = 10
+        return request
+    }
+
+    func confirmedReactions(_ data: Data, response: HTTPURLResponse, messageID: String,
+                            now: Date) throws -> (feedback: DiscordPostReactions, channelID: String?) {
+        struct Message: Decodable {
+            struct Reaction: Decodable {
+                struct Emoji: Decodable { let id: String?; let name: String? }
+                let count: Int
+                let emoji: Emoji
+            }
+            let id: String
+            let reactions: [Reaction]?
+            let channel_id: String?
+        }
+        if response.statusCode == 429 {
+            throw PlatformError.invalid("Discord rate limited the reaction check. Try again shortly.")
+        }
+        if response.statusCode == 404 {
+            throw PlatformError.invalid("Discord couldn’t find this post. It may have been deleted or moved to another webhook.")
+        }
+        guard response.statusCode == 200, data.count <= 1_048_576,
+              let message = try? JSONDecoder().decode(Message.self, from: data),
+              message.id == messageID else {
+            throw PlatformError.invalid("Discord didn’t return this post. Check the webhook’s channel.")
+        }
+        let reactions = (message.reactions ?? []).compactMap { reaction -> DiscordPostReactions.Reaction? in
+            guard (1...999_999).contains(reaction.count), let name = reaction.emoji.name, !name.isEmpty,
+                  name.utf8.count <= 96, !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  reaction.emoji.id.map(Self.snowflake) ?? true else { return nil }
+            return .init(name: name, customID: reaction.emoji.id, count: reaction.count)
+        }.sorted { ($0.count, $0.name, $0.customID ?? "") > ($1.count, $1.name, $1.customID ?? "") }
+        let channel = message.channel_id.flatMap { Self.snowflake($0) ? $0 : nil }
+        return (.init(checkedAt: now, reactions: Array(reactions.prefix(16))), channel)
+    }
+
     func confirmedConnection(data: Data, response: HTTPURLResponse) throws -> DiscordWebhookConnection {
         if response.statusCode == 429 {
             throw PlatformError.invalid("Discord rate limited the check. Try again shortly.")

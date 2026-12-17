@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, CalendarClock, Check, Link2, RotateCcw, Send, UsersRound } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, Check, Link2, RotateCcw, Send, SmilePlus, UsersRound } from 'lucide-react';
 import { bytes, montageURL, reelURL, request } from './api';
 import { CopyLogs } from './Diagnostics';
+import { SwiftBotReplyPanel } from './SwiftBotReplies';
 import type { DiscordDelivery, DiscordSchedule, DiscordSessionWindow, DiscordStatus, DiscordWebhookConnection, RankedReelSeason, ReelCadence } from './api';
 import './publishing.css';
 
@@ -152,6 +153,8 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
   }
 
   const configured = status?.configured === true;
+  const latestPost = status?.latestPost ?? status?.deliveries.filter(item => item.state === 'posted' && item.messageID)
+    .sort((a, b) => Date.parse(b.postedAt ?? b.createdAt) - Date.parse(a.postedAt ?? a.createdAt))[0];
   const chosen = schedule?.cadences ?? ['daily'];
   function toggleCadence(cadence: ReelCadence) {
     if (!schedule) return;
@@ -175,6 +178,8 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
             : status.schedule.enabled ? 'No upcoming posts' : 'Automatic posting paused'}</strong></div>
     </div>
     {(error || refreshError) && <div className="error" role="alert">{error || refreshError}</div>}
+    {latestPost && <LatestPostFeedback key={latestPost.id} post={latestPost} connected={configured}/>}
+    <SwiftBotReplyPanel configured={configured} latestPostID={latestPost?.messageID}/>
     {status && <section className="publishing-card publishing-automation" aria-labelledby="automatic-reels">
       <h3 id="automatic-reels">Run a reel</h3>
       <div className="publishing-periods">
@@ -219,6 +224,11 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
             placeholder={configured ? 'Saved · paste to replace' : 'Paste the webhook URL from Discord'}/>
         </label>
         <p className="publishing-help">Create an incoming webhook in your Discord channel’s Integrations settings.</p>
+        <label className="publish-check">
+          <input type="checkbox" checked={schedule.includeCoverImage === true}
+            onChange={event => edit('includeCoverImage', event.target.checked)}/>
+          Attach a separate cover image
+        </label>
         <label>Discord upload limit
           <input type="number" min={5} max={1000} step={1} required value={schedule.uploadLimitMB ?? 20}
             onChange={event => edit('uploadLimitMB', Number(event.target.value))}/>
@@ -336,6 +346,60 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
       </li>; })}</ul> : <p className="publishing-help">Reels appear here once Highlighter queues a session build or a Discord upload.</p>}
     </section>
   </div>;
+}
+
+function LatestPostFeedback({post, connected}: {post: DiscordDelivery; connected: boolean}) {
+  const [snapshot, setSnapshot] = useState<DiscordDelivery['feedback']>();
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState('');
+  const id = post.id;
+  const feedback = snapshot && (!post.feedback || Date.parse(snapshot.checkedAt) >= Date.parse(post.feedback.checkedAt))
+    ? snapshot : post.feedback;
+  const [showCopy, setShowCopy] = useState(false);
+  function refresh(signal?: AbortSignal) {
+    setChecking(true);
+    setProblem('');
+    return request<DiscordDelivery>(`publishing/discord/deliveries/${encodeURIComponent(id)}/reactions`, 'POST', undefined, signal)
+      .then(update => { if (!signal?.aborted && update.feedback) setSnapshot(update.feedback); })
+      .catch(error => { if (!signal?.aborted) setProblem(String(error)); })
+      .finally(() => { if (!signal?.aborted) setChecking(false); });
+  }
+  useEffect(() => {
+    if (!connected) return;
+    const abort = new AbortController();
+    const timer = window.setTimeout(() => void refresh(abort.signal), 180);
+    return () => { window.clearTimeout(timer); abort.abort(); };
+  }, [id, connected]);
+  const supported = feedback?.reactions.filter(item => !item.customID && item.count <= 9999).slice(0, 3) ?? [];
+  return <section className="publishing-card discord-feedback" aria-labelledby="last-discord-post">
+    <div className="discord-feedback-heading">
+      <div><h3 id="last-discord-post"><SmilePlus size={18}/> Latest Discord post</h3>
+        <strong>{post.title ?? 'Highlight reel'}</strong>
+        {post.postedAt && <time dateTime={post.postedAt}>{new Date(post.postedAt).toLocaleString()}</time>}
+      </div>
+      <div className="publishing-actions">
+        {post.messageURL && <a className="secondary-button" href={post.messageURL} target="_blank" rel="noreferrer">
+          Replies in Discord <ArrowUpRight size={14}/>
+        </a>}
+        {connected && <button type="button" className="text-button" disabled={checking} onClick={() => void refresh()}>
+          <RotateCcw size={15}/> {checking ? 'Checking…' : 'Refresh reactions'}</button>}
+      </div>
+    </div>
+    {feedback && <div className="discord-reaction-row">
+      {feedback.reactions.length ? <ul aria-label="Reaction totals">
+        {feedback.reactions.map(item => <li key={item.customID ?? item.name}>{item.customID ? `:${item.name}:` : item.name} <b>{item.count}</b></li>)}
+      </ul> : <span>No reactions yet</span>}
+      <small>Checked {new Date(feedback.checkedAt).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})}</small>
+    </div>}
+    {problem && <p className="media-error" role="status">{problem}</p>}
+    {supported.length > 0 && <div className="discord-reaction-export">
+      <button className="text-button" type="button" aria-expanded={showCopy} onClick={() => setShowCopy(!showCopy)}>Use reactions in a reel</button>
+      {showCopy && <label>Copy this into <strong>Details → Discord commentary</strong> on a reel. Choose where it appears.
+        <textarea readOnly rows={2} value={JSON.stringify({reactions: supported.map(item => ({symbol: item.name, count: item.count}))})}
+          onFocus={event => event.currentTarget.select()}/>
+      </label>}
+    </div>}
+  </section>;
 }
 
 export function DiscordReelButton({reelID}: {reelID: string}) {

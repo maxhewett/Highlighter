@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { request } from './api';
-import type { ArenyzeSettings, FinalsContextSettings, FinalsRoster, PlayScopeConnection, PlayScopeSettings } from './api';
+import type { ArenyzeSettings, DiscordPlayerLinks, FinalsContextSettings, FinalsRoster, PlayScopeConnection, PlayScopeSettings } from './api';
 
 export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
   return <section className="settings-panel finals-integrations">
@@ -198,6 +198,7 @@ function RosterSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [revision, setRevision] = useState(0);
   const apply = (roster: FinalsRoster) => setDraft({players: roster.players.join('\n'), clubURL: roster.clubURL ?? ''});
   useEffect(() => {
     const abort = new AbortController();
@@ -215,6 +216,7 @@ function RosterSettings() {
         clubURL: value.clubURL.trim() || undefined,
       }));
       setSaved(true);
+      setRevision(value => value + 1);
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -237,5 +239,78 @@ function RosterSettings() {
       </div>
     </form>}
     {error && <p className="media-error" role="alert">{error}</p>}
+    <PlayerLinksSettings key={revision}/>
   </>;
+}
+
+function PlayerLinksSettings() {
+  const [links, setLinks] = useState<DiscordPlayerLinks>();
+  const [embarkID, selectPlayer] = useState('');
+  const [discordUserID, selectMember] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const route = 'settings/player-links';
+
+  useEffect(() => {
+    const abort = new AbortController();
+    request<DiscordPlayerLinks>(route, 'GET', undefined, abort.signal).then(setLinks).catch(reason => {
+      if (!abort.signal.aborted) setError(String(reason));
+    });
+    return () => abort.abort();
+  }, []);
+
+  async function save(player: string, member?: string) {
+    setBusy(true); setNotice(''); setError('');
+    try {
+      setLinks(await request<DiscordPlayerLinks>(route, 'PUT', {embarkID: player, discordUserID: member}));
+      selectPlayer(''); selectMember('');
+      setNotice(member ? 'Player linked for future reels.' : 'Profile unlinked for future reels.');
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const available = links?.members.filter(member => !links.links.some(link =>
+    link.member.id === member.id && link.embarkID !== embarkID)) ?? [];
+  return <div className="player-links">
+    <h3>Discord player cards</h3>
+    <p>Highlighter automatically uses the Discord profile linked to this server’s finals.id account. Other players can be linked from SwiftBot.</p>
+    {links?.automatic && <ul className="player-links-list" aria-label="Automatic player link"><li>
+      <span><strong>{links.automatic.embarkID}</strong><small>{links.automatic.member.displayName}</small></span>
+      <small>Linked by finals.id</small>
+    </li></ul>}
+    {links && !links.paired && <p><a href="#publishing">Pair SwiftBot in Publishing</a> to find Discord profiles.</p>}
+    {links?.paired && !links.players.length && <p>Save a full Embark ID or finals.id profile above to link a player.</p>}
+    {links?.paired && links.players.length > 0 && links.members.length === 0 &&
+      <p>Profiles appear when SwiftBot syncs an eligible message with name and avatar sharing enabled.</p>}
+    {!!links?.links.length && <ul className="player-links-list" aria-label="Linked player profiles">
+      {links.links.map(({embarkID: player, member}) => <li key={player}>
+        <span><strong>{player}</strong><small>{member.displayName}{member.username && ` · @${member.username}`}</small></span>
+        <button type="button" className="secondary-button" aria-label={`Unlink ${player}`} disabled={busy}
+          onClick={() => void save(player)}>Unlink</button>
+      </li>)}
+    </ul>}
+    {links?.paired && links.players.length > 0 && links.members.length > 0 &&
+      <form className="clip-destination-form" onSubmit={event => { event.preventDefault(); void save(embarkID, discordUserID); }}>
+        <div className="player-link-fields">
+          <label>FINALS player<select value={embarkID} onChange={event => { selectPlayer(event.target.value); selectMember(''); }}>
+            <option value="">Choose a saved player</option>
+            {links.players.map(player => <option key={player} value={player}>{player}</option>)}
+          </select></label>
+          <label>Discord profile<select value={discordUserID} disabled={!embarkID} onChange={event => selectMember(event.target.value)}>
+            <option value="">Choose a shared profile</option>
+            {available.map(member => <option key={member.id} value={member.id}>
+              {member.displayName}{member.username && ` (@${member.username})`}
+            </option>)}
+          </select></label>
+        </div>
+        <div className="settings-actions"><button type="submit" className="primary-button"
+          disabled={busy || !embarkID || !discordUserID}>Link player</button></div>
+      </form>}
+    {notice && <p role="status">{notice}</p>}
+    {error && <p className="media-error" role="alert">{error}</p>}
+  </div>;
 }

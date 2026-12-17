@@ -40,16 +40,21 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/calibration/recordings/:uuid/inspect | Original frame and optional HUD crop and OCR |
 | POST | /api/v1/montages | Queued or matching active montage job |
 | GET | /api/v1/montages/:jobUUID | Completed MontageReport with its request, source clip ranges and MP4 metadata |
-| POST | /api/v1/montages/:jobUUID/rebuild | Queue a fresh edit from current analyses for the saved period without posting to Discord |
+| POST | /api/v1/montages/:jobUUID/rebuild | Queue a private edit for the saved period. An approved commentary edit retains its saved cuts and requires full access. |
+| POST | /api/v1/montages/:jobUUID/comments | With full access, queue a copy with an approved `{clipIndex, comment}` overlay. The clip index starts at zero and `comment.time` is in seconds in the original recording. |
 | GET | /api/v1/montages/:jobUUID/video | Completed MP4 with byte ranges and optional `?download=true` |
 | GET | /api/v1/montages/:jobUUID/poster | Authorized JPEG cover for a completed montage when available |
-| GET | /api/v1/publishing/discord | Schedules, status by cadence, pending builds, and recent deliveries. Optional `?reelID=` lists deliveries for that reel and its current destination. |
+| GET | /api/v1/publishing/discord | Schedules, status by cadence, pending builds, recent deliveries and the latest confirmed post. Optional `?reelID=` scopes deliveries to that reel and its current destination. |
 | POST | /api/v1/publishing/discord/settings | Save schedule and optionally replace or clear the webhook |
 | POST | /api/v1/publishing/discord/check | Verify a draft or saved Discord webhook without sending a post |
 | POST | /api/v1/publishing/discord/run | Build and queue the latest completed session using saved settings, or return its existing delivery |
 | POST | /api/v1/publishing/discord/run/:cadence | Build and post the latest completed `daily`, `weekly`, `monthly`, or `rankedSeason` period, or return its existing delivery |
 | POST | /api/v1/publishing/discord/reels/:jobUUID | Queue a finished individual or daily reel for the configured Discord destination |
 | POST | /api/v1/publishing/discord/deliveries/:deliveryID/retry | Retry a failed scheduled build or a failed upload |
+| POST | /api/v1/publishing/discord/deliveries/:deliveryID/reactions | With full access, refresh a confirmed post through its saved webhook. The returned delivery can include aggregate `feedback`. |
+| GET | /api/v1/publishing/discord/swiftbot | With full access, read the paired channel and reply inbox. Pass `?reelID=` to review messages for the reel's period and receive optional play suggestions. |
+| POST, DELETE | /api/v1/publishing/discord/swiftbot/pair | With full access, rotate or revoke the channel-bound SwiftBot key. The POST response shows the new key once. |
+| GET, PUT | /api/v1/swiftbot/replies | SwiftBot bearer-key route over loopback or HTTPS. GET takes `guildID` and `channelID` and returns bounded `postIDs`. PUT saves a scan for that same channel. |
 | GET | /api/v1/jobs | PersistentJob[] |
 | GET | /api/v1/jobs/:uuid/preview | Latest JPEG for a running highlight scan, or 404 when unavailable |
 | POST | /api/v1/jobs/:uuid/retry | Status; only failed/cancelled jobs |
@@ -136,3 +141,7 @@ New exports can include `highlightCounts.killStreaks`, the number of qualifying 
 Calibration inspection accepts `time` in source seconds and an optional `region` with `id`, `x`, `y`, `width` and `height` in normalized top-left coordinates. Crop requests optionally accept `languages` (defaults to `["en-US"]`) and `luminance` (defaults to false). The response includes the decoded frame's `time`, a `frame` and optional `crop` each with `width`, `height` and base64 `jpeg`, and OCR `lines` with text, confidence and crop-relative top-left bounds. Inspection is limited to ready recordings under configured watch roots and responds with HTTP 429 when another calibration request is active. Drafts use the shared HUD profile JSON schema and must have `calibrated: false` and empty `rules`.
 
 Daily montage requests can also send `players`, a list of handles or public finals.id player URLs. This selects clips anchored by matching named cues. The settings request takes a `schedule` object with `enabled`, `time` (HH:mm), `timeZone`, `dateBasis`, `maxSeconds`, `players`, and optional `clubURL`, `sessionStart`, `sessionEnd`, `savedPlayersOnly`, and `uploadLimitMB`. Both session times must be supplied together. The session starts the prior day, and an end earlier than the start rolls over to the posting day. Set `savedPlayersOnly: false` to include all eligible clips. The attachment limit is 20 MB by default and accepts 5 through 1,000 MB. A confirmed size rejection retries at a smaller limit when possible. Status can include the last scheduler check and a learned webhook limit. Delivery records can include `attachmentBytes`, `attachmentCompressed`, and `fallbackLimitMB`. Set `keepRoster: true` to retain the saved players and club while changing the schedule. Include `webhook` to replace the saved Discord URL or `clearWebhook: true` to disconnect and disable scheduling. The saved URL is write-only. An uncertain delivery requires checking the target channel.
+
+`GET /api/v1/settings/player-links` returns pairing status, saved full Embark IDs, profiles shared in the paired channel, and saved links. The optional `automatic` link is verified by the connected finals.id account. `PUT` accepts `{"embarkID":"Player#1234","discordUserID":"…"}`. A request that omits `discordUserID` removes the manual link. Both routes use full management access. Montage `playerCard.discord` may include `displayName`, `username`, and a bounded base64 `avatarPNG` for the profile captured at render time.
+
+`POST /api/v1/swiftbot/control` requires the scoped SwiftBot bearer key on loopback or HTTPS. Send `guildID`, `channelID`, and `action` (status, scan, or reel). It returns a short private `message` or a standard API error. `PUT /api/v1/publishing/discord/swiftbot/controls` accepts `{"enabled":true}` from a management session to allow scan and reel commands. Those commands check folders or queue an export for the latest completed session. The reply review response includes `controlsEnabled` when paired.

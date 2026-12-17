@@ -16,10 +16,12 @@ public struct HighlightPipeline: Sendable {
     private let validateSource: @Sendable (Recording) async throws -> URL
     private let finalsLookup: ArenyzeMatches?
     private let finalsRoster: @Sendable () async throws -> FinalsRoster
+    private let discord: DiscordPublisher?
     private let video: VideoProcessor
 
     public init(store: LibraryStore, outputs: ClipOutputs, posters: URL? = nil, previews: URL? = nil, theme: ReelTheme = .init(),
                 finalsLookup: ArenyzeMatches? = nil, finalsRoster: @escaping @Sendable () async throws -> FinalsRoster = { .init() },
+                discord: DiscordPublisher? = nil,
                 video: VideoProcessor = .init(),
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
@@ -29,6 +31,7 @@ public struct HighlightPipeline: Sendable {
         self.theme = theme
         self.finalsLookup = finalsLookup
         self.finalsRoster = finalsRoster
+        self.discord = discord
         self.video = video
         self.validateSource = validateSource
     }
@@ -134,6 +137,14 @@ public struct HighlightPipeline: Sendable {
         let timeline = RecordingMatchTimeline.infer(clock: RecordingMatchClock(recording: recording),
             matches: [match].compactMap { $0 }, cues: cues, confirmedMatchID: linkedMatch?.providerMatchID)
         let mode = identifiedRecording.gameMode ?? HUDCue.inferredFinalsMode(from: cues)
+        let sightings: [LoadoutSighting]?
+        if let saved = scan.loadoutSightings {
+            sightings = saved
+        } else {
+            sightings = (try? await FrameAnalyzer.observedLoadouts(source: source, within: scan.range, cues: cues,
+                                                                   configuredPlayer: recording.player))
+            try Task.checkCancellation()
+        }
         let segments = cuts.map { cut in
             var segment = cut
             let activity = cut.cues.compactMap { cuesByID[$0] }
@@ -144,6 +155,7 @@ public struct HighlightPipeline: Sendable {
             } ?? cut.caption
             segment.caption = caption?
                 .withRankedPlayer(from: snapshots)
+                .withLoadout(from: sightings ?? [], visibleSource: ScanRange(start: cut.start, end: cut.end))
             if var caption = segment.caption, caption.perspective == .firstPerson,
                let player = caption.player, let finals, finals.matches(player) {
                 caption.rankedPlayer = finals.hidesRank ? nil : finals.profile ?? caption.rankedPlayer
@@ -168,10 +180,19 @@ public struct HighlightPipeline: Sendable {
         let rendered: ReelArtifact?
         if let identity {
             try await store.setReelProgress(job.id, phase: .rendering)
+            var cards: [MontagePlayerCard?]?
+            if presentation == .framed, let discord {
+                do { cards = try await discord.cardsWithPlayerProfiles(segments.map { MontagePlayerCard(caption: $0.caption) }) }
+                catch is CancellationError { throw CancellationError() }
+                catch {
+                    try? await store.appendDiagnostic(.init(area: .publishing, level: .warning, reference: job.id.uuidString,
+                        message: "Couldn’t load linked player profiles. The highlight can still render."), repeatAfter: 60)
+                }
+            }
             let local = try outputs.beginRender(job.id)
             rendered = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
                 destination: local, theme: theme, presentation: presentation,
-                thumbnail: presentation == .framed ? theme.recordingThumbnail(recording.id) : nil) { fraction in
+                thumbnail: presentation == .framed ? theme.recordingThumbnail(recording.id) : nil, playerCards: cards) { fraction in
                     try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
                 }
             _ = try await validateSource(recording)
@@ -191,7 +212,7 @@ public struct HighlightPipeline: Sendable {
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
             posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.arenaGraphicsVersion,
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
-            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation
+            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

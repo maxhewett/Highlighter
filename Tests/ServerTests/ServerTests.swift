@@ -403,7 +403,7 @@ import JobEngine
         #expect(request.value(forHTTPHeaderField: "api-key") == nil)
         let result: String
         if url.path == "/v1/me" {
-            result = #"{"username":"Fixture#0042"}"#
+            result = #"{"username":"Fixture#0042","discord":{"id":"123456789012345682","username":"fixture","avatar":"https://cdn.discordapp.com/avatars/123456789012345682/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"}}"#
         } else if url.path.hasSuffix("/bracket") {
             #expect(url.absoluteString.hasSuffix("/Fixture%230042/matches/opaque-fixture-id/bracket"))
             // Synthetic finals.id bracket with same-team, duplicate-handle and redacted rows.
@@ -444,9 +444,15 @@ import JobEngine
     let settings = "/api/v1/settings/finals-id"
     let headers: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
     let app = try await Application.make(.testing)
+    let publisher = DiscordPublisher(store: store, storage: root, webRoot: web, transport: .init { request, _ in
+        let url = try #require(request.url)
+        #expect(url.absoluteString == "https://cdn.discordapp.com/avatars/123456789012345682/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png?size=64")
+        return (Data([137, 80, 78, 71, 13, 10, 26, 10]), try #require(HTTPURLResponse(url: url, statusCode: 200,
+                    httpVersion: nil, headerFields: nil)))
+    }, finalsLookup: client)
     do {
         try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
-                      worker: JobWorker(store: store) { _ in }, finalsLookup: client)
+                      worker: JobWorker(store: store) { _ in }, discord: publisher, finalsLookup: client)
         try await app.testing().test(.PUT, settings, headers: headers, body: ByteBuffer(string: #"{"apiKey":"ftk_synthetic"}"#), afterResponse: {
             #expect($0.status == .ok)
             #expect(!$0.body.string.contains("ftk_synthetic"))
@@ -457,6 +463,12 @@ import JobEngine
             #expect($0.status == .ok)
             #expect($0.body.string.contains("Fixture#0042"))
         })
+        let linked = try await publisher.playerLinks()
+        #expect(!linked.paired && linked.automatic?.embarkID == "Fixture#0042")
+        #expect(linked.automatic?.member.username == "fixture")
+        let cards = try await publisher.cardsWithPlayerProfiles([.init(name: "Fixture"), .init(name: "Fixture", embarkID: "Fixture#0001")])
+        #expect(cards[0]?.discord?.avatarPNG != nil)
+        #expect(cards[1]?.discord == nil)
         try await app.testing().test(.POST, recordingPath + "/match/lookup", headers: headers,
                                      body: ByteBuffer(string: "{}"), afterResponse: {
             let rows = try $0.content.decode([MatchCandidate].self)
@@ -704,6 +716,9 @@ import JobEngine
         try await app.testing().test(.GET, "/api/v1/settings/finals-roster", headers: host, afterResponse: {
             #expect($0.status == .forbidden)
         })
+        try await app.testing().test(.GET, "/api/v1/settings/player-links", headers: host, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
         try await app.testing().test(.PUT, "/api/v1/settings/finals-id/automatic-context", headers: localWrite,
                                      body: ByteBuffer(string: #"{"automatic":true}"#), afterResponse: {
             #expect($0.status == .forbidden)
@@ -781,6 +796,20 @@ import JobEngine
             #expect(monitor.scanIntervalSeconds == 60 && !monitor.automaticHighlights)
         })
         try await app.testing().test(.GET, "/api/v1/publishing/discord", headers: headers, afterResponse: { #expect($0.status == .ok) })
+        let reactionCheck = "/api/v1/publishing/discord/deliveries/unknown/reactions"
+        try await app.testing().test(.POST, reactionCheck, headers: headers, afterResponse: { #expect($0.status == .notFound) })
+        try await app.testing().test(.GET, "/api/v1/publishing/discord/swiftbot", headers: headers,
+                                     afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.GET, "/api/v1/settings/player-links", headers: headers, afterResponse: {
+            #expect($0.status == .ok)
+            let status = try $0.content.decode(DiscordPlayerLinks.self)
+            #expect(!status.paired)
+        })
+        try await app.testing().test(.PUT, "/api/v1/settings/player-links", headers: headers,
+                                     body: ByteBuffer(string: #"{"embarkID":"Untracked#1234"}"#),
+                                     afterResponse: { #expect($0.status == .badRequest) })
+        try await app.testing().test(.GET, "/api/v1/swiftbot/replies", headers: ["Host": "10.36.4.8:8798"],
+                                     afterResponse: { #expect($0.status == .forbidden) })
         try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: headers,
                                      body: ByteBuffer(string: #"{"role":"parent"}"#), afterResponse: {
             let settings = try $0.content.decode(InstanceStatus.self)
@@ -808,6 +837,10 @@ import JobEngine
             #expect(saved.presentation == .fullFrame)
         })
         let crossOrigin: HTTPHeaders = ["Host": "10.36.4.8:8798", "Origin": "http://192.168.2.8:8798"]
+        try await app.testing().test(.POST, reactionCheck, headers: crossOrigin, afterResponse: { #expect($0.status == .forbidden) })
+        let commentary = "/api/v1/montages/\(UUID())/comments"
+        try await app.testing().test(.POST, commentary, headers: headers, afterResponse: { #expect($0.status == .notFound) })
+        try await app.testing().test(.POST, commentary, headers: crossOrigin, afterResponse: { #expect($0.status == .forbidden) })
         try await app.testing().test(.PUT, "/api/v1/settings/folder-processing", headers: crossOrigin, body: body,
                                      afterResponse: { #expect($0.status == .forbidden) })
         #expect(PhoneAccessConfiguration.isTrustedPeer("172.20.30.40"))
@@ -875,15 +908,21 @@ private func discordPayload(from body: Data) throws -> [String: Any] {
 private actor CapturedDiscordPosts {
     var count = 0
     var checks = 0
+    var reactionChecks = 0
 
     func send(_ request: URLRequest, _ body: Data) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
         if request.httpMethod == "GET" {
-            checks += 1
             #expect(url.host == "discord.com")
             #expect(url.query == nil)
             #expect(body.isEmpty)
+            if url.path.hasSuffix("/messages/123456789012345679") {
+                reactionChecks += 1
+                let message = #"{"id":"123456789012345679","content":"PRIVATE_FIXTURE_TEXT","reactions":[{"count":\#(reactionChecks + 3),"emoji":{"id":null,"name":"🔥"}},{"count":2,"emoji":{"id":"123456789012345682","name":"thumbsup_custom"}}]}"#
+                return (Data(message.utf8), response)
+            }
+            checks += 1
             return (Data(#"{"id":"123456789012345678","type":1,"name":"Fixture channel","token":"SYNTHETIC_TOKEN_FOR_TESTS","guild_id":"123456789012345680","channel_id":"123456789012345681"}"#.utf8), response)
         }
         count += 1
@@ -909,8 +948,12 @@ private actor ScheduledUploadFixture {
     private(set) var receivedBytes: [Int] = []
     private(set) var captions: [String] = []
     let acceptedBytes: Int?
+    let expectsCover: Bool
 
-    init(acceptedBytes: Int? = nil) { self.acceptedBytes = acceptedBytes }
+    init(acceptedBytes: Int? = nil, expectsCover: Bool = false) {
+        self.acceptedBytes = acceptedBytes
+        self.expectsCover = expectsCover
+    }
 
     func send(_ request: URLRequest, _ body: Data) throws -> (Data, HTTPURLResponse) {
         count += 1
@@ -919,11 +962,16 @@ private actor ScheduledUploadFixture {
         #expect(body.range(of: Data("ftyp".utf8)) != nil)
         let payload = try discordPayload(from: body)
         captions.append(try #require(payload["content"] as? String))
-        let embeds = try #require(payload["embeds"] as? [[String: Any]])
-        #expect((embeds.first?["image"] as? [String: String])?["url"] == "attachment://reel-cover.jpg")
-        #expect((payload["attachments"] as? [[String: Any]])?.last?["filename"] as? String == "reel-cover.jpg")
-        #expect(body.range(of: Data("name=\"files[1]\"; filename=\"reel-cover.jpg\"".utf8)) != nil)
-        #expect(body.range(of: Data([0xff, 0xd8, 0xff])) != nil)
+        if expectsCover {
+            let embeds = try #require(payload["embeds"] as? [[String: Any]])
+            #expect((embeds.first?["image"] as? [String: String])?["url"] == "attachment://reel-cover.jpg")
+            #expect((payload["attachments"] as? [[String: Any]])?.last?["filename"] as? String == "reel-cover.jpg")
+            #expect(body.range(of: Data("name=\"files[1]\"; filename=\"reel-cover.jpg\"".utf8)) != nil)
+        } else {
+            #expect(payload["embeds"] == nil)
+            #expect((payload["attachments"] as? [[String: Any]])?.count == 1)
+            #expect(body.range(of: Data("name=\"files[1]\"".utf8)) == nil)
+        }
         receivedBytes.append(body.count)
         if let acceptedBytes, body.count > acceptedBytes {
             let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil))
@@ -963,11 +1011,12 @@ func discordSizeRejectionRetriesWithSmallerAttachmentFromSameReel(legacyFailure:
         artifact: ReelArtifact(duration: 2, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0, fileSize: Int64(size))))
 
     let fallback = legacyFailure ? 50 : 5
-    let fixture = ScheduledUploadFixture(acceptedBytes: fallback * 1_000_000 - 100_000)
+    let fixture = ScheduledUploadFixture(acceptedBytes: fallback * 1_000_000 - 100_000, expectsCover: true)
     let transport = DiscordTransport { request, payload in try await fixture.send(request, payload) }
     let publisher = DiscordPublisher(store: store, storage: root, webRoot: root.appendingPathComponent("web"), transport: transport)
     var schedule = DiscordSchedule()
     schedule.uploadLimitMB = legacyFailure ? 100 : 250
+    schedule.includeCoverImage = true
     let settings = try JSONSerialization.jsonObject(with: JSONCoding.encoder().encode(schedule))
     let payload = try JSONSerialization.data(withJSONObject: [
         "schedule": settings,
@@ -1514,8 +1563,8 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
 
         let optionsForReel = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
                                                  transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45)
-        let clip = MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Fixture",
-                               start: 0, end: 1)
+        let clip = MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Monaco cashout defense",
+                               start: 0, end: 1, arena: ReelArena(map: "Monaco", mode: "Cashout"))
         let plan = DailyMontagePlan(request: optionsForReel, clips: [clip])
         let job = try await store.enqueueMontage(plan)
         _ = try await store.claimNext()
@@ -1532,6 +1581,136 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
         #expect(await captured.count == 1)
         #expect(try await store.discordDelivery(first.id)?.state == .posted)
         #expect(try await publisher.queue(reelID: job.id).state == .posted)
+        let feedbackEndpoint = "/api/v1/publishing/discord/deliveries/\(first.id)/reactions"
+        try await app.testing().test(.POST, feedbackEndpoint, headers: headers, afterResponse: { response in
+            #expect(response.status == .ok)
+            let saved = try response.content.decode(DiscordDelivery.self)
+            #expect(saved.feedback?.reactions.map(\.count) == [4, 2])
+            #expect(!response.body.string.contains(credential))
+            #expect(!response.body.string.contains("PRIVATE_FIXTURE_TEXT"))
+        })
+        let cached = try await restarted.refreshReactions(first.id)
+        #expect(cached.feedback?.reactions.first?.count == 4)
+        #expect(await captured.reactionChecks == 1)
+        let refreshed = try await restarted.refreshReactions(first.id, now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) + 31))
+        #expect(refreshed.feedback?.reactions.first?.count == 5)
+        #expect(try await store.discordDelivery(first.id)?.feedback == refreshed.feedback)
+
+        let swiftBot = "/api/v1/publishing/discord/swiftbot"
+        let bridge = "/api/v1/swiftbot/replies"
+        let targets = bridge + "?guildID=123456789012345680&channelID=123456789012345681"
+        try await app.testing().test(.GET, targets, headers: headers, afterResponse: { #expect($0.status == .unauthorized) })
+        let paired = try await app.testing().sendRequest(.POST, swiftBot + "/pair", headers: headers)
+        #expect(paired.status == .ok)
+        let key = try paired.content.get(String.self, at: "key")
+        var relayHeaders = headers
+        relayHeaders.bearerAuthorization = .init(token: key)
+        let control = "/api/v1/swiftbot/control"
+        func command(_ action: String, channelID: String = "123456789012345681") -> ByteBuffer {
+            ByteBuffer(string: """
+                {"action":"\(action)","guildID":"123456789012345680","channelID":"\(channelID)"}
+                """)
+        }
+        try await app.testing().test(.POST, control, headers: headers, body: command("status"), afterResponse: {
+            #expect($0.status == .unauthorized)
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("status"), afterResponse: {
+            #expect($0.status == .ok && $0.body.string.contains("is online"))
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan"), afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        try await app.testing().test(.PUT, swiftBot + "/controls", headers: headers,
+                                     body: ByteBuffer(string: #"{"enabled":true}"#), afterResponse: { #expect($0.status == .noContent) })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan", channelID: "123456789012345690"),
+                                     afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan"), afterResponse: {
+            #expect($0.status == .ok && $0.body.string.contains("watched folders"))
+        })
+        try await app.testing().test(.GET, targets, headers: relayHeaders, afterResponse: {
+            let result = try $0.content.decode(SwiftBotReplyTargets.self)
+            #expect(result.postIDs == ["123456789012345679"])
+        })
+        try await app.testing().test(.GET, targets.replacingOccurrences(of: "123456789012345681", with: "123456789012345690"),
+                                     headers: relayHeaders, afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.GET, "/api/v1/library", headers: relayHeaders, afterResponse: {
+            #expect(!$0.body.string.contains(key))
+        })
+        func replyScan(seconds: UInt64, relation: String) throws -> ByteBuffer {
+            let postID: UInt64 = 123456789012345679
+            let replyID = postID + ((seconds * 1_000) << 22)
+            return ByteBuffer(bytes: try JSONSerialization.data(withJSONObject: [
+                "guildID": "123456789012345680", "channelID": "123456789012345681", "postIDs": [String(postID)],
+                "replies": [["id": String(replyID), "postID": String(postID), "relation": relation,
+                             "text": "Monaco cashout save https://example.test/private", "author": "Sky", "username": "sky",
+                             "userID": "123456789012345682",
+                             "reactions": [["symbol": "🔥", "count": 4]]]]
+            ]))
+        }
+        try await app.testing().test(.PUT, bridge, headers: relayHeaders, body: try replyScan(seconds: 181, relation: "nearby"),
+                                     afterResponse: { #expect($0.status == .badRequest) })
+        try await app.testing().test(.PUT, bridge, headers: relayHeaders, body: try replyScan(seconds: 60, relation: "nearby"),
+                                     afterResponse: { #expect($0.status == .noContent) })
+        try await app.testing().test(.GET, swiftBot + "?reelID=\(job.id)", headers: headers, afterResponse: {
+            let result = try $0.content.decode(SwiftBotReplyReview.self)
+            #expect(result.replies.first?.reply.text == "Monaco cashout save")
+            #expect(result.replies.first?.reply.relation == .nearby)
+            #expect(result.replies.first?.reply.username == "sky")
+            #expect(result.replies.first?.suggestedClip == 0)
+            #expect(result.replies.first?.evidence == .matchingDetails)
+            #expect(!$0.body.string.contains(key))
+        })
+        _ = try await publisher.updateFinalsRoster(players: ["Sky#1024", "Other#2048"], clubURL: nil)
+        let links = "/api/v1/settings/player-links"
+        try await app.testing().test(.GET, links, headers: headers, afterResponse: {
+            let result = try $0.content.decode(DiscordPlayerLinks.self)
+            #expect(result.paired)
+            #expect(result.members.first?.displayName == "Sky")
+            #expect(!$0.body.string.contains(key))
+        })
+        let link = ByteBuffer(string: #"{"embarkID":"Sky#1024","discordUserID":"123456789012345682"}"#)
+        try await app.testing().test(.PUT, links, headers: headers, body: link, afterResponse: {
+            #expect($0.status == .ok)
+            let result = try $0.content.decode(DiscordPlayerLinks.self)
+            #expect(result.links.first?.embarkID == "Sky#1024")
+        })
+        let duplicate = ByteBuffer(string: #"{"embarkID":"Other#2048","discordUserID":"123456789012345682"}"#)
+        try await app.testing().test(.PUT, links, headers: headers, body: duplicate, afterResponse: {
+            #expect($0.status == .badRequest)
+        })
+        let profiles = try await publisher.cardsWithPlayerProfiles([
+            .init(name: "Sky"), .init(name: "Sky", embarkID: "Sky#9999"), .init(name: "Other")
+        ])
+        #expect(profiles[0]?.embarkID == "Sky#1024")
+        #expect(profiles[0]?.discord?.username == "sky")
+        #expect(profiles[1]?.discord == nil)
+        #expect(profiles[2]?.discord == nil)
+        let readBack = DiscordPublisher(store: store, storage: root, webRoot: root.appendingPathComponent("web"), transport: transport)
+        #expect(try await readBack.playerLinks().links.first?.embarkID == "Sky#1024")
+        _ = try await publisher.updateFinalsRoster(players: ["Sky#1024", "Sky#9999"], clubURL: nil)
+        let ambiguousName = try await publisher.cardsWithPlayerProfiles([.init(name: "Sky"), .init(name: "Sky", embarkID: "Sky#1024")])
+        #expect(ambiguousName[0]?.discord == nil)
+        #expect(ambiguousName[1]?.discord?.username == "sky")
+        let weekly = DailyMontageRequest.automatic(day: "2026-11-30", throughDay: "2026-12-06",
+            timeZone: "Pacific/Auckland", cadence: .weekly)
+        let weeklyPlay = MontageClip(recordingID: clip.recordingID, sourceFingerprint: clip.sourceFingerprint,
+            sourceReelID: job.id, recordingTitle: clip.recordingTitle, start: 0, end: 6, arena: clip.arena)
+        let weeklyPlan = DailyMontagePlan(request: weekly, clips: [weeklyPlay])
+        let automatic = try await publisher.attachWeeklyCommentary(to: weeklyPlan)
+        let comment = try #require(automatic.clips.first?.comments?.first)
+        #expect(comment.text == "Monaco cashout save")
+        #expect(comment.automatic == true)
+        #expect(comment.time == 1)
+        #expect(!automatic.hasManualComments)
+        #expect(try await publisher.attachWeeklyCommentary(to: automatic) == automatic)
+        let otherPlay = MontageClip(recordingID: UUID(), sourceFingerprint: "other", sourceReelID: job.id,
+            recordingTitle: weeklyPlay.recordingTitle, start: 12, end: 18, arena: weeklyPlay.arena)
+        let ambiguous = DailyMontagePlan(request: weekly, clips: [weeklyPlay, otherPlay])
+        #expect(try await publisher.attachWeeklyCommentary(to: ambiguous) == ambiguous)
+        #expect(try await publisher.attachWeeklyCommentary(to: plan) == plan)
+        try await app.testing().test(.DELETE, swiftBot + "/pair", headers: headers, afterResponse: { #expect($0.status == .noContent) })
+        #expect(try await publisher.cardsWithPlayerProfiles(profiles).allSatisfy { $0?.discord == nil })
+        try await app.testing().test(.GET, targets, headers: relayHeaders, afterResponse: { #expect($0.status == .unauthorized) })
 
         let recordedAt = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 12)))
         let folder = WatchedFolder(id: "discord-fixture", path: root.path)
@@ -1558,6 +1737,17 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
         try await restarted.tick()
         #expect(try await store.discordDelivery(single.id)?.state == .posted)
         #expect(await captured.count == 2)
+        let comments = "/api/v1/montages/\(job.id)/comments"
+        let invalid = ByteBuffer(string: #"{"clipIndex":0,"comment":{"time":100,"text":"Outside the play"}}"#)
+        try await app.testing().test(.POST, comments, headers: headers, body: invalid, afterResponse: { #expect($0.status == .badRequest) })
+        let quote = ByteBuffer(string: #"{"clipIndex":0,"comment":{"time":0.1,"text":"Nice save! https://example.org/test","reactions":[{"symbol":"🔥","count":4}]}}"#)
+        let copy = try await app.testing().sendRequest(.POST, comments, headers: headers, body: quote)
+        #expect(copy.status == .ok)
+        let copyID = try copy.content.decode(PersistentJob.self).id
+        #expect(copyID != job.id)
+        let revised = try #require(await store.montagePlan(copyID))
+        #expect(revised.clips.first?.comments == [.init(time: 0.1, text: "Nice save!", reactions: [.init(symbol: "🔥", count: 4)])])
+        #expect(try await store.montagePlan(job.id) == plan)
         try await app.asyncShutdown()
     } catch {
         try await app.asyncShutdown()

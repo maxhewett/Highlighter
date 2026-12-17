@@ -1,6 +1,6 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, CalendarDays, Clock3, Ellipsis, Film, FolderOpen, House, LoaderCircle, RefreshCw, ScanLine, Scissors, Send, Settings } from 'lucide-react';
+import { Activity, CalendarDays, Clock3, Ellipsis, Film, FolderOpen, History, House, LoaderCircle, Palette, RefreshCw, ScanLine, Scissors, Send, Settings, SunMoon } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { featuredReels, request } from './api';
 import type { Job, Library, Recording, ServerStatus } from './api';
@@ -10,6 +10,7 @@ import { Publishing } from './Publishing';
 import { WatchFolders } from './WatchFolders';
 import { SettingsView } from './SettingsView';
 import { Dashboard } from './Dashboard';
+import { AfterimageHome, TimeMachine } from './Archive';
 import { Calibration } from './Calibration';
 import { ActivityView } from './ActivityView';
 import { DiagnosticsPanel } from './Diagnostics';
@@ -19,6 +20,7 @@ import { TroubleshootingPanel } from './Troubleshooting';
 import type { Filters } from './LibraryView';
 import './tokens.css';
 import './styles.css';
+import './afterimage.css';
 
 const primary = [
   {id: 'dashboard', label: 'Home', icon: House},
@@ -27,6 +29,7 @@ const primary = [
   {id: 'daily-reels', label: 'Reels', icon: CalendarDays},
 ] as const;
 const secondary = [
+  {id: 'time-machine', label: 'Time Machine', icon: History},
   {id: 'activity', label: 'Activity', icon: Activity},
   {id: 'folders', label: 'Watch folders', icon: FolderOpen},
   {id: 'publishing', label: 'Publishing', icon: Send},
@@ -36,9 +39,15 @@ const secondary = [
 const sections = [...primary, ...secondary];
 const emptyLibrary: Library = {recordings: [], jobs: [], folders: [], scanErrors: []};
 const highlightLink = (id: string) => `#highlights?${new URLSearchParams({recording: id})}`;
+const isAfterimage = () => document.documentElement.dataset.theme === 'afterimage';
+function subscribeToAppearance(listener: () => void) {
+  document.addEventListener('highlighter-appearance', listener);
+  return () => document.removeEventListener('highlighter-appearance', listener);
+}
 
 function App() {
   const [hash, setHash] = useState(location.hash);
+  const afterimage = useSyncExternalStore(subscribeToAppearance, isAfterimage);
   const [path, query] = hash.slice(1).split('?');
   const page = sections.find(item => item.id === path) ?? primary[0];
   const params = new URLSearchParams(query);
@@ -61,6 +70,7 @@ function App() {
   const heading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef(page.id);
   const refreshID = useRef(0);
+  const [manualSync, setManualSync] = useState(false);
 
   useEffect(() => {
     const navigate = () => { setHash(location.hash); setSelectedID(null); setActionError(''); };
@@ -159,6 +169,10 @@ function App() {
   const selected = library.recordings.find(item => item.id === (selectedID ?? (page.id === 'library' && !params.has('child') ? recordingID : null)));
   const watch = (recording: Recording) => setSelectedID(recording.id);
   const connection = error ? 'Disconnected' : online ? 'Live updates' : loaded ? 'Polling for updates' : 'Connecting';
+  async function syncLibrary() {
+    setManualSync(true);
+    try { await refresh(); } finally { setManualSync(false); }
+  }
 
   return <div className="app">
     <a className="skip-link" href="#page-content" onClick={event => {
@@ -166,16 +180,19 @@ function App() {
       heading.current?.focus();
     }}>Skip to content</a>
     <AppNav current={page.id} running={running} queued={queued} libraryLoaded={loaded}
-      connection={connection} live={online && !error} refresh={refresh}/>
+      connection={connection} live={online && !error} refresh={syncLibrary} syncing={manualSync} afterimage={afterimage}/>
     <main className="content" id="page-content">
       {error && page.id !== 'settings' && <div className="error" role="alert"><span>{error}</span><button onClick={() => void refresh()}>Retry</button></div>}
       {actionError && <div className="error" role="alert"><span>{actionError}</span><button onClick={() => setActionError('')}>Dismiss</button></div>}
-      <div className="page-enter" key={page.id}>
+      <div className="page-enter" key={page.id} data-page={page.id}>
         <h1 ref={heading} tabIndex={-1} className={page.id === 'dashboard' || focusedReel ? 'sr-only' : 'page-title'}>{page.label}</h1>
         {!loaded && page.id !== 'settings' ? <div className="empty" role="status"><LoaderCircle className="spin" size={24}/>
           <p>{error ? 'Waiting for the server' : 'Opening your library…'}</p></div> : <>
-          {page.id === 'dashboard' && <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink}
-            canBuildReels={canBuildReels}/>}
+          {page.id === 'dashboard' && (afterimage
+            ? <AfterimageHome library={library} reels={reels} openRecording={watch} highlightLink={highlightLink} canBuildReels={canBuildReels}/>
+            : <Dashboard library={library} reels={reels} openRecording={watch} highlightLink={highlightLink} canBuildReels={canBuildReels}/>)}
+          {page.id === 'time-machine' && <TimeMachine library={library} reels={reels}
+            openRecording={watch} highlightLink={highlightLink} canBuildReels={canBuildReels}/>}
           {page.id === 'library' && <>
             <nav className="activity-tabs library-tabs" aria-label="Library views">
               <a className="secondary-button" href="#library" aria-current={!recordingsView ? 'page' : undefined}>Games</a>
@@ -235,9 +252,9 @@ function App() {
   </div>;
 }
 
-function AppNav({current, running, queued, libraryLoaded, connection, live, refresh}: {
+function AppNav({current, running, queued, libraryLoaded, connection, live, refresh, syncing, afterimage}: {
   current: string; running?: Job; queued: number; libraryLoaded: boolean; connection: string;
-  live: boolean; refresh: () => Promise<void>;
+  live: boolean; refresh: () => Promise<void>; syncing: boolean; afterimage: boolean;
 }) {
   const more = useRef<HTMLDetailsElement>(null);
   const progress = running ? Math.round(100 * Math.min(1, Math.max(0, running.progress))) : undefined;
@@ -259,11 +276,15 @@ function AppNav({current, running, queued, libraryLoaded, connection, live, refr
         {primary.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={current === id ? 'page' : undefined}>
           <Icon size={18} aria-hidden="true"/>{label}
         </a>)}
+        {afterimage && <a className="afterimage-nav-history" href="#time-machine" aria-label="Time Machine"
+          aria-current={current === 'time-machine' ? 'page' : undefined}>
+          <History size={18} aria-hidden="true"/><span>Time Machine</span><small>Rewind</small>
+        </a>}
       </nav>
       <div className="header-actions">
         <span className="connection" title={connection}><i data-live={live}/><span className="sr-only">{connection}</span></span>
         <button className="icon-button refresh-button" type="button" aria-label="Refresh library" title="Refresh library"
-          onClick={() => void refresh()}><RefreshCw size={17}/></button>
+          aria-busy={syncing} disabled={syncing} onClick={() => void refresh()}><RefreshCw size={17}/></button>
         <a className="icon-button activity-link" href="#activity" aria-label={activityText} title={activityText}
           aria-current={current === 'activity' ? 'page' : undefined}>
           {progress !== undefined ? <>
@@ -285,6 +306,15 @@ function AppNav({current, running, queued, libraryLoaded, connection, live, refr
               aria-current={current === id ? 'page' : undefined} onClick={() => { if (more.current) more.current.open = false; }}>
               <Icon size={17} aria-hidden="true"/>{label}
             </a>)}
+            <button className="appearance-toggle" type="button" data-appearance-toggle aria-pressed={afterimage}>
+              <Palette size={17} aria-hidden="true"/> Afterimage theme
+            </button>
+            {afterimage && <label className="appearance-color">
+              <SunMoon size={17} aria-hidden="true"/><span>Color scheme</span>
+              <select data-color-preference-control defaultValue={document.documentElement.dataset.colorPreference ?? 'system'}>
+                <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+              </select>
+            </label>}
             {location.protocol === 'https:' && <form method="post" action="/phone/sign-out">
               <button className="secondary-button" type="submit">Sign out</button>
             </form>}

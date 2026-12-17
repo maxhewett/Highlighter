@@ -44,6 +44,18 @@
 .publishing-automation > .error { margin-top: 12px; }
 .connection-result { margin-top: 8px; }
 .publishing-card > :last-child { margin-bottom: 0; }
+.discord-feedback-heading { display: flex; justify-content: space-between; align-items: end; gap: 9px 18px; flex-wrap: wrap; }
+.discord-feedback-heading h3 { margin-bottom: 8px; }
+.discord-feedback-heading time { display: block; color: var(--colors-secondary-text); margin-top: 2px; font-size: 12px; }
+.discord-reaction-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+.discord-reaction-row ul { display: flex; gap: 6px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.discord-reaction-row li { border: 1px solid var(--colors-border); border-radius: 20px; padding: 3px 9px; }
+.discord-reaction-row small { color: var(--colors-secondary-text); }
+.discord-reaction-export { margin-top: 6px; }
+.discord-reaction-export label { margin-bottom: 0; }
+.discord-reaction-export textarea {
+  border: 1px solid var(--colors-border); border-radius: var(--radii-small); padding: 7px 10px; background: var(--colors-background);
+}
 .publishing-actions, .publishing-links, .publishing-delivery-actions {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px;
 }

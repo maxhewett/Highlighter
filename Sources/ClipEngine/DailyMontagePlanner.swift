@@ -18,6 +18,8 @@ public enum DailyMontagePlanner {
     public static func plan(request: DailyMontageRequest, sources: [MontageSource],
                             selection: HighlightSelection = .init(), presentation: ReelPresentation? = nil) -> DailyMontagePlan {
         let players = Set(request.players ?? [])
+        let sightings = Dictionary(sources.map { ($0.recording.id, $0.report.loadoutSightings ?? []) },
+                                   uniquingKeysWith: { first, _ in first })
         let ranked = sources.flatMap { source -> [Candidate] in
             let cues = Dictionary(source.report.cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let segments = source.report.editorVersion == ReelReport.currentEditorVersion ? source.report.segments
@@ -144,6 +146,7 @@ public enum DailyMontagePlanner {
             let caption = HighlightScoring.caption(for: candidate.cues, from: start, to: end, participation: participation, moment: moment)?
                 .withRankedPlayer(from: candidate.rankedPlayers)
                 .matchingRankContext(from: candidate.savedCaption)
+                .withLoadout(from: sightings[clip.recordingID] ?? [], visibleSource: ScanRange(start: start, end: end))
             let trimmed = MontageClip(
                 recordingID: clip.recordingID, sourceFingerprint: clip.sourceFingerprint, sourceReelID: clip.sourceReelID,
                 recordingTitle: clip.recordingTitle, start: start, end: end,

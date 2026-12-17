@@ -30,6 +30,10 @@ private struct SignedReply<Credential: Encodable>: Encodable {
     var config = ServerConfiguration()
     config.storagePath = root.path
     config.webRoot = root.appendingPathComponent("web").path
+    let auth = root.appendingPathComponent("web/auth")
+    try FileManager.default.createDirectory(at: auth, withIntermediateDirectories: true)
+    try Data("/* public appearance fixture */".utf8).write(to: auth.appendingPathComponent("sign-in.css"))
+    try Data("/* protected fixture */".utf8).write(to: auth.appendingPathComponent("private.css"))
     let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
     let host = "highlighter.example.test"
     let settings = PhoneAccessConfiguration(address: "auto", port: 8798, passwordPath: code.path, proxyHostname: host)
@@ -54,6 +58,9 @@ private struct SignedReply<Credential: Encodable>: Encodable {
         let page = try await send(.GET, "/", headers)
         #expect(page.status == .ok)
         #expect(page.body.string?.contains("Sign in with a passkey") == true)
+        #expect(page.body.string?.contains("/auth/sign-in.css") == true)
+        #expect(try await send(.GET, "/auth/sign-in.css", headers).status == .ok)
+        #expect(try await send(.GET, "/auth/private.css", headers).status == .unauthorized)
         #expect(page.headers.first(name: .cacheControl) == "private, no-store")
         #expect(try await send(.GET, "/api/v1/library", headers).status == .unauthorized)
         #expect(try await send(.GET, "/api/v1/library", ["Host": host]).status == .forbidden)

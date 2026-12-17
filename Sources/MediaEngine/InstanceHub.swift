@@ -516,7 +516,7 @@ public actor InstanceHub {
         let matchRank = caption?.matchRank.flatMap { WatchRoster.handle($0.embarkID) == handle ? $0 : nil }
         let ids = [rank?.embarkID, matchRank?.embarkID, source.recording.player] + timeline.map { Optional($0.embarkID) }
         let id = WatchRoster.lookupIDs(ids.compactMap { $0 }).first { WatchRoster.handle($0) == handle }
-        return MontagePlayerCard(name: name, embarkID: id, rank: rank, matchRank: matchRank)
+        return MontagePlayerCard(name: name, embarkID: id, rank: rank, matchRank: matchRank, loadout: caption?.loadout)
     }
 
     static func angleCues(_ cues: [HUDCue], range: ScanRange, timeline: [RecordingMatchSpan], limit: Int = 8,
@@ -628,7 +628,11 @@ public actor InstanceHub {
             rank.embarkID == id && (rank.scoreAtStart.map { (0...999_999_999).contains($0) } ?? true) &&
                 (rank.delta.map { (-999_999_999...999_999_999).contains($0) } ?? true) ? rank : nil
         }
-        return MontagePlayerCard(name: card.name, embarkID: id, rank: profile, matchRank: matchRank)
+        let loadout = card.loadout.flatMap { item in
+            item.weapon.map { $0.utf8.count <= 32 && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) } ?? true
+                ? item : nil
+        }
+        return MontagePlayerCard(name: card.name, embarkID: id, rank: profile, matchRank: matchRank, loadout: loadout)
     }
 
     private static func candidates(_ highlight: SharedHighlight, from child: InstanceChild,

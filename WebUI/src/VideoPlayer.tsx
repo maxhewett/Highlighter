@@ -66,6 +66,7 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState('');
   const [showMarkers, setShowMarkers] = useState(showMarkersByDefault);
+  const [eventSeek, setEventSeek] = useState<{time: number; count: number}>();
 
   useEffect(() => {
     const video = media.current as SafariVideo | null;
@@ -152,6 +153,11 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
     if (media.current) seek(media.current.currentTime + seconds);
   }
 
+  function seekEvent(seconds: number) {
+    seek(seconds);
+    setEventSeek(previous => ({time: seconds, count: (previous?.count ?? 0) + 1}));
+  }
+
   function toggleMute() {
     const video = media.current;
     if (!video) return;
@@ -210,7 +216,8 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
   const fullscreenAction = fullscreen || expanded ? 'Exit fullscreen' : 'Fullscreen';
 
   return <div ref={root} className="video-player" role={expanded ? 'dialog' : 'group'}
-    aria-modal={expanded || undefined} aria-label={label} data-expanded={expanded} tabIndex={0} onKeyDown={handleKey}>
+    aria-modal={expanded || undefined} aria-label={label} data-expanded={expanded} data-playing={!paused && !waiting}
+    tabIndex={0} onKeyDown={handleKey}>
     <div className="video-player-stage" style={{aspectRatio: aspect}}>
       <video ref={media} src={src} poster={previewed ? undefined : poster} autoPlay={autoPlay} playsInline
         preload="metadata" tabIndex={-1}
@@ -250,7 +257,7 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
     </div>
 
     <div className="video-player-controls">
-      {showMarkers && duration > 0 && !!markers?.length && <EventRail markers={markers} duration={duration} onSeek={seek}/>}
+      {showMarkers && duration > 0 && !!markers?.length && <EventRail markers={markers} duration={duration} onSeek={seekEvent}/>}
       <div className="video-player-seek">
         <div className="video-player-rail" aria-hidden="true">
           {buffered.map(({start, end}) => <span className="video-player-buffer" key={start}
@@ -259,6 +266,8 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
           {(!showMarkers || !markers?.length) && playStarts?.filter(second => second > 0 && second < duration).map(second =>
             <span className="video-player-cut" key={second} style={{left: `${progress(second)}%`}}/>)}
         </div>
+        {eventSeek && <span key={eventSeek.count} className="video-player-seek-flash" aria-hidden="true"
+          style={{left: `${progress(eventSeek.time)}%`}}/>}
         <input type="range" aria-label="Playback position" aria-valuetext={`${timeLabel(position)} of ${timeLabel(duration)}`}
           title={showMarkers && markers?.length ? 'Scrub video or select an event above' : 'Scrub video'}
           min={0} max={duration || 1} step={0.1} value={Math.min(position, duration)} disabled={!duration}
@@ -268,7 +277,9 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
         <div className="video-player-cluster">
           <button className="video-player-toggle" type="button" aria-label={playbackAction} title={playbackAction}
             onClick={() => void togglePlayback()}>
-            {paused ? <Play size={19}/> : <Pause size={19}/>}
+            <span className="video-player-toggle-symbol" key={paused ? 'play' : 'pause'}>
+              {paused ? <Play size={19}/> : <Pause size={19}/>}
+            </span>
           </button>
           <button className="video-player-skip" type="button" aria-label="Back 10 seconds" title="Back 10 seconds"
             disabled={!duration} onClick={() => skip(-seekStep)}><RotateCcw size={20}/><span>10</span></button>

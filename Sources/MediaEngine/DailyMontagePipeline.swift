@@ -3,22 +3,25 @@ import Foundation
 import SharedModels
 import StorageEngine
 import VideoEngine
+import VisionEngine
 
 public struct DailyMontagePipeline: Sendable {
     private let store: LibraryStore
     private let outputs: ClipOutputs
     private let theme: ReelTheme
     private let instances: InstanceHub?
+    private let discord: DiscordPublisher?
     private let localOrigin: URL?
     private let validateSource: @Sendable (Recording) async throws -> URL
 
     public init(store: LibraryStore, outputs: ClipOutputs, theme: ReelTheme = .init(), instances: InstanceHub? = nil,
-                localOrigin: URL? = nil,
+                discord: DiscordPublisher? = nil, localOrigin: URL? = nil,
                 validateSource: @escaping @Sendable (Recording) async throws -> URL) {
         self.store = store
         self.outputs = outputs
         self.theme = theme
         self.instances = instances
+        self.discord = discord
         self.localOrigin = localOrigin
         self.validateSource = validateSource
     }
@@ -100,7 +103,7 @@ public struct DailyMontagePipeline: Sendable {
     }
 
     public func process(_ job: PersistentJob) async throws {
-        guard let plan = try await store.montagePlan(job.id), !plan.clips.isEmpty else {
+        guard var plan = try await store.montagePlan(job.id), !plan.clips.isEmpty else {
             throw PlatformError.invalid("The daily reel plan is unavailable.")
         }
         if let saved = try await store.renderCheckpoint(job.id) {
@@ -108,6 +111,9 @@ public struct DailyMontagePipeline: Sendable {
             return
         }
         try await store.setReelProgress(job.id, phase: .planning)
+        if plan.contextPrepared != true {
+            plan = try await preparedContext(for: plan, jobID: job.id)
+        }
         var recordings: [UUID: Recording] = [:]
         var paths: [UUID: URL] = [:]
         var downloads: [String: URL] = [:]
@@ -196,6 +202,71 @@ public struct DailyMontagePipeline: Sendable {
             title: plan.request.title ?? plan.request.defaultTitle, sources: combinesInstances ? [] : Array(paths.values))
         retained = true
         try await finish(checkpoint, jobID: job.id, plan: plan)
+    }
+
+    private func preparedContext(for input: DailyMontagePlan, jobID: UUID) async throws -> DailyMontagePlan {
+        guard input.presentation != .fullFrame else { return input }
+        var clips = input.clips
+        var attempts = 0
+        for index in clips.indices {
+            try Task.checkCancellation()
+            guard attempts < 8 else { break }
+            let clip = clips[index]
+            guard clip.contributorID == nil, var card = clip.playerCard, card.loadout?.weapon == nil,
+                  let caption = clip.caption, let player = caption.player,
+                  let handle = WatchRoster.handle(player), WatchRoster.handle(card.name) == handle,
+                  caption.perspective != .unknown else { continue }
+            if let loadout = caption.loadout, loadout.weapon != nil {
+                card.loadout = loadout
+                clips[index].playerCard = card
+                continue
+            }
+            attempts += 1
+            do {
+                guard let recording = try await store.recording(clip.recordingID), recording.state == .ready,
+                      recording.fingerprint == clip.sourceFingerprint else { continue }
+                let source = try await validateSource(recording)
+                let range = ScanRange(start: max(caption.timestamp - 3.5, clip.start),
+                                      end: min(caption.timestamp + 3.5, clip.end))
+                let report = try await store.reel(clip.sourceReelID)
+                let cues = (report?.cues ?? []).filter { $0.firstSeen >= range.start && $0.firstSeen < range.end &&
+                    $0.perspective == caption.perspective && $0.player.flatMap(WatchRoster.handle) == handle }
+                let sightings = try await FrameAnalyzer.observedLoadouts(source: source, within: range, cues: cues,
+                    configuredPlayer: caption.perspective == .firstPerson ? player : "")
+                let observed = caption.withLoadout(from: sightings, visibleSource: range)
+                if let loadout = observed.loadout, card.loadout == nil || loadout.weapon != nil {
+                    card.loadout = loadout
+                    clips[index].playerCard = card
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: jobID.uuidString,
+                    message: "Couldn’t check the loadout on one source play. The reel can still render."), repeatAfter: 60)
+            }
+        }
+        if let discord {
+            do {
+                let cards = try await discord.cardsWithPlayerProfiles(clips.map(\.playerCard))
+                for (index, card) in zip(clips.indices, cards) { clips[index].playerCard = card }
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                try? await store.appendDiagnostic(.init(area: .publishing, level: .warning, reference: jobID.uuidString,
+                    message: "Couldn’t load linked player profiles. The reel can still render."), repeatAfter: 60)
+            }
+        }
+        var result = DailyMontagePlan(request: input.request, clips: clips, presentation: input.presentation,
+                                      childSummaries: input.childSummaries, contextPrepared: true)
+        if let discord, input.request.cadence == .weekly || input.request.isCalendarWeek {
+            do { result = try await discord.attachWeeklyCommentary(to: result) }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                try? await store.appendDiagnostic(.init(area: .publishing, level: .warning, reference: jobID.uuidString,
+                    message: "Couldn’t read SwiftBot commentary for this reel. The render can continue."), repeatAfter: 60)
+            }
+        }
+        try await store.prepareMontagePlan(result, jobID: jobID)
+        return result
     }
 
     private func finish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID, plan: DailyMontagePlan) async throws {

@@ -153,6 +153,41 @@ public struct RankedElimination: Codable, Sendable, Equatable {
     }
 }
 
+public struct DetectedLoadout: Codable, Sendable, Equatable, Hashable {
+    public enum Build: String, Codable, Sendable {
+        case light = "Light", medium = "Medium", heavy = "Heavy"
+    }
+
+    public let build: Build
+    public let weapon: String?
+
+    public init(build: Build, weapon: String? = nil) {
+        self.build = build
+        self.weapon = weapon
+    }
+
+    public var label: String { [build.rawValue, weapon].compactMap { $0 }.joined(separator: " · ") }
+
+    public static func distinct(_ values: [Self]) -> [Self] {
+        let armed = Set(values.filter { $0.weapon != nil }.map(\.build))
+        return Set(values.filter { $0.weapon != nil || !armed.contains($0.build) }).sorted { $0.label < $1.label }
+    }
+}
+
+public struct LoadoutSighting: Codable, Sendable, Equatable {
+    public let time: Double
+    public let player: String
+    public let perspective: HUDPerspective
+    public let loadout: DetectedLoadout
+
+    public init(time: Double, player: String, perspective: HUDPerspective, loadout: DetectedLoadout) {
+        self.time = time
+        self.player = player
+        self.perspective = perspective
+        self.loadout = loadout
+    }
+}
+
 public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
     public var id = UUID()
     public let kind: HUDCueKind
@@ -307,6 +342,7 @@ public struct ReelCaption: Codable, Sendable, Equatable {
     public var lowHealth: HUDHealth?
     public var rankedElimination: RankedElimination?
     public var story: ReelStory?
+    public var loadout: DetectedLoadout?
     public let cashoutSequence: CashoutSequence?
 
     public init(cue: HUDCue, play: ReelPlayStats? = nil, pointOfView: HUDCue? = nil, story: ReelStory? = nil) {
@@ -336,6 +372,18 @@ public struct ReelCaption: Codable, Sendable, Equatable {
         var caption = self
         caption.rankedPlayer = rankedPlayer ?? previous.rankedPlayer
         caption.matchRank = previous.matchRank
+        return caption
+    }
+
+    public func withLoadout(from sightings: [LoadoutSighting], visibleSource: ScanRange) -> Self {
+        guard let player = player.flatMap(WatchRoster.handle) else { return self }
+        let matches = sightings.filter {
+            $0.time >= visibleSource.start && $0.time < visibleSource.end && abs($0.time - timestamp) <= 4 &&
+                $0.perspective == perspective && WatchRoster.handle($0.player) == player
+        }
+        let values = DetectedLoadout.distinct(matches.map(\.loadout))
+        var caption = self
+        caption.loadout = values.count == 1 ? values.first : nil
         return caption
     }
 
@@ -657,6 +705,7 @@ public struct ReelReport: Codable, Sendable {
     public let editorVersion: Int?
     public let finalsContext: FinalsContextState?
     public let presentation: ReelPresentation?
+    public let loadoutSightings: [LoadoutSighting]?
 
     public var needsCashoutSequenceReview: Bool {
         cashoutSequenceReviewed != true && cues.contains {
@@ -679,7 +728,7 @@ public struct ReelReport: Codable, Sendable {
         identity: ReelIdentity? = nil, graphicsVersion: Int? = nil, cashoutContextReviewed: Bool? = nil,
         cashoutSequenceReviewed: Bool? = nil, pointBreakHUD: Bool? = nil,
         editorVersion: Int? = ReelReport.currentEditorVersion, finalsContext: FinalsContextState? = nil,
-        presentation: ReelPresentation? = nil
+        presentation: ReelPresentation? = nil, loadoutSightings: [LoadoutSighting]? = nil
     ) {
         self.jobID = jobID
         self.recordingID = recordingID
@@ -702,6 +751,7 @@ public struct ReelReport: Codable, Sendable {
         self.editorVersion = editorVersion
         self.finalsContext = finalsContext
         self.presentation = presentation
+        self.loadoutSightings = loadoutSightings
     }
 
     public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }
