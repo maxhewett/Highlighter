@@ -111,14 +111,13 @@ public struct DailyMontagePipeline: Sendable {
             return
         }
         try await store.setReelProgress(job.id, phase: .planning)
+        let childExports = try await stagedChildExports(in: plan.clips, jobID: job.id)
         if plan.contextPrepared != true {
-            plan = try await preparedContext(for: plan, jobID: job.id)
+            plan = try await preparedContext(for: plan, jobID: job.id, childExports: childExports)
         }
         var recordings: [UUID: Recording] = [:]
         var paths: [UUID: URL] = [:]
-        var downloads: [String: URL] = [:]
         var thumbnails: [UUID: Data?] = [:]
-        var transferBytes: Int64 = 0
         var inputs: [MontageInput] = []
         for clip in plan.clips {
             try Task.checkCancellation()
@@ -152,20 +151,14 @@ public struct DailyMontagePipeline: Sendable {
                 continue
             }
             if let media = clip.child {
-                guard let instances else { throw PlatformError.media("This reel needs a connected child instance.") }
-                if downloads[media.sha256] == nil {
-                    transferBytes += media.bytes
-                    guard transferBytes <= 4 * 1_024 * 1_024 * 1_024 else {
-                        throw PlatformError.media("The combined reel requires more than 4 GB of downloads. Try a shorter reel.")
-                    }
-                    downloads[media.sha256] = try await instances.stagedMedia(for: media, reelID: clip.sourceReelID, jobID: job.id)
+                guard let export = childExports[media.sha256] else {
+                    throw PlatformError.media("A child highlight download is unavailable.")
                 }
-                guard let url = downloads[media.sha256] else { throw PlatformError.media("A child highlight download is unavailable.") }
                 let range = try ScanRange(start: clip.start, end: clip.end).validated(for: media.duration)
-                let reframing = media.presentation == .framed && plan.presentation != .fullFrame
-                inputs.append(MontageInput(source: url, range: range,
+                let reframing = export.framed && plan.presentation != .fullFrame
+                inputs.append(MontageInput(source: export.url, range: range,
                     activity: reframing && plan.request.cueOverlays != false ? clip.activity : nil,
-                    playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true, sourceFramed: media.presentation == .framed,
+                    playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true, sourceFramed: export.framed,
                     cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail,
                     sourceGraphicsVersion: media.graphicsVersion, comments: clip.comments))
                 continue
@@ -204,15 +197,58 @@ public struct DailyMontagePipeline: Sendable {
         try await finish(checkpoint, jobID: job.id, plan: plan)
     }
 
-    private func preparedContext(for input: DailyMontagePlan, jobID: UUID) async throws -> DailyMontagePlan {
+    private struct ChildExport {
+        let url: URL
+        let framed: Bool
+    }
+
+    private func stagedChildExports(in clips: [MontageClip], jobID: UUID) async throws -> [String: ChildExport] {
+        var exports: [String: ChildExport] = [:]
+        var transferBytes: Int64 = 0
+        for clip in clips {
+            guard let media = clip.child, exports[media.sha256] == nil else { continue }
+            try Task.checkCancellation()
+            guard let instances else { throw PlatformError.media("This reel needs a connected child instance.") }
+            transferBytes += media.bytes
+            guard transferBytes <= 4 * 1_024 * 1_024 * 1_024 else {
+                throw PlatformError.media("The combined reel requires more than 4 GB of downloads. Try a shorter reel.")
+            }
+            let range = try ScanRange(start: clip.start, end: clip.end).validated(for: media.duration)
+            let url = try await instances.stagedMedia(for: media, reelID: clip.sourceReelID, jobID: jobID)
+            let framed = try await MontageExporter.childExportIsFramed(media, source: url, within: range)
+            exports[media.sha256] = ChildExport(url: url, framed: framed)
+        }
+        return exports
+    }
+
+    private func preparedContext(for input: DailyMontagePlan, jobID: UUID,
+                                 childExports: [String: ChildExport]) async throws -> DailyMontagePlan {
         guard input.presentation != .fullFrame else { return input }
         var clips = input.clips
-        var attempts = 0
+        let roster = (try? await discord?.finalsRoster().players) ?? []
+        let resolved = MontagePlayerCard.resolvingIdentities(in: clips, roster: roster)
+        for (index, card) in zip(clips.indices, resolved) { clips[index].playerCard = card }
+        let knownPlayers = WatchRoster.lookupIDs(roster + resolved.compactMap { $0?.featureKey })
+        var localAttempts = 0
+        var childAttempts = 0
         for index in clips.indices {
             try Task.checkCancellation()
-            guard attempts < 8 else { break }
             let clip = clips[index]
-            guard clip.contributorID == nil, var card = clip.playerCard, card.loadout?.weapon == nil,
+            if let media = clip.child, let export = childExports[media.sha256], childAttempts < 8,
+               clip.playerCard?.loadout?.weapon == nil, clip.playerCard != nil || !knownPlayers.isEmpty {
+                childAttempts += 1
+                do {
+                    clips[index].playerCard = try await childPlayerCard(for: clip, export: export, media: media,
+                        knownPlayers: knownPlayers, originalName: input.clips[index].playerCard?.name)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: jobID.uuidString,
+                        message: "Couldn’t check the loadout on one child play. The reel can still render."), repeatAfter: 60)
+                }
+                continue
+            }
+            guard clip.contributorID == nil, localAttempts < 8, var card = clip.playerCard, card.loadout?.weapon == nil,
                   let caption = clip.caption, let player = caption.player,
                   let handle = WatchRoster.handle(player), WatchRoster.handle(card.name) == handle,
                   caption.perspective != .unknown else { continue }
@@ -221,7 +257,7 @@ public struct DailyMontagePipeline: Sendable {
                 clips[index].playerCard = card
                 continue
             }
-            attempts += 1
+            localAttempts += 1
             do {
                 guard let recording = try await store.recording(clip.recordingID), recording.state == .ready,
                       recording.fingerprint == clip.sourceFingerprint else { continue }
@@ -267,6 +303,27 @@ public struct DailyMontagePipeline: Sendable {
         }
         try await store.prepareMontagePlan(result, jobID: jobID)
         return result
+    }
+
+    private func childPlayerCard(for clip: MontageClip, export: ChildExport, media: ChildMontageMedia,
+                                 knownPlayers: [String], originalName: String?) async throws -> MontagePlayerCard? {
+        let range = try ScanRange(start: clip.start, end: clip.end).validated(for: media.duration)
+        let viewport = export.framed ? MontageExporter.normalizedGameplayViewport(graphicsVersion: media.graphicsVersion) : nil
+        let sightings = try await FrameAnalyzer.observedLoadouts(source: export.url, within: range, player: clip.playerCard?.name,
+            actionTimes: (clip.activity ?? []).map(\.time), gameplayViewport: viewport, alternatePlayer: originalName)
+        var card = clip.playerCard
+        if card == nil {
+            let observed = Set(sightings.map(\.player))
+            // Each sighting already checks two frames. A stable equipment label corroborates the active view.
+            let confirmed = Set(sightings.map(\.time)).count >= 2 || sightings.contains { $0.loadout.weapon != nil }
+            guard confirmed, observed.count == 1, let player = observed.first else { return nil }
+            let matches = knownPlayers.filter { WatchRoster.handle($0) == player }
+            guard matches.count == 1, let id = matches.first, let name = id.split(separator: "#").first else { return nil }
+            card = MontagePlayerCard(name: String(name), embarkID: id)
+        }
+        let loadouts = DetectedLoadout.distinct(sightings.map(\.loadout))
+        if loadouts.count == 1, card?.loadout == nil || loadouts[0].weapon != nil { card?.loadout = loadouts[0] }
+        return card
     }
 
     private func finish(_ checkpoint: ReelRenderCheckpoint, jobID: UUID, plan: DailyMontagePlan) async throws {

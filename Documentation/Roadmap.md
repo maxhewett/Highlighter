@@ -137,6 +137,7 @@
 - [x] E54 Add depth and motion to Arena exports with gameplay and weapon artwork, a floating Discord reply, and a matching opener and cut.
 - [x] E55 Link Discord profiles to saved Embark IDs and show the featured players with their available ranks in reel openers and playback.
 - [x] E56 Read the connected finals.id account’s Discord link and support paired SwiftBot commands for status, scanning, and building a session reel.
+- [x] E57 Reframe verified legacy child clips in Arena reels, resolve duplicate featured players, and recover missing child loadouts from the gameplay HUD.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

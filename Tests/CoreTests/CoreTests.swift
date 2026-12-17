@@ -10,6 +10,28 @@ import JobEngine
 import EventEngine
 import ClipEngine
 
+@Test func reelCastResolvesExactHandlesAndScopesOCRCorrectionsToAConfirmedChildExport() {
+    let recording = UUID()
+    let reel = UUID()
+    let child = ChildMontageMedia(instanceID: UUID(), name: "Child fixture", duration: 30, bytes: 1,
+                                  sha256: String(repeating: "a", count: 64))
+    func clip(_ name: String, id: String? = nil, shared: Bool = false, export: UUID? = nil) -> MontageClip {
+        MontageClip(recordingID: recording, sourceFingerprint: "fixture", sourceReelID: export ?? reel,
+                    recordingTitle: "Fixture", start: 0, end: 2, child: shared ? child : nil,
+                    playerCard: MontagePlayerCard(name: name, embarkID: id))
+    }
+    let clips = [clip("MAX"), clip("max", id: "max#1111"), clip("ionwatso", shared: true),
+                 clip("jonwatso", id: "jonwatso#2222", shared: true), clip("ionwatso", shared: true, export: UUID()),
+                 clip("mate"), clip("mate", id: "mate#3333"), clip("mate", id: "mate#4444")]
+    let resolved = MontagePlayerCard.resolvingIdentities(in: clips, roster: ["max#1111", "jonwatso#2222"])
+    #expect(resolved[0]?.featureKey == resolved[1]?.featureKey)
+    #expect(resolved[2]?.name == "jonwatso" && resolved[2]?.featureKey == resolved[3]?.featureKey)
+    #expect(resolved[4]?.featureKey == "ionwatso")
+    #expect(resolved[5]?.embarkID == nil && resolved[6]?.featureKey != resolved[7]?.featureKey)
+    let distinct = MontagePlayerCard.resolvingIdentities(in: clips, roster: ["ionwatso#5555", "jonwatso#2222"])
+    #expect(distinct[2]?.featureKey == "ionwatso#5555")
+}
+
 @Test func dailyReelUsesContributorTimeForSelection() throws {
     // Synthetic reel candidates with local and paired events competing for the same time budget.
     let origin = Date(timeIntervalSince1970: 0)
@@ -187,6 +209,15 @@ import GamePluginKit
                                                player: "TestPlayer", perspective: .firstPerson) == nil)
     #expect(TheFinalsHUDTracker.loadoutReading(active: active, footer: spectator, death: clear, equipment: weapon,
                                                player: "OtherPlayer", perspective: .spectator) == nil)
+    let heavy = HUDReading(text: "229 / 325 TestPlayer", confidence: 1, lines: [
+        .init(text: "229 / 325", x: 0.12, y: 0.55, confidence: 1),
+        .init(text: "TestPlayer", x: 0.24, y: 0.93, confidence: 1),
+    ])
+    let clippedLabel = HUDReading(text: "EWIS GUN", confidence: 1, lines: [
+        .init(text: "EWIS GUN", x: 0.22, y: 0.42, confidence: 1),
+    ])
+    #expect(TheFinalsHUDTracker.loadoutReading(active: heavy, footer: clear, death: clear, equipment: clippedLabel,
+                                               player: "TestPlayer", perspective: .firstPerson) == DetectedLoadout(build: .heavy, weapon: "Lewis Gun"))
 }
 
 @Test func weeklyReelsCoverMondayThroughSundayAcrossDaylightSaving() throws {
@@ -311,6 +342,25 @@ import GamePluginKit
 private func temporary() throws -> URL { let url = FileManager.default.temporaryDirectory.appendingPathComponent("HighlighterTests-" + UUID().uuidString); try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true); return url }
 private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { Recording(path: root.appendingPathComponent("game.mp4").path, folder: WatchedFolder(id: "test", path: root.path), fingerprint: fingerprint, fileSize: 10, modified: 1) }
 
+@Test func childVersion14LayoutUsesTheRecordedBadgeWhenMetadataIsMissing() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let framed = root.appendingPathComponent("synthetic-legacy-badge.mp4")
+    let fullFrame = root.appendingPathComponent("synthetic-full-frame.mp4")
+    try await writeSolidVideo(to: framed, width: 960, height: 540, pixel: 0xFF30202A, legacyBadge: true)
+    try await writeSolidVideo(to: fullFrame, width: 960, height: 540, pixel: 0xFFBE303A)
+    func media(_ presentation: ReelPresentation? = nil) -> ChildMontageMedia {
+        ChildMontageMedia(instanceID: UUID(), name: "Child fixture", duration: 2, bytes: 1,
+                          sha256: String(repeating: "a", count: 64), presentation: presentation, graphicsVersion: 14)
+    }
+    let range = ScanRange(start: 0, end: 2)
+    #expect(try await MontageExporter.childExportIsFramed(media(), source: framed, within: range))
+    #expect(try await !MontageExporter.childExportIsFramed(media(), source: fullFrame, within: range))
+    #expect(try await !MontageExporter.childExportIsFramed(media(.fullFrame), source: framed, within: range))
+    let viewport = MontageExporter.normalizedGameplayViewport(graphicsVersion: 14)
+    #expect(abs(viewport.minY - 0.03) < 0.0001 && abs(viewport.width - 0.84) < 0.0001)
+}
+
 @Test func dailyReelRendersAfterMixedResolutionTransition() async throws {
     let root = try temporary()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -421,7 +471,7 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
     #expect(try centerPixel(last)[2] > 160)
 }
 
-private func writeSolidVideo(to url: URL, width: Int, height: Int, pixel: UInt32) async throws {
+private func writeSolidVideo(to url: URL, width: Int, height: Int, pixel: UInt32, legacyBadge: Bool = false) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
@@ -439,8 +489,15 @@ private func writeSolidVideo(to url: URL, width: Int, height: Int, pixel: UInt32
     try #require(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess)
     let frame = try #require(buffer)
     CVPixelBufferLockBaseAddress(frame, [])
-    let count = CVPixelBufferGetBytesPerRow(frame) * height / MemoryLayout<UInt32>.stride
-    CVPixelBufferGetBaseAddress(frame)?.assumingMemoryBound(to: UInt32.self).initialize(repeating: pixel, count: count)
+    let stride = CVPixelBufferGetBytesPerRow(frame) / MemoryLayout<UInt32>.stride
+    if let pixels = CVPixelBufferGetBaseAddress(frame)?.assumingMemoryBound(to: UInt32.self) {
+        pixels.initialize(repeating: pixel, count: stride * height)
+        if legacyBadge {
+            for y in 475..<533 {
+                for x in 11..<71 { pixels[y * stride + x] = 0xFFBE303A }
+            }
+        }
+    }
     CVPixelBufferUnlockBaseAddress(frame, [])
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: .seconds(15))

@@ -626,15 +626,10 @@ extension FrameAnalyzer {
     /// Experimental loadout labels from the 1080p first-person and spectator samples.
     public static func observedLoadouts(source: URL, within range: ScanRange, cues: [HUDCue],
                                         configuredPlayer: String) async throws -> [LoadoutSighting] {
-        let regions = TheFinalsHUDTracker.profile.regions
-        guard range.duration >= 2,
-              let active = regions.first(where: { $0.id == TheFinalsHUDTracker.activePlayer }),
-              let footer = regions.first(where: { $0.id == TheFinalsHUDTracker.spectator }),
-              let death = regions.first(where: { $0.id == TheFinalsHUDTracker.death }) else { return [] }
         let combat = cues.filter { ($0.kind == .elimination || $0.kind == .assist) && $0.player != nil &&
             $0.perspective != .unknown && !$0.deathOverlay && $0.suitableForReel }
         let stride = max(1, (combat.count + 11) / 12)
-        var samples = combat.enumerated().compactMap { index, cue -> (Double, String, HUDPerspective)? in
+        var samples = combat.enumerated().compactMap { index, cue -> (Double, String?, HUDPerspective)? in
             guard index % stride == 0, let player = cue.player else { return nil }
             return (cue.firstSeen, player, cue.perspective)
         }
@@ -647,7 +642,31 @@ extension FrameAnalyzer {
                 samples.append((timestamp, recordingPlayer, .firstPerson))
             }
         }
+        return try await readLoadouts(source: source, within: range, samples: samples)
+    }
+
+    /// Check selected child footage against the named HUD inside its gameplay viewport.
+    public static func observedLoadouts(source: URL, within range: ScanRange, player: String?, actionTimes: [Double],
+                                        gameplayViewport: CGRect?, alternatePlayer: String? = nil) async throws -> [LoadoutSighting] {
+        let eligible = actionTimes.filter { $0 >= range.start + 0.15 && $0 < range.end - 0.53 }.sorted()
+        let anchors = eligible.isEmpty ? [] : [eligible[0], eligible[eligible.count / 2], eligible[eligible.count - 1]]
+        let leadIn = eligible.first.map { [$0 - 1] } ?? []
+        let timestamps = Set(anchors + leadIn + [range.start + range.duration * 0.25, range.start + range.duration * 0.75])
+        let samples = timestamps.flatMap { time in [(time, player, HUDPerspective.firstPerson), (time, player, .spectator)] }
+        return try await readLoadouts(source: source, within: range, samples: samples,
+                                      gameplayViewport: gameplayViewport, alternatePlayer: alternatePlayer)
+    }
+
+    private static func readLoadouts(source: URL, within range: ScanRange, samples: [(Double, String?, HUDPerspective)],
+                                     gameplayViewport: CGRect? = nil, alternatePlayer: String? = nil) async throws -> [LoadoutSighting] {
+        let regions = TheFinalsHUDTracker.profile.regions
+        guard range.duration >= 2,
+              let active = regions.first(where: { $0.id == TheFinalsHUDTracker.activePlayer }),
+              let footer = regions.first(where: { $0.id == TheFinalsHUDTracker.spectator }),
+              let death = regions.first(where: { $0.id == TheFinalsHUDTracker.death }) else { return [] }
         let playerWeapon = HUDRegion(id: "equipped-weapon", x: 0.786, y: 0.801, width: 0.139, height: 0.043)
+        // These first-person captures show the weapon label above the controller equipment row.
+        let controllerWeapon = HUDRegion(id: "controller-equipped-weapon", x: 0.792, y: 0.697, width: 0.122, height: 0.049)
         let spectatorWeapon = HUDRegion(id: "spectated-weapon", x: 0.792, y: 0.722, width: 0.136, height: 0.043)
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
         generator.appliesPreferredTrackTransform = true
@@ -670,27 +689,44 @@ extension FrameAnalyzer {
             return HUDReading(text: lines.map(\.text).joined(separator: " "), confidence: lines.first?.confidence ?? 0, lines: lines)
         }
 
+        func gameplay(in image: CGImage) -> CGImage? {
+            guard let viewport = gameplayViewport else { return image }
+            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            let rect = viewport.applying(CGAffineTransform(scaleX: bounds.width, y: bounds.height))
+            return image.cropping(to: rect.integral.intersection(bounds))
+        }
+
         var found: [LoadoutSighting] = []
         for (timestamp, player, perspective) in samples.sorted(by: { $0.0 < $1.0 }) {
             try Task.checkCancellation()
             guard timestamp - 0.15 >= range.start, timestamp + 0.53 < range.end else { continue }
-            var observations: [DetectedLoadout] = []
+            var observations: [(player: String, loadout: DetectedLoadout)] = []
             let equipment = perspective == .spectator ? spectatorWeapon : playerWeapon
             for time in [timestamp - 0.15, timestamp + 0.53] {
                 guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)),
-                      frame.image.width >= 1280, abs(Double(frame.image.width) / Double(frame.image.height) - 16 / 9) < 0.02,
-                      let playerHUD = try reading(frame.image, active), !playerHUD.lines.isEmpty,
-                      let footerHUD = try reading(frame.image, footer),
-                      let deathHUD = try reading(frame.image, death),
-                      let equipped = try reading(frame.image, equipment),
+                      let image = gameplay(in: frame.image), image.width >= 1280,
+                      abs(Double(image.width) / Double(image.height) - 16 / 9) < 0.02,
+                      let playerHUD = try reading(image, active), !playerHUD.lines.isEmpty,
+                      let footerHUD = try reading(image, footer),
+                      let deathHUD = try reading(image, death),
+                      let equipped = try reading(image, equipment),
+                      let name = player ?? TheFinalsHUDTracker.firstPersonPlayer(playerHUD).flatMap(WatchRoster.handle),
                       let loadout = TheFinalsHUDTracker.loadoutReading(active: playerHUD, footer: footerHUD,
-                          death: deathHUD, equipment: equipped, player: player, perspective: perspective) else { break }
-                observations.append(loadout)
+                          death: deathHUD, equipment: equipped, player: name, perspective: perspective,
+                          alternatePlayer: alternatePlayer) else { break }
+                let controllerLoadout: DetectedLoadout?
+                if loadout.weapon == nil, perspective == .firstPerson, let label = try reading(image, controllerWeapon) {
+                    controllerLoadout = TheFinalsHUDTracker.loadoutReading(active: playerHUD, footer: footerHUD,
+                        death: deathHUD, equipment: label, player: name, perspective: perspective, alternatePlayer: alternatePlayer)
+                } else { controllerLoadout = nil }
+                observations.append((name, controllerLoadout ?? loadout))
             }
-            guard observations.count == 2, observations[0].build == observations[1].build else { continue }
-            let weapon = observations[0].weapon == observations[1].weapon ? observations[0].weapon : nil
-            found.append(.init(time: timestamp, player: player, perspective: perspective,
-                               loadout: .init(build: observations[0].build, weapon: weapon)))
+            guard observations.count == 2, observations[0].player == observations[1].player,
+                  observations[0].loadout.build == observations[1].loadout.build else { continue }
+            let first = observations[0]
+            let weapon = first.loadout.weapon == observations[1].loadout.weapon ? first.loadout.weapon : nil
+            found.append(.init(time: timestamp, player: first.player, perspective: perspective,
+                               loadout: .init(build: first.loadout.build, weapon: weapon)))
         }
         return found
     }

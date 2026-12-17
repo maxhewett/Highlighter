@@ -346,12 +346,13 @@ public struct TheFinalsHUDTracker: Sendable {
     }
 
     public static func loadoutReading(active: HUDReading, footer: HUDReading, death: HUDReading,
-                                      equipment: HUDReading, player: String, perspective: HUDPerspective) -> DetectedLoadout? {
+                                      equipment: HUDReading, player: String, perspective: HUDPerspective,
+                                      alternatePlayer: String? = nil) -> DetectedLoadout? {
         let spectating = isSpectatorFooter(footer)
         guard perspective != .unknown, spectating == (perspective == .spectator),
               spectating || !tokens(death.text).joined().hasPrefix("ELIMINATEDBY"),
-              let observed = firstPersonPlayer(active),
-              WatchRoster.handle(observed) == WatchRoster.handle(player),
+              let observed = firstPersonPlayer(active).flatMap(WatchRoster.handle),
+              observed == WatchRoster.handle(player) || observed == alternatePlayer.flatMap(WatchRoster.handle),
               let health = healthLine(active), health.confidence >= 0.8 else { return nil }
         let hp = health.text.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard hp.count == 2, hp[0] > 0, hp[0] <= hp[1] else { return nil }
@@ -366,7 +367,8 @@ public struct TheFinalsHUDTracker: Sendable {
             .light: ["XP54": "XP-54", "M11": "M11", "LH1": "LH1", "M26MATTER": "M26 Matter"],
             .medium: ["MODEL1887": "Model 1887", "AKM": "AKM", "FCAR": "FCAR", "FAMAS": "FAMAS",
                       "PIKE556": "Pike-556", "CHIMERAXB": "Chimera-XB"],
-            .heavy: ["LEWISGUN": "Lewis Gun", "KS23": "KS-23", "M60": "M60", "SA1216": "SA1216"],
+            // On bright controller HUD frames the first stroke of LEWIS can disappear.
+            .heavy: ["LEWISGUN": "Lewis Gun", "EWISGUN": "Lewis Gun", "KS23": "KS-23", "M60": "M60", "SA1216": "SA1216"],
         ]
         let matches = Set(equipment.lines.filter { $0.confidence >= 0.8 }.compactMap { line in
             weapons[build]?[line.text.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }]
@@ -383,7 +385,7 @@ public struct TheFinalsHUDTracker: Sendable {
         return name.flatMap { handle(in: $0.text) }
     }
 
-    private static func firstPersonPlayer(_ reading: HUDReading) -> String? {
+    public static func firstPersonPlayer(_ reading: HUDReading) -> String? {
         guard let health = healthLine(reading) else { return nil }
         let names = reading.lines.filter {
             $0.confidence >= 0.65 && $0.x < 0.55 && (0.21...0.54).contains($0.y - health.y)

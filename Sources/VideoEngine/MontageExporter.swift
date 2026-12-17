@@ -42,6 +42,57 @@ public struct MontageInput: Sendable {
 
 public enum MontageExporter {
     public static let arenaGraphicsVersion = 16
+
+    public static func childExportIsFramed(_ media: ChildMontageMedia, source: URL, within range: ScanRange) async throws -> Bool {
+        if let presentation = media.presentation { return presentation == .framed }
+        // Version 14 could omit the layout even though it supported both presentations.
+        guard media.graphicsVersion == 14 else { return false }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 960, height: 540)
+        generator.requestedTimeToleranceBefore = time(0.1)
+        generator.requestedTimeToleranceAfter = time(0.1)
+        var matches = 0
+        for fraction in [0.25, 0.5, 0.75] {
+            try Task.checkCancellation()
+            let frame = try? await generator.image(at: time(range.start + fraction * range.duration))
+            if let frame, hasLegacyFrameBadge(frame.image) { matches += 1 }
+            if matches == 2 { return true }
+        }
+        return false
+    }
+
+    public static func normalizedGameplayViewport(graphicsVersion: Int?) -> CGRect {
+        sourceGameplay(in: CGRect(x: 0, y: 0, width: 1, height: 1), version: graphicsVersion ?? 0)
+    }
+
+    private static func hasLegacyFrameBadge(_ image: CGImage) -> Bool {
+        guard abs(Double(image.width) / Double(image.height) - 16.0 / 9.0) < 0.02 else { return false }
+
+        // Sample the fixed red badge fill and the dark footer immediately outside it.
+        // Coordinates come from the version 14 renderer on a 960 × 540 canvas.
+        func rgb(x: CGFloat, y: CGFloat) -> [UInt8]? {
+            let width = CGFloat(image.width) / 960, height = CGFloat(image.height) / 540
+            let rect = CGRect(x: (x - 2) * width, y: (y - 2) * height, width: 4 * width, height: 4 * height).integral
+            guard let patch = image.cropping(to: rect) else { return nil }
+            var color = [UInt8](repeating: 0, count: 4)
+            return color.withUnsafeMutableBytes { data in
+                guard let context = CGContext(data: data.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                    bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+                context.draw(patch, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return true
+            } ? color : nil
+        }
+
+        let points: [(CGFloat, CGFloat)] = [(17, 492), (19, 504), (21, 518), (62, 487), (66, 507)]
+        let fill = points.compactMap { rgb(x: $0.0, y: $0.1) }
+        guard fill.count == points.count, let first = fill.first, let footer = rgb(x: 78, y: 486),
+              fill.allSatisfy({ (140...225).contains($0[0]) && $0[1] < 78 && $0[2] < 96 &&
+                  zip($0.prefix(3), first.prefix(3)).allSatisfy { abs(Int($0) - Int($1)) <= 16 } }) else { return false }
+        return Int(first[0]) - Int(footer[0]) >= 75 && footer[1] < 80 && footer[2] < 90
+    }
+
     private struct Source {
         let asset: AVURLAsset
         let video: AVAssetTrack

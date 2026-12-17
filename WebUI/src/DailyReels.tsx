@@ -336,17 +336,33 @@ function ReelPlayback({report, canManage, rebuild, busy, onCommentCopy}: {
 }
 
 function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips']; starts: number[]; jump: (time:number) => void}) {
+  const embarkID = (player: MontagePlayerCard) => player.embarkID ?? player.matchRank?.embarkID ?? player.rank?.embarkID;
+  const handle = (name: string) => name.split('#')[0].trim().toLowerCase();
+  const idsByHandle = new Map<string, Set<string>>();
+  for (const {playerCard} of clips) {
+    const id = playerCard && embarkID(playerCard)?.toLowerCase();
+    if (!id) continue;
+    const name = handle(id);
+    const ids = idsByHandle.get(name) ?? new Set<string>();
+    ids.add(id);
+    idsByHandle.set(name, ids);
+  }
   const cast = new Map<string, {player: MontagePlayerCard; time: number}>();
   clips.forEach(({playerCard: player}, index) => {
     if (!player || !Number.isFinite(starts[index])) return;
-    const key = (player.embarkID ?? player.matchRank?.embarkID ?? player.rank?.embarkID ?? player.name).toLowerCase();
-    if (!cast.has(key)) cast.set(key, {player, time: starts[index]});
+    const name = handle(player.name);
+    const ids = idsByHandle.get(name);
+    const key = embarkID(player)?.toLowerCase() ?? (ids?.size === 1 ? [...ids][0] : name);
+    const existing = cast.get(key);
+    if (!existing || (!embarkID(existing.player) && embarkID(player))) {
+      cast.set(key, {player, time: existing?.time ?? starts[index]});
+    }
   });
   if (!cast.size) return null;
   return <section className="reels-cast" aria-label="Featuring">
     <h3>Featuring</h3>
     <ul>{Array.from(cast, ([key, {player, time}]) => {
-      const id = player.embarkID ?? player.matchRank?.embarkID ?? player.rank?.embarkID;
+      const id = embarkID(player);
       const score = player.matchRank?.scoreAtStart ?? player.rank?.score;
       const league = player.rank?.score === score ? player.rank?.league : undefined;
       const ranked = score !== undefined || Boolean(league);

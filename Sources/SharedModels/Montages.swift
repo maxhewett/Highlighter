@@ -330,7 +330,57 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
     }
 
     public var featureKey: String {
-        (embarkID ?? matchRank?.embarkID ?? rank?.embarkID ?? name).lowercased()
+        (confirmedEmbarkID ?? WatchRoster.handle(name) ?? name).lowercased()
+    }
+
+    private var confirmedEmbarkID: String? {
+        WatchRoster.lookupIDs([embarkID, matchRank?.embarkID, rank?.embarkID].compactMap { $0 }).first
+    }
+
+    public static func resolvingIdentities(in clips: [MontageClip], roster: [String]) -> [Self?] {
+        struct Export: Hashable {
+            let instance: UUID
+            let recording: UUID
+            let fingerprint: String
+            let reel: UUID
+
+            init?(_ clip: MontageClip) {
+                guard let instance = clip.child?.instanceID else { return nil }
+                self.instance = instance
+                recording = clip.recordingID
+                fingerprint = clip.sourceFingerprint
+                reel = clip.sourceReelID
+            }
+        }
+
+        let ids = WatchRoster.lookupIDs(roster + clips.compactMap { $0.playerCard?.confirmedEmbarkID })
+        let idsByHandle = Dictionary(grouping: ids) { WatchRoster.handle($0) ?? "" }
+        let trackedHandles = Set(roster.compactMap(WatchRoster.handle))
+        var exportIDs: [Export: Set<String>] = [:]
+        for clip in clips {
+            guard let export = Export(clip), let id = clip.playerCard?.confirmedEmbarkID else { continue }
+            exportIDs[export, default: []].insert(id.lowercased())
+        }
+
+        return clips.map { clip in
+            guard let card = clip.playerCard, let handle = WatchRoster.handle(card.name),
+                  card.confirmedEmbarkID == nil else { return clip.playerCard }
+            let exact = idsByHandle[handle] ?? []
+            if exact.count == 1 {
+                var resolved = card
+                resolved.embarkID = exact[0]
+                return resolved
+            }
+            // The older HUD reads sometimes confused a leading I and J. Require a confirmed
+            // identity in this exact child export and preserve handles already known to the roster.
+            guard exact.isEmpty, !trackedHandles.contains(handle), handle.count >= 5,
+                  let first = handle.first, first == "i" || first == "j",
+                  let export = Export(clip), let confirmed = exportIDs[export], confirmed.count == 1 else { return card }
+            let alternate = (first == "i" ? "j" : "i") + handle.dropFirst()
+            guard let candidates = idsByHandle[alternate], candidates.count == 1, let id = candidates.first,
+                  confirmed.contains(id.lowercased()), let name = id.split(separator: "#").first else { return card }
+            return Self(name: String(name), embarkID: id, loadout: card.loadout)
+        }
     }
 
     public init?(caption: ReelCaption?) {

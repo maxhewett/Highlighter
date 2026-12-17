@@ -1321,10 +1321,10 @@ enum ReelGraphics {
 
     private static func addArenaLoadout(_ loadout: DetectedLoadout, to rail: CALayer, unit: CGFloat, theme: ReelTheme,
                                         type: Typography, begin: Double, duration: Double) {
-        let art = [
-            "m26 matter": "m26-matter", "chimera-xb": "chimera-xb", "akm": "akm", "xp-54": "xp-54"
-        ]
-        let picture = loadout.weapon.flatMap { art[$0.lowercased()] }.flatMap { name in
+        let picture = loadout.weapon.flatMap { weapon -> String? in
+            let name = weapon.lowercased().split { !$0.isASCII || !($0.isLetter || $0.isNumber) }.joined(separator: "-")
+            return name.isEmpty ? nil : name
+        }.flatMap { name in
             loadImage(theme.embarkArtwork?.appendingPathComponent("weapons/\(name).webp"), maxPixels: 430)
         }
         if let picture {

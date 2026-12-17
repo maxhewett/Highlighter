@@ -1,25 +1,25 @@
 import { Crosshair, Layers2, Shield } from 'lucide-react';
+import { useState } from 'react';
 import { loadoutLabel } from './api';
 import type { DetectedLoadout } from './api';
 
-const weaponArt: Record<string, string> = {
-  'm26 matter': 'm26-matter',
-  'chimera-xb': 'chimera-xb',
-  'akm': 'akm',
-  'xp-54': 'xp-54',
-};
+function WeaponMark({weapon}: {weapon: string}) {
+  const [missing, setMissing] = useState(false);
+  const slug = weapon.toLowerCase().match(/[a-z0-9]+/g)?.join('-');
+  return slug && !missing
+    ? <img src={`/embark/weapons/${slug}.webp`} alt="" loading="lazy" decoding="async" width={78} height={30} onError={() => setMissing(true)}/>
+    : <Crosshair size={15} aria-hidden="true"/>;
+}
 
 export function LoadoutStrip({loadouts}: {loadouts: DetectedLoadout[]}) {
   if (!loadouts.length) return null;
   return <span className="loadout-strip" aria-label="Observed loadouts">
-    {loadouts.map(loadout => {
-      const weapon = loadout.weapon && weaponArt[loadout.weapon.toLowerCase()];
-      return <span className="loadout-chip" data-build={loadout.build} key={loadoutLabel(loadout)} title={loadoutLabel(loadout)}>
-        {weapon ? <img src={`/embark/weapons/${weapon}.webp`} alt="" loading="lazy" decoding="async" width={78} height={30}/>
-          : loadout.weapon ? <Crosshair size={15} aria-hidden="true"/> : <Layers2 size={15} aria-hidden="true"/>}
+    {loadouts.map(loadout => (
+      <span className="loadout-chip" data-build={loadout.build} key={loadoutLabel(loadout)} title={loadoutLabel(loadout)}>
+        {loadout.weapon ? <WeaponMark weapon={loadout.weapon}/> : <Layers2 size={15} aria-hidden="true"/>}
         <span><small>{loadout.build}</small>{loadout.weapon && <b>{loadout.weapon}</b>}</span>
-      </span>;
-    })}
+      </span>
+    ))}
   </span>;
 }
 
