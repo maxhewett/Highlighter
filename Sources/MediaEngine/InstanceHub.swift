@@ -405,7 +405,7 @@ public actor InstanceHub {
         let sampled = observations.enumerated().compactMap { $0.offset % sampleStep == 0 ? $0.element : nil }
         guard let start = anchors.first?.time ?? sampled.first?.time,
               let card = Self.playerCard(source, caption: nil, range: .init(start: start, end: start + 0.01),
-                                         timeline: spans) else { return nil }
+                                         timeline: spans, includeMatchOutcome: false) else { return nil }
         return SharedRecordingAngles(recordingID: source.recording.id, recordingFingerprint: source.recording.fingerprint,
             analysisID: source.report.jobID, title: String(source.recording.displayTitle.prefix(160)), range: range,
             duration: duration, playerCard: card, cues: anchors, captureClock: RecordingMatchClock(recording: source.recording),
@@ -499,11 +499,33 @@ public actor InstanceHub {
             guard let id = $0.providerMatchID else { return false }
             return seen.insert($0.embarkID.lowercased() + "/" + id).inserted
         }
-        return RecordingMatchTimeline.infer(clock: clock, matches: candidates, cues: cues, confirmedMatchID: readyLink?.providerMatchID)
+        let timeline = RecordingMatchTimeline.infer(clock: clock, matches: candidates, cues: cues, confirmedMatchID: readyLink?.providerMatchID)
+        return await withRankOutcomes(timeline, history: candidates)
+    }
+
+    private func withRankOutcomes(_ timeline: [RecordingMatchSpan], history: [MatchSnapshot]) async -> [RecordingMatchSpan] {
+        guard let finalsLookup, timeline.contains(where: { ReelArena.isRankedMode($0.mode) }),
+              (try? await store.finalsContextSettings().automatic) == true else { return timeline }
+        var decorated = timeline
+        var visible: [String: Bool] = [:]
+        for index in decorated.indices {
+            if Task.isCancelled { break }
+            let span = decorated[index]
+            let player = span.embarkID.lowercased()
+            guard let outcome = history.first(where: { match in
+                match.source == .finalsID && match.isRanked && match.providerMatchID == span.id && match.embarkID.lowercased() == player
+            })?.rankedScoreDelta else { continue }
+            if visible[player] == nil {
+                let profile = try? await finalsLookup.ranked(for: span.embarkID)
+                visible[player] = profile?.scoreHidden == false && profile?.embarkID.lowercased() == player
+            }
+            if visible[player] == true { decorated[index].rankedScoreDelta = outcome }
+        }
+        return decorated
     }
 
     static func playerCard(_ source: MontageSource, caption: ReelCaption?, range: ScanRange,
-                           timeline: [RecordingMatchSpan]) -> MontagePlayerCard? {
+                           timeline: [RecordingMatchSpan], includeMatchOutcome: Bool = true) -> MontagePlayerCard? {
         let visible = source.report.cues.first {
             $0.firstSeen >= range.start && $0.firstSeen < range.end && $0.player != nil &&
                 $0.suitableForReel && $0.perspective == .firstPerson
@@ -516,7 +538,9 @@ public actor InstanceHub {
         let matchRank = caption?.matchRank.flatMap { WatchRoster.handle($0.embarkID) == handle ? $0 : nil }
         let ids = [rank?.embarkID, matchRank?.embarkID, source.recording.player] + timeline.map { Optional($0.embarkID) }
         let id = WatchRoster.lookupIDs(ids.compactMap { $0 }).first { WatchRoster.handle($0) == handle }
-        return MontagePlayerCard(name: name, embarkID: id, rank: rank, matchRank: matchRank, loadout: caption?.loadout)
+        let card = MontagePlayerCard(name: name, embarkID: id, rank: rank, matchRank: matchRank, loadout: caption?.loadout)
+        let timestamp = caption?.timestamp ?? visible?.firstSeen ?? range.start
+        return includeMatchOutcome ? card.withMatchOutcome(at: timestamp, in: timeline) : card
     }
 
     static func angleCues(_ cues: [HUDCue], range: ScanRange, timeline: [RecordingMatchSpan], limit: Int = 8,
@@ -555,8 +579,11 @@ public actor InstanceHub {
                 }
             }
             let history = try await store.finalsHistory(in: window)
-            let timelines = Dictionary(sharedRecordings.map { ($0.recordingID, Self.childTimeline($0, history: history)) },
-                                       uniquingKeysWith: { first, _ in first })
+            var timelines: [UUID: [RecordingMatchSpan]] = [:]
+            for recording in sharedRecordings where timelines[recording.recordingID] == nil {
+                let timeline = Self.childTimeline(recording, history: history)
+                timelines[recording.recordingID] = await withRankOutcomes(timeline, history: history)
+            }
             let previousCount = clips.count
             for highlight in response.highlights {
                 let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection,
@@ -656,7 +683,13 @@ public actor InstanceHub {
             }
             guard !events.isEmpty else { return nil }
             let title = String(highlight.title.prefix(160))
-            let card = play.playerCard.flatMap(validatedPlayerCard)
+            var card = play.playerCard.flatMap(validatedPlayerCard)
+            if let observation = (play.angleObservations ?? []).prefix(16).first(where: { observation in
+                guard let time = observation.displayTime else { return false }
+                return time >= play.start && time < play.end
+            }) {
+                card = card?.withMatchOutcome(at: observation.time, in: timeline)
+            }
             let projected = (play.angleObservations ?? []).prefix(16).compactMap { observation in
                 observation.displayTime.flatMap { observation.angle(in: timeline, displayTime: $0) }
             }

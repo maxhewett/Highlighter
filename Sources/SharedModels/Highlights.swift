@@ -524,6 +524,12 @@ public enum ReelPresentation: String, Codable, Sendable {
     case framed, fullFrame
 }
 
+public enum ReelFrameStyle: String, Codable, CaseIterable, Sendable {
+    case replayDesk, sideline, scorebar, contactSheet
+
+    public static let defaultStyle: Self = .replayDesk
+}
+
 public struct ClipExportSettings: Codable, Sendable, Equatable {
     public enum Destination: String, Codable, Sendable { case subfolder, alongside, custom }
 
@@ -531,11 +537,15 @@ public struct ClipExportSettings: Codable, Sendable, Equatable {
     public let destination: Destination
     public let customPath: String?
     public let presentation: ReelPresentation?
+    public let frameStyle: ReelFrameStyle?
+    public var resolvedFrameStyle: ReelFrameStyle { frameStyle ?? .defaultStyle }
 
-    public init(destination: Destination = .subfolder, customPath: String? = nil, presentation: ReelPresentation? = nil) {
+    public init(destination: Destination = .subfolder, customPath: String? = nil, presentation: ReelPresentation? = nil,
+                frameStyle: ReelFrameStyle? = nil) {
         self.destination = destination
         self.customPath = customPath
         self.presentation = presentation
+        self.frameStyle = frameStyle
     }
 }
 

@@ -522,7 +522,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     api.get("settings", "clip-exports") { req async throws -> ClipExportSettings in
         let saved = try await store.clipExportSettings()
-        return canManage(req) ? saved : ClipExportSettings(destination: saved.destination, presentation: saved.presentation)
+        return ClipExportSettings(destination: saved.destination, customPath: canManage(req) ? saved.customPath : nil,
+                                  presentation: saved.presentation, frameStyle: saved.resolvedFrameStyle)
     }
     api.put("settings", "clip-exports") { req async throws -> ClipExportSettings in
         let input = try req.content.decode(ClipExportSettings.self)
@@ -1224,7 +1225,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let request = try await store.job(reelID)?.montageRequest else { throw Abort(.notFound) }
         if let plan = try await store.montagePlan(reelID), plan.hasManualComments {
             try requireManagementAccess(req)
-            return try await store.enqueueMontage(plan.refreshingContext(), rebuilding: true)
+            let style = try await store.clipExportSettings().resolvedFrameStyle
+            return try await store.enqueueMontage(plan.refreshingContext(frameStyle: style), rebuilding: true)
         }
         let roster = canManage(req) ? (try? await discord?.finalsRoster())?.lookupIDs ?? [] : []
         do {

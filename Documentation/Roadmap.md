@@ -138,6 +138,9 @@
 - [x] E55 Link Discord profiles to saved Embark IDs and show the featured players with their available ranks in reel openers and playback.
 - [x] E56 Read the connected finals.id account’s Discord link and support paired SwiftBot commands for status, scanning, and building a session reel.
 - [x] E57 Reframe verified legacy child clips in Arena reels, resolve duplicate featured players, and recover missing child loadouts from the gameplay HUD.
+- [x] E58 Fall back to a two-pass FFmpeg encode for manual and scheduled Discord uploads when native compression fails.
+- [x] E59 Label the ranked RS outcome in Arena and recover it for reel plays with a verified finals.id match and visible rank.
+- [x] E60 Offer Replay Desk, Sideline, Scorebar and Contact Sheet for framed exports, with Replay Desk as the default and signed RS outcome colors.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

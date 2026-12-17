@@ -51,20 +51,28 @@ public struct VideoProcessor: Sendable {
         guard let ffmpeg, FileManager.default.isExecutableFile(atPath: ffmpeg) else {
             throw PlatformError.media("Install FFmpeg or check the configured FFmpeg path to recover this recording.")
         }
+        try await Self.runFFmpeg(ffmpeg, arguments: [
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-hwaccel", "none",
+            "-threads", "2", "-err_detect", "ignore_err", "-i", source.path,
+            "-map", "0:v:0", "-map", "0:a?", "-fps_mode", "passthrough",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "2", "-c:a", "aac", "-b:a", "192k",
+            "-n", destination.path,
+        ], staging: destination.deletingLastPathComponent(), operation: "recovery")
+        let output = try await nativeMetadata(destination)
+        guard output.codec == "avc1", abs(output.duration - duration) <= 0.1 else {
+            throw PlatformError.media("The recovered video’s duration differs from the source. Its timestamps need review.")
+        }
+    }
+
+    static func runFFmpeg(_ executable: String, arguments: [String], staging: URL, operation: String) async throws {
         let task = Task.detached(priority: .utility) {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: ffmpeg)
-            process.arguments = [
-                "-nostdin", "-hide_banner", "-loglevel", "error", "-hwaccel", "none",
-                "-threads", "2", "-err_detect", "ignore_err", "-i", source.path,
-                "-map", "0:v:0", "-map", "0:a?", "-fps_mode", "passthrough",
-                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "2", "-c:a", "aac", "-b:a", "192k",
-                "-n", destination.path,
-            ]
-            let diagnostics = destination.deletingLastPathComponent().appendingPathComponent("ffmpeg.log")
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = arguments
+            let diagnostics = staging.appendingPathComponent("ffmpeg-\(UUID().uuidString).log")
             guard FileManager.default.createFile(atPath: diagnostics.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                throw PlatformError.media("Couldn’t create the FFmpeg recovery log.")
+                throw PlatformError.media("Couldn’t create the FFmpeg \(operation) log.")
             }
             let stderr = try FileHandle(forWritingTo: diagnostics)
             defer { try? stderr.close(); try? FileManager.default.removeItem(at: diagnostics) }
@@ -83,14 +91,10 @@ public struct VideoProcessor: Sendable {
                 let log = try FileHandle(forReadingFrom: diagnostics)
                 defer { try? log.close() }
                 let detail = try log.read(upToCount: 1024) ?? Data()
-                throw PlatformError.media("FFmpeg recovery exited \(process.terminationStatus). \(String(decoding: detail, as: UTF8.self))")
+                throw PlatformError.media("FFmpeg \(operation) exited \(process.terminationStatus). \(String(decoding: detail, as: UTF8.self))")
             }
         }
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-        let output = try await nativeMetadata(destination)
-        guard output.codec == "avc1", abs(output.duration - duration) <= 0.1 else {
-            throw PlatformError.media("The recovered video’s duration differs from the source. Its timestamps need review.")
-        }
     }
 
     public func metadata(url: URL) async throws -> MediaMetadata {

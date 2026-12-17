@@ -315,7 +315,7 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
     public let name: String
     public var embarkID: String?
     public let rank: RankedPlayerSnapshot?
-    public let matchRank: ReelMatchRank?
+    public var matchRank: ReelMatchRank?
     public var loadout: DetectedLoadout?
     public var discord: DiscordProfile?
 
@@ -335,6 +335,21 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
 
     private var confirmedEmbarkID: String? {
         WatchRoster.lookupIDs([embarkID, matchRank?.embarkID, rank?.embarkID].compactMap { $0 }).first
+    }
+
+    public func withMatchOutcome(at timestamp: Double, in timeline: [RecordingMatchSpan]) -> Self {
+        guard matchRank?.delta == nil, let handle = WatchRoster.handle(name) else { return self }
+        let identity = confirmedEmbarkID
+        let spans = timeline.filter { span in
+            guard timestamp >= span.range.start && timestamp < span.range.end, WatchRoster.handle(span.embarkID) == handle else { return false }
+            return identity.map { $0.caseInsensitiveCompare(span.embarkID) == .orderedSame } ?? true
+        }
+        guard spans.count == 1, let span = spans.first, ReelArena.isRankedMode(span.mode),
+              let delta = span.rankedScoreDelta, (-999_999_999...999_999_999).contains(delta) else { return self }
+        var card = self
+        card.embarkID = span.embarkID
+        card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: matchRank?.scoreAtStart, delta: delta)
+        return card
     }
 
     public static func resolvingIdentities(in clips: [MontageClip], roster: [String]) -> [Self?] {
@@ -433,26 +448,29 @@ public struct DailyMontagePlan: Codable, Sendable, Equatable {
     public let presentation: ReelPresentation?
     public let childSummaries: [MontageChildSummary]?
     public let contextPrepared: Bool?
+    public let frameStyle: ReelFrameStyle?
 
     public init(request: DailyMontageRequest, clips: [MontageClip], presentation: ReelPresentation? = nil,
-                childSummaries: [MontageChildSummary]? = nil, contextPrepared: Bool? = nil) {
+                childSummaries: [MontageChildSummary]? = nil, contextPrepared: Bool? = nil, frameStyle: ReelFrameStyle? = nil) {
         self.request = request
         self.clips = clips
         self.presentation = presentation
         self.childSummaries = childSummaries
         self.contextPrepared = contextPrepared
+        self.frameStyle = frameStyle
     }
 
     public var hasManualComments: Bool { clips.contains { $0.comments?.contains { $0.automatic != true } == true } }
 
-    public func refreshingContext() -> Self {
+    public func refreshingContext(frameStyle: ReelFrameStyle? = nil) -> Self {
         let retained = clips.map { clip in
             var result = clip
             result.comments = clip.comments?.filter { $0.automatic != true }
             result.playerCard?.discord = nil
             return result
         }
-        return .init(request: request, clips: retained, presentation: presentation, childSummaries: childSummaries)
+        return .init(request: request, clips: retained, presentation: presentation, childSummaries: childSummaries,
+                     frameStyle: frameStyle ?? self.frameStyle)
     }
 
     public func addingComment(_ edit: MontageCommentEdit) throws -> Self {
@@ -472,7 +490,7 @@ public struct DailyMontagePlan: Codable, Sendable, Equatable {
         var revised = clips
         revised[edit.clipIndex].comments = comments.sorted { $0.time < $1.time }
         return .init(request: request, clips: revised, presentation: .framed, childSummaries: childSummaries,
-                     contextPrepared: contextPrepared)
+                     contextPrepared: contextPrepared, frameStyle: frameStyle)
     }
 }
 

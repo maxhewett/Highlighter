@@ -56,11 +56,22 @@ export function ClipDestinationSettings({ canManage }: {canManage: boolean}) {
           setSaved(false);
           setDraft({...draft, presentation: event.target.value as ClipExportSettings['presentation']});
         }}>
-          <option value="framed">Arena · gameplay with player and match details</option>
+          <option value="framed">Framed gameplay with player and match details</option>
           <option value="fullFrame">Full-screen gameplay</option>
         </select>
       </label>
-      <p>Reels use the Arena layout.</p>
+      <label>Frame style
+        <select value={draft.frameStyle ?? 'replayDesk'} onChange={event => {
+          setSaved(false);
+          setDraft({...draft, frameStyle: event.target.value as ClipExportSettings['frameStyle']});
+        }}>
+          <option value="replayDesk">Replay Desk · event timeline</option>
+          <option value="sideline">Sideline · player rail</option>
+          <option value="scorebar">Scorebar · broadcast strip</option>
+          <option value="contactSheet">Contact Sheet · light editorial frame</option>
+        </select>
+      </label>
+      <p>Applies to framed individual highlights and new or rebuilt reels, including scheduled reels.</p>
       <div><button className="primary-button" type="submit" disabled={busy || (!canManage && draft.destination === 'custom')}>Save export settings</button>
         {saved && <span role="status"> Saved for future exports.</span>}
       </div>

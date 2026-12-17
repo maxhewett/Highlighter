@@ -8,7 +8,8 @@ export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
 export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
-export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string; presentation?:'framed'|'fullFrame' }
+export type ReelFrameStyle = 'replayDesk' | 'sideline' | 'scorebar' | 'contactSheet';
+export interface ClipExportSettings { destination:'subfolder'|'alongside'|'custom'; customPath?:string; presentation?:'framed'|'fullFrame'; frameStyle?:ReelFrameStyle }
 export interface ServerStatus { version?:string; localOnly:boolean; phoneURL?:string; canManageSettings?:boolean; instanceRole?:InstanceRole }
 export type InstanceRole = 'standalone' | 'parent' | 'child';
 export interface InstanceChild { id:string; name:string; address:string }

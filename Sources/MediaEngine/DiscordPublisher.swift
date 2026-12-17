@@ -58,6 +58,7 @@ public actor DiscordPublisher {
     private let preferencesFile: URL
     private let privateStorage: Bool
     private let transport: DiscordTransport
+    private let ffmpeg: String?
     private let instances: InstanceHub?
     private let finalsLookup: ArenyzeMatches?
     private var cached: Preferences?
@@ -72,7 +73,8 @@ public actor DiscordPublisher {
     private lazy var replyEmbedding = NLEmbedding.sentenceEmbedding(for: .english)
 
     public init(store: LibraryStore, storage: URL, webRoot: URL, sharedOutputs: ClipOutputs? = nil,
-                transport: DiscordTransport = .live, instances: InstanceHub? = nil, finalsLookup: ArenyzeMatches? = nil) {
+                transport: DiscordTransport = .live, instances: InstanceHub? = nil, finalsLookup: ArenyzeMatches? = nil,
+                ffmpeg: String? = nil) {
         self.store = store
         self.storage = storage
         outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
@@ -81,6 +83,7 @@ public actor DiscordPublisher {
         let storagePath = storage.resolvingSymlinksInPath().standardizedFileURL.path
         privateStorage = storagePath != publicPath && !storagePath.hasPrefix(publicPath == "/" ? "/" : publicPath + "/")
         self.transport = transport
+        self.ffmpeg = ffmpeg
         self.instances = instances
         self.finalsLookup = finalsLookup
     }
@@ -904,7 +907,10 @@ public actor DiscordPublisher {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
             let attachment = try await DiscordAttachment.prepare(source: source, artifact: reel.artifact,
-                                                                  destination: destination, maxBytes: budget)
+                destination: destination, maxBytes: budget, ffmpeg: ffmpeg) { [store] reason in
+                    try? await store.appendDiagnostic(.init(area: .publishing, level: .warning, reference: pending.id,
+                        message: "Native Discord encoding failed. Retrying with FFmpeg. \(reason)"))
+                }
             var cover: Data?
             if settings.schedule.includeCoverImage == true {
                 let poster: URL?

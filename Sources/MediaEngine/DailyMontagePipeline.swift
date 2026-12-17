@@ -46,6 +46,7 @@ public struct DailyMontagePipeline: Sendable {
         let candidates = try await store.montageSources(in: window, dateBasis: request.dateBasis, considerOverlap: instances != nil)
         let selection = try await store.highlightSelection()
         let presentation = ReelPresentation.framed
+        let frameStyle = try await store.clipExportSettings().resolvedFrameStyle
         var sources: [MontageSource] = []
         var timelines: [UUID: [RecordingMatchSpan]] = [:]
         let role = try await instances?.status().role ?? .standalone
@@ -81,7 +82,7 @@ public struct DailyMontagePipeline: Sendable {
             }
             decorated.append(clip)
         }
-        let local = DailyMontagePlan(request: request, clips: decorated, presentation: presentation)
+        let local = DailyMontagePlan(request: request, clips: decorated, presentation: presentation, frameStyle: frameStyle)
         guard let instances else { return local }
         let remote = try await instances.childClips(request: request, window: window, selection: selection,
                                                     localFingerprints: Set(local.clips.map(\.sourceFingerprint)), roster: roster)
@@ -99,7 +100,7 @@ public struct DailyMontagePipeline: Sendable {
         let dates = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0.recording.recordedAt) })
         let combined = DailyMontagePlanner.combine(local, localDates: dates, remote: remote.clips, angles: angles)
         return DailyMontagePlan(request: combined.request, clips: combined.clips, presentation: combined.presentation,
-                                childSummaries: remote.summaries.isEmpty ? nil : remote.summaries)
+                                childSummaries: remote.summaries.isEmpty ? nil : remote.summaries, frameStyle: combined.frameStyle)
     }
 
     public func process(_ job: PersistentJob) async throws {
@@ -186,7 +187,7 @@ public struct DailyMontagePipeline: Sendable {
         try await store.setReelProgress(job.id, phase: .rendering)
         let rendered = try await MontageExporter.render(inputs: inputs, options: plan.request,
                                                         destination: local, theme: theme,
-                                                        presentation: plan.presentation ?? .framed) { fraction in
+                                                        presentation: plan.presentation ?? .framed, frameStyle: plan.frameStyle) { fraction in
             try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
         }
         for recording in recordings.values { _ = try await validateSource(recording) }
@@ -292,7 +293,7 @@ public struct DailyMontagePipeline: Sendable {
             }
         }
         var result = DailyMontagePlan(request: input.request, clips: clips, presentation: input.presentation,
-                                      childSummaries: input.childSummaries, contextPrepared: true)
+                                      childSummaries: input.childSummaries, contextPrepared: true, frameStyle: input.frameStyle)
         if let discord, input.request.cadence == .weekly || input.request.isCalendarWeek {
             do { result = try await discord.attachWeeklyCommentary(to: result) }
             catch is CancellationError { throw CancellationError() }

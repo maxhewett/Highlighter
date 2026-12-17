@@ -219,7 +219,7 @@ public enum DailyMontagePlanner {
         let selected = selectedClips(budget: budget)
         let pool = priority.map { picks[$0].clip } + angles
         let edited = arrangePerspectives(selected, pool: pool, budget: budget)
-        return DailyMontagePlan(request: local.request, clips: edited, presentation: local.presentation)
+        return DailyMontagePlan(request: local.request, clips: edited, presentation: local.presentation, frameStyle: local.frameStyle)
     }
 
     private struct ContributorSelection {

@@ -176,7 +176,9 @@ public struct HighlightPipeline: Sendable {
             }
         }
 
-        let presentation = try await store.clipExportSettings().presentation ?? .framed
+        let exportSettings = try await store.clipExportSettings()
+        let presentation = exportSettings.presentation ?? .framed
+        let frameStyle = presentation == .framed ? exportSettings.resolvedFrameStyle : nil
         let rendered: ReelArtifact?
         if let identity {
             try await store.setReelProgress(job.id, phase: .rendering)
@@ -191,7 +193,7 @@ public struct HighlightPipeline: Sendable {
             }
             let local = try outputs.beginRender(job.id)
             rendered = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
-                destination: local, theme: theme, presentation: presentation,
+                destination: local, theme: theme, presentation: presentation, frameStyle: frameStyle,
                 thumbnail: presentation == .framed ? theme.recordingThumbnail(recording.id) : nil, playerCards: cards) { fraction in
                     try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
                 }
@@ -210,7 +212,7 @@ public struct HighlightPipeline: Sendable {
             detector: scan.detector, detectorVersion: scan.detectorVersion, range: scan.range,
             decodedFrames: scan.decodedFrames, sampledFrames: scan.sampledFrames,
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
-            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.arenaGraphicsVersion,
+            posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.graphicsVersion(for: frameStyle),
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
             finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings
         )

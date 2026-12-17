@@ -225,9 +225,10 @@ public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
     public let captureStart: Date
     public let range: ScanRange
     public let rounds: [FinalsRoundWindow]
+    public var rankedScoreDelta: Int?
 
     public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow],
-                map: String? = nil) {
+                map: String? = nil, rankedScoreDelta: Int? = nil) {
         self.id = id
         self.mode = mode
         self.map = map
@@ -235,6 +236,7 @@ public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
         self.captureStart = captureStart
         self.range = range
         self.rounds = rounds
+        self.rankedScoreDelta = rankedScoreDelta
     }
 }
 

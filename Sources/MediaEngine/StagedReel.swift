@@ -51,9 +51,11 @@ public struct ClipOutputs: Sendable {
                 throw PlatformError.invalid("Choose a folder outside the public WebUI and the app's storage.")
             }
             try Self.requireDirectory(folder)
-            checked = ClipExportSettings(destination: .custom, customPath: folder.path, presentation: settings.presentation)
+            checked = ClipExportSettings(destination: .custom, customPath: folder.path, presentation: settings.presentation,
+                                         frameStyle: settings.frameStyle)
         } else {
-            checked = ClipExportSettings(destination: settings.destination, presentation: settings.presentation)
+            checked = ClipExportSettings(destination: settings.destination, presentation: settings.presentation,
+                                         frameStyle: settings.frameStyle)
         }
         return try await store.saveClipExportSettings(checked)
     }

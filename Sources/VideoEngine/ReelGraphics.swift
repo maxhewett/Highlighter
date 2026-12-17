@@ -308,8 +308,9 @@ enum ReelGraphics {
     }
 
     static func addActivityCounter(_ cues: [ReelActivityCue], to parent: CALayer, canvas: CGSize, until end: Double,
-                                   framed: Bool = false, typeface: CGFont? = nil) {
+                                   framed: Bool = false, typeface: CGFont? = nil, style: ReelFrameStyle? = nil) {
         let unit = canvas.width / 1920
+        let layout = style.map(FrameLayout.init)
         let events = cues.filter { $0.time < end }
         let counters = MetricIcon.allCases.compactMap { icon -> (MetricIcon, [Double])? in
             let times = events.filter { MetricIcon(cue: $0.kind) == icon }.map(\.time).sorted()
@@ -322,8 +323,9 @@ enum ReelGraphics {
                 let span = (isLast ? end : times[index + 1]) - time
                 guard span > 0 else { continue }
                 let badgeUnit = framed ? unit * 0.64 : unit
+                let origin = layout?.counter(slot) ?? CGPoint(x: 1658 - CGFloat(slot) * 112, y: 68)
                 let frame = framed
-                    ? CGRect(x: (1658 - CGFloat(slot) * 112) * unit, y: 68 * unit,
+                    ? CGRect(x: origin.x * unit, y: origin.y * unit,
                              width: 158 * badgeUnit, height: 64 * badgeUnit)
                     : CGRect(x: canvas.width - (202 + CGFloat(slot) * 170) * unit,
                              y: canvas.height - 244 * unit, width: 158 * unit, height: 64 * unit)
@@ -382,15 +384,16 @@ enum ReelGraphics {
     }
 
     static func addKillStreak(_ steps: [(time: Double, count: Int)], to parent: CALayer, canvas: CGSize, until end: Double,
-                              framed: Bool = false, typeface: CGFont? = nil) {
+                              framed: Bool = false, typeface: CGFont? = nil, style: ReelFrameStyle? = nil) {
         let unit = canvas.width / 1920
         let gold = NSColor(DesignTokens.eventsKillStreak).cgColor
+        let origin = style.map { FrameLayout($0).streak } ?? CGPoint(x: 1548, y: 12)
         for index in steps.indices where steps[index].count >= 3 {
             let (begin, count) = steps[index]
             let span = (index + 1 < steps.count ? steps[index + 1].time : end) - begin
             guard span > 0 else { continue }
             let panel = CALayer()
-            panel.frame = CGRect(x: (framed ? 1548 : 1664) * unit, y: framed ? 12 * unit : canvas.height - 311 * unit,
+            panel.frame = CGRect(x: (framed ? origin.x : 1664) * unit, y: framed ? origin.y * unit : canvas.height - 311 * unit,
                                  width: 212 * unit, height: 47 * unit)
             panel.backgroundColor = charcoal.copy(alpha: 0.93)
             panel.cornerRadius = 5 * unit
@@ -411,7 +414,8 @@ enum ReelGraphics {
         }
     }
 
-    static func addFastForward(to parent: CALayer, canvas: CGSize, begin: Double, duration: Double, framed: Bool = false, typeface: CGFont? = nil) {
+    static func addFastForward(to parent: CALayer, canvas: CGSize, begin: Double, duration: Double, framed: Bool = false,
+                               typeface: CGFont? = nil, style: ReelFrameStyle? = nil) {
         let unit = canvas.width / 1920
         let cyan = NSColor(DesignTokens.eventsFastForward).cgColor
         let effect = CALayer()
@@ -428,8 +432,9 @@ enum ReelGraphics {
             effect.addSublayer(scanline)
         }
         let panel = CALayer()
-        panel.frame = CGRect(x: framed ? 1316 * unit : (canvas.width - 218 * unit) / 2,
-                             y: (framed ? 12 : 98) * unit, width: 218 * unit, height: 51 * unit)
+        let origin = style.map { FrameLayout($0).speed } ?? CGPoint(x: 1316, y: 12)
+        panel.frame = CGRect(x: framed ? origin.x * unit : (canvas.width - 218 * unit) / 2,
+                             y: (framed ? origin.y : 98) * unit, width: 218 * unit, height: 51 * unit)
         panel.backgroundColor = charcoal.copy(alpha: 0.91)
         panel.borderColor = cyan.copy(alpha: 0.80)
         panel.borderWidth = 1.5 * unit
@@ -517,7 +522,8 @@ enum ReelGraphics {
             if let rank = rankLine(caption) {
                 let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart, theme: theme)
                 addRankBadge(badge, to: layer, x: 124, y: 169, size: 47, unit: unit)
-                addText(rank, to: layer, x: badge == nil ? 125 : 178, y: 170, width: 1140, height: 46, size: 32, unit: unit)
+                addLegacyRankLine(rank, delta: caption.matchRank?.delta, to: layer, x: badge == nil ? 125 : 178,
+                                  y: 170, width: 1140, height: 46, size: 32, unit: unit)
             }
         } else {
             let width = layer.bounds.width
@@ -549,7 +555,8 @@ enum ReelGraphics {
             if let rank = rankLine(caption) {
                 let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart, theme: theme)
                 addRankBadge(badge, to: layer, x: 60, y: 3, size: 29, unit: unit)
-                addText(rank, to: layer, x: badge == nil ? 60 : 96, y: 3, width: 452, height: 29, size: 25, unit: unit)
+                addLegacyRankLine(rank, delta: caption.matchRank?.delta, to: layer, x: badge == nil ? 60 : 96,
+                                  y: 3, width: 452, height: 29, size: 25, unit: unit)
             }
             let compact = metrics.count > 3 ? metrics.filter { $0.icon != .squad } : metrics
             if caption.cashoutSequence == nil || caption.story == nil {
@@ -604,8 +611,7 @@ enum ReelGraphics {
     private static func rankLine(_ caption: ReelCaption) -> String? {
         if let match = caption.matchRank {
             let score = match.scoreAtStart.map { "\(formatted($0)) RS AT MATCH START" }
-            let change = match.delta.map { ($0 >= 0 ? "+" : "−") + formatted(abs($0)) + " RS THIS MATCH" }
-            return [score, change, "FINALS.ID"].compactMap { $0 }.joined(separator: "  /  ")
+            return [score, "FINALS.ID"].compactMap { $0 }.joined(separator: "  /  ")
         }
         guard let stats = caption.rankedPlayer else { return nil }
         var parts = ["\(formatted(stats.score)) RS"]
@@ -615,6 +621,16 @@ enum ReelGraphics {
         }
         if stats.source == .finalsID { parts.append("FINALS.ID") }
         return parts.joined(separator: "  /  ")
+    }
+
+    private static func addLegacyRankLine(_ score: String, delta: Int?, to parent: CALayer, x: CGFloat, y: CGFloat,
+                                          width: CGFloat, height: CGFloat, size: CGFloat, unit: CGFloat) {
+        let scoreWidth = delta == nil ? width : width * 0.56
+        addText(score, to: parent, x: x, y: y, width: scoreWidth - 3, height: height, size: size, unit: unit)
+        if let delta {
+            addText(signedScore(delta) + " THIS MATCH", to: parent, x: x + scoreWidth + 3, y: y,
+                    width: width - scoreWidth - 3, height: height, size: size, unit: unit, color: matchChangeColor(delta))
+        }
     }
 
     private static func addPlayBackdrop(to layer: CALayer, canvas: CGSize, unit: CGFloat, begin: Double,
@@ -743,17 +759,97 @@ enum ReelGraphics {
         loadImage(theme.glyph, maxPixels: 180)
     }
 
-    static func gameplayFrame(_ canvas: CGSize, legacy: Bool = false) -> CGRect {
+    private struct FrameLayout {
+        let style: ReelFrameStyle
+        let gameplay: CGRect
+        let brand: CGRect
+        let map: CGRect
+        let player: CGRect
+        let rank: CGRect
+        let headline: CGRect
+        let reply: CGRect
+        let streak: CGPoint
+        let speed: CGPoint
+
+        var light: Bool { style == .contactSheet }
+        var ink: CGColor { light ? NSColor(DesignTokens.afterimageInk).cgColor : arenaInk }
+        var muted: CGColor { light ? NSColor(DesignTokens.afterimageSecondaryText).cgColor : arenaMuted }
+        var tint: CGColor {
+            if light { return NSColor(DesignTokens.afterimageAccent).cgColor }
+            return style == .replayDesk ? NSColor(DesignTokens.eventsCashoutSteal).cgColor : accent
+        }
+
+        init(_ style: ReelFrameStyle) {
+            self.style = style
+            switch style {
+            case .sideline:
+                gameplay = CGRect(x: 54, y: 211, width: 1332, height: 749.25)
+                brand = CGRect(x: 45, y: 1000, width: 214, height: 49)
+                map = CGRect(x: 1428, y: 956, width: 427, height: 97)
+                player = CGRect(x: 1428, y: 476, width: 420, height: 414)
+                rank = CGRect(x: 1428, y: 357, width: 420, height: 105)
+                headline = CGRect(x: 61, y: 110, width: 1110, height: 78)
+                reply = CGRect(x: 1428, y: 118, width: 420, height: 145)
+                streak = CGPoint(x: 298, y: 23)
+                speed = CGPoint(x: 61, y: 23)
+            case .scorebar:
+                gameplay = CGRect(x: 180, y: 155, width: 1560, height: 877.5)
+                brand = CGRect(x: 43, y: 950, width: 74, height: 74)
+                map = CGRect(x: 29, y: 795, width: 130, height: 124)
+                player = CGRect(x: 33, y: 53, width: 689, height: 94)
+                rank = CGRect(x: 767, y: 54, width: 459, height: 92)
+                headline = CGRect(x: 37, y: 13, width: 693, height: 38)
+                reply = CGRect(x: 1262, y: 19, width: 607, height: 119)
+                streak = CGPoint(x: 1001, y: 5)
+                speed = CGPoint(x: 762, y: 5)
+            case .contactSheet:
+                gameplay = CGRect(x: 66, y: 167, width: 1200, height: 675)
+                brand = CGRect(x: 65, y: 998, width: 207, height: 48)
+                map = CGRect(x: 1317, y: 677, width: 533, height: 184)
+                player = CGRect(x: 1317, y: 334, width: 533, height: 314)
+                rank = CGRect(x: 1317, y: 217, width: 533, height: 96)
+                headline = CGRect(x: 64, y: 872, width: 1171, height: 102)
+                reply = CGRect(x: 1317, y: 36, width: 533, height: 142)
+                streak = CGPoint(x: 301, y: 23)
+                speed = CGPoint(x: 66, y: 23)
+            case .replayDesk:
+                gameplay = CGRect(x: 437, y: 207, width: 1432, height: 805.5)
+                brand = CGRect(x: 45, y: 943, width: 211, height: 54)
+                map = CGRect(x: 45, y: 267, width: 325, height: 165)
+                player = CGRect(x: 45, y: 461, width: 325, height: 427)
+                rank = CGRect(x: 45, y: 135, width: 325, height: 104)
+                headline = CGRect(x: 443, y: 112, width: 557, height: 63)
+                reply = CGRect(x: 1460, y: 25, width: 409, height: 112)
+                streak = CGPoint(x: 901, y: 9)
+                speed = CGPoint(x: 666, y: 9)
+            }
+        }
+
+        func counter(_ slot: Int) -> CGPoint {
+            let index = CGFloat(slot)
+            return switch style {
+            case .sideline: CGPoint(x: 1254 - index * 112, y: 65)
+            case .scorebar: CGPoint(x: 42, y: 475 - index * 57)
+            case .contactSheet: CGPoint(x: 1160 - index * 112, y: 71)
+            case .replayDesk: CGPoint(x: 1363 - index * 112, y: 145)
+            }
+        }
+    }
+
+    static func gameplayFrame(_ canvas: CGSize, legacy: Bool = false, style: ReelFrameStyle? = nil) -> CGRect {
+        if let style {
+            return FrameLayout(style).gameplay.applying(CGAffineTransform(scaleX: canvas.width / 1920, y: canvas.height / 1080))
+        }
         if legacy {
             return CGRect(x: canvas.width * 0.08, y: canvas.height * 0.13, width: canvas.width * 0.84, height: canvas.height * 0.84)
         }
         return CGRect(x: canvas.width * 0.033, y: canvas.height * 0.134, width: canvas.width * 0.738, height: canvas.height * 0.738)
     }
 
-    static func frameTransitionLayer(in parent: CALayer, canvas: CGSize) -> CALayer {
+    static func frameTransitionLayer(in parent: CALayer, canvas: CGSize, style: ReelFrameStyle? = nil) -> CALayer {
         let layer = CALayer()
         layer.frame = parent.bounds
-        layer.mask = frameMask(canvas)
+        layer.mask = frameMask(canvas, style: style)
         parent.addSublayer(layer)
         return layer
     }
@@ -795,28 +891,32 @@ enum ReelGraphics {
         parent.addSublayer(rule)
     }
 
-    static func addFrame(to parent: CALayer, canvas: CGSize, theme: ReelTheme, type: Typography) -> CALayer {
+    static func addFrame(to parent: CALayer, canvas: CGSize, theme: ReelTheme, type: Typography,
+                         style: ReelFrameStyle? = nil) -> CALayer {
         let unit = canvas.width / 1920
-        let frame = gameplayFrame(canvas)
-        let shell = frameTransitionLayer(in: parent, canvas: canvas)
+        let frame = gameplayFrame(canvas, style: style)
+        let layout = style.map(FrameLayout.init)
+        let shell = frameTransitionLayer(in: parent, canvas: canvas, style: style)
         shell.backgroundColor = arenaBase
         let backdrops = CALayer()
         backdrops.frame = shell.bounds
         shell.addSublayer(backdrops)
-        arenaShade(in: shell)
-
-        // A print texture and an off-axis strip put the art behind the gameplay aperture.
-        let print = CALayer()
-        print.frame = shell.bounds
-        print.opacity = 0.34
-        arenaSlash(in: print, frame: CGRect(x: 1130 * unit, y: 0, width: 782 * unit, height: canvas.height),
-                    lean: 487 * unit, tint: accent, texture: texture("impact-halftone", theme: theme))
-        shell.addSublayer(print)
-        let floor = CAGradientLayer()
-        floor.frame = shell.bounds
-        floor.colors = [arenaBase, arenaBase.copy(alpha: 0.83) ?? arenaBase, arenaBase.copy(alpha: 0) ?? arenaBase]
-        floor.locations = [0, 0.20, 0.64]
-        shell.addSublayer(floor)
+        if let layout {
+            decorateFrame(layout, in: shell, theme: theme, unit: unit)
+        } else {
+            arenaShade(in: shell)
+            let print = CALayer()
+            print.frame = shell.bounds
+            print.opacity = 0.34
+            arenaSlash(in: print, frame: CGRect(x: 1130 * unit, y: 0, width: 782 * unit, height: canvas.height),
+                        lean: 487 * unit, tint: accent, texture: texture("impact-halftone", theme: theme))
+            shell.addSublayer(print)
+            let floor = CAGradientLayer()
+            floor.frame = shell.bounds
+            floor.colors = [arenaBase, arenaBase.copy(alpha: 0.83) ?? arenaBase, arenaBase.copy(alpha: 0) ?? arenaBase]
+            floor.locations = [0, 0.20, 0.64]
+            shell.addSublayer(floor)
+        }
 
         let cast = CALayer()
         cast.frame = frame
@@ -831,34 +931,92 @@ enum ReelGraphics {
         trim.frame = shell.bounds
         trim.path = CGPath(rect: frame.insetBy(dx: -2 * unit, dy: -2 * unit), transform: nil)
         trim.fillColor = nil
-        trim.strokeColor = arenaInk.copy(alpha: 0.48)
+        trim.strokeColor = (layout?.muted ?? arenaInk).copy(alpha: 0.64)
         trim.lineWidth = 2 * unit
         shell.addSublayer(trim)
 
         // Long corner shoes pick up the same red slant as the opener and the cut.
-        for (x, y) in [(60.0, 944.0), (1385.0, 138.0)] {
-            arenaSlash(in: shell, frame: CGRect(x: x * unit, y: y * unit, width: 98 * unit, height: 7 * unit),
-                        lean: 10 * unit, tint: accent)
+        for (x, y) in [(frame.minX, frame.maxY), (frame.maxX - 98 * unit, frame.minY - 7 * unit)] {
+            arenaSlash(in: shell, frame: CGRect(x: x, y: y, width: 98 * unit, height: 7 * unit),
+                        lean: 10 * unit, tint: layout?.tint ?? accent)
         }
         let wordmark = CALayer()
-        wordmark.frame = CGRect(x: 63 * unit, y: 978 * unit, width: 231 * unit, height: 53 * unit)
+        let brand = layout?.brand ?? CGRect(x: 63, y: 978, width: 231, height: 53)
+        wordmark.frame = brand.applying(CGAffineTransform(scaleX: unit, y: unit))
         wordmark.contentsGravity = .resizeAspect
-        wordmark.contents = loadImage(theme.logo, maxPixels: 600) ?? loadImage(theme.wordmark, maxPixels: 600)
+        if layout?.light == true {
+            let label = frameBox(brand.insetBy(dx: -9, dy: -5), in: shell, unit: unit, fill: arenaBase)
+            label.cornerRadius = 3 * unit
+        }
+        let official = style == .scorebar ? cornerGlyph(theme) : loadImage(theme.wordmark, maxPixels: 600)
+        wordmark.contents = loadImage(theme.logo, maxPixels: 600) ?? official
         if wordmark.contents == nil {
-            addText("HIGHLIGHTER", to: wordmark, x: 0, y: 0, width: 227, height: 46, size: 48, unit: unit,
+            addText(style == .scorebar ? "H" : "HIGHLIGHTER", to: wordmark, x: 0, y: 0, width: brand.width, height: brand.height, size: 48, unit: unit,
                     color: arenaInk, typeface: type.italic)
         }
         shell.addSublayer(wordmark)
-        arenaRule(in: shell, x: 320, y: 998, width: 1162, unit: unit, tint: arenaInk.copy(alpha: 0.19) ?? arenaInk)
-        addText("v\(HighlighterVersion.current)", to: shell, x: 63, y: 23, width: 74, height: 18, size: 15,
-                unit: unit, color: arenaMuted, typeface: type.upright)
+        if style == nil || style == .sideline || style == .contactSheet {
+            arenaRule(in: shell, x: 285, y: brand.midY, width: 990, unit: unit, tint: (layout?.muted ?? arenaInk).copy(alpha: 0.30) ?? arenaInk)
+        }
+        let versionX: CGFloat = style == .scorebar ? 1810 : 45
+        addText("v\(HighlighterVersion.current)", to: shell, x: versionX, y: 10, width: 74, height: 18, size: 15,
+                unit: unit, color: layout?.muted ?? arenaMuted, typeface: type.upright)
         return backdrops
+    }
+
+    @discardableResult
+    private static func frameBox(_ box: CGRect, in parent: CALayer, unit: CGFloat, fill: CGColor? = nil,
+                                 image: CGImage? = nil) -> CALayer {
+        let layer = CALayer()
+        layer.frame = box.applying(CGAffineTransform(scaleX: unit, y: unit))
+        layer.backgroundColor = fill
+        layer.contents = image
+        layer.contentsGravity = .resizeAspectFill
+        parent.addSublayer(layer)
+        return layer
+    }
+
+    private static func decorateFrame(_ layout: FrameLayout, in shell: CALayer, theme: ReelTheme, unit: CGFloat) {
+        let print = texture("impact-halftone", theme: theme)
+        switch layout.style {
+        case .sideline:
+            arenaShade(in: shell)
+            let rail = frameBox(CGRect(x: 1399, y: 0, width: 521, height: 1080), in: shell, unit: unit, fill: arenaBase.copy(alpha: 0.70))
+            arenaSlash(in: rail, frame: CGRect(x: 105 * unit, y: 0, width: 459 * unit, height: 1080 * unit),
+                       lean: 245 * unit, tint: accent.copy(alpha: 0.52) ?? accent, texture: print)
+        case .scorebar:
+            arenaShade(in: shell, slate: true)
+            let footer = frameBox(CGRect(x: 0, y: 0, width: 1920, height: 151), in: shell, unit: unit, fill: arenaBase)
+            arenaSlash(in: footer, frame: CGRect(x: -45 * unit, y: 0, width: 776 * unit, height: 151 * unit),
+                       lean: 64 * unit, tint: NSColor(DesignTokens.afterimageAccent).cgColor, texture: print)
+            arenaRule(in: shell, x: 0, y: 151, width: 1920, unit: unit, tint: accent)
+        case .contactSheet:
+            let paper = NSColor(DesignTokens.afterimageBackground).cgColor
+            frameBox(CGRect(x: 0, y: 0, width: 1920, height: 1080), in: shell, unit: unit, fill: paper.copy(alpha: 0.95))
+            let printLayer = CALayer()
+            printLayer.frame = shell.bounds
+            printLayer.opacity = 0.18
+            shell.addSublayer(printLayer)
+            arenaSlash(in: printLayer, frame: CGRect(x: 1360 * unit, y: 0, width: 610 * unit, height: 1080 * unit),
+                       lean: 150 * unit, tint: layout.tint, texture: print)
+            arenaRule(in: shell, x: 66, y: 111, width: 1200, unit: unit, tint: layout.muted.copy(alpha: 0.55) ?? layout.muted)
+        case .replayDesk:
+            arenaShade(in: shell, slate: true)
+            frameBox(CGRect(x: 0, y: 0, width: 396, height: 1080), in: shell, unit: unit, fill: arenaBase.copy(alpha: 0.92))
+            arenaSlash(in: shell, frame: CGRect(x: -22 * unit, y: 1049 * unit, width: 414 * unit, height: 31 * unit),
+                       lean: 18 * unit, tint: accent, texture: print)
+            arenaRule(in: shell, x: 45, y: 922, width: 325, unit: unit, tint: arenaInk.copy(alpha: 0.21) ?? arenaInk)
+        }
     }
 
     static func addArenaOpening(_ title: String, detail: String, stats: [(value: Int, label: String)],
                                 arena: ReelArena?, still: CGImage?, backdrop: CGImage?, players: [MontagePlayerCard], to parent: CALayer,
-                                canvas: CGSize, duration: Double, theme: ReelTheme, type: Typography) {
+                                canvas: CGSize, duration: Double, theme: ReelTheme, type: Typography, style: ReelFrameStyle? = nil) {
         let unit = canvas.width / 1920
+        let layout = style.map(FrameLayout.init)
+        let tint = layout?.tint ?? accent
+        let ink = layout?.ink ?? arenaInk
+        let muted = layout?.muted ?? arenaMuted
         let card = CALayer()
         card.frame = parent.bounds
         card.backgroundColor = arenaBase
@@ -868,13 +1026,18 @@ enum ReelGraphics {
         card.opacity = 0
         parent.addSublayer(card)
         arenaShade(in: card, slate: true)
+        if layout?.light == true {
+            frameBox(CGRect(x: 0, y: 0, width: 1017, height: 1080), in: card, unit: unit,
+                     fill: NSColor(DesignTokens.afterimageBackground).cgColor)
+            frameBox(CGRect(x: 92, y: 802, width: 290, height: 76), in: card, unit: unit, fill: arenaBase)
+        }
 
         let graphic = CALayer()
         graphic.frame = card.bounds
         graphic.opacity = 0.64
         card.addSublayer(graphic)
         arenaSlash(in: graphic, frame: CGRect(x: 910 * unit, y: 0, width: 922 * unit, height: canvas.height),
-                    lean: 422 * unit, tint: accent, texture: texture("impact-halftone", theme: theme))
+                    lean: 422 * unit, tint: tint, texture: texture("impact-halftone", theme: theme))
         let grid = CALayer()
         grid.frame = card.bounds
         grid.contents = texture("opening-grid", theme: theme)
@@ -899,37 +1062,37 @@ enum ReelGraphics {
 
         let headerRule = CALayer()
         headerRule.frame = CGRect(x: 0, y: 567 * unit, width: width * unit, height: 1.5 * unit)
-        headerRule.backgroundColor = arenaInk.copy(alpha: 0.25)
+        headerRule.backgroundColor = ink.copy(alpha: 0.25)
         panel.addSublayer(headerRule)
 
         let blade = CAShapeLayer()
         blade.frame = panel.bounds
         blade.path = polygon([CGPoint(x: 0, y: 507 * unit), CGPoint(x: 78 * unit, y: 507 * unit),
                               CGPoint(x: 66 * unit, y: 493 * unit), CGPoint(x: 0, y: 493 * unit)])
-        blade.fillColor = accent
+        blade.fillColor = tint
         panel.addSublayer(blade)
 
         let words = title.uppercased().split(whereSeparator: \.isWhitespace)
         let lines = openingLines(words, in: width, typeface: type.italic)
         for (row, line) in lines.enumerated() {
             addText(line, to: panel, x: 0, y: 357 - CGFloat(row) * 112, width: width, height: 151,
-                    size: 135, unit: unit, color: arenaInk, typeface: type.italic)
+                    size: 135, unit: unit, color: ink, typeface: type.italic)
         }
         if !detail.isEmpty {
             addText(detail.uppercased(), to: panel, x: 3, y: 170, width: width - 7, height: 48,
-                    size: 40, unit: unit, color: arenaMuted, typeface: type.upright)
+                    size: 40, unit: unit, color: muted, typeface: type.upright)
         }
 
         for (index, stat) in stats.prefix(3).enumerated() {
             let x = CGFloat(index) * 196
             let rule = CALayer()
             rule.frame = CGRect(x: (x + 3) * unit, y: 143 * unit, width: 162 * unit, height: 2 * unit)
-            rule.backgroundColor = (index == 0 ? accent : arenaInk.copy(alpha: 0.36))
+            rule.backgroundColor = (index == 0 ? tint : ink.copy(alpha: 0.36))
             panel.addSublayer(rule)
             addText(formatted(stat.value), to: panel, x: x + 2, y: 54, width: 163, height: 78, size: 69, unit: unit,
-                    color: arenaInk, typeface: type.italic)
+                    color: ink, typeface: type.italic)
             addText(stat.label, to: panel, x: x + 3, y: 22, width: 163, height: 30, size: 29, unit: unit,
-                    color: arenaMuted, typeface: type.upright)
+                    color: muted, typeface: type.upright)
         }
         if let still {
             addOpeningShot(still, arena: arena, to: card, unit: unit, type: type)
@@ -1090,10 +1253,41 @@ enum ReelGraphics {
     }
 
     static func addArenaLabel(_ arena: ReelArena, to parent: CALayer, canvas: CGSize, begin: Double, duration: Double,
-                              type: Typography) {
+                              type: Typography, style: ReelFrameStyle? = nil, artwork: URL? = nil) {
         let mode = arena.mode == "THE FINALS" ? nil : arena.mode
         guard duration > 0, let title = arena.map ?? mode else { return }
         let unit = canvas.width / 1920
+        if let style {
+            let layout = FrameLayout(style)
+            let poster = style == .contactSheet || style == .replayDesk
+            let image = poster ? loadImage(artwork, maxPixels: 650) : nil
+            let header = frameBox(layout.map, in: parent, unit: unit, fill: poster ? arenaBase : nil, image: image)
+            header.masksToBounds = true
+            header.opacity = 0
+            if poster {
+                let height: CGFloat = 72
+                frameBox(CGRect(x: 0, y: 0, width: layout.map.width, height: height), in: header, unit: unit,
+                         fill: arenaBase.copy(alpha: 0.92))
+                addText(title.uppercased(), to: header, x: 15, y: 30, width: layout.map.width - 30, height: 34,
+                        size: 36, unit: unit, color: arenaInk, typeface: type.italic)
+                if let mode, arena.map != nil {
+                    addText(mode.uppercased(), to: header, x: 16, y: 8, width: layout.map.width - 32, height: 21,
+                            size: 19, unit: unit, color: NSColor(DesignTokens.eventsCashoutSteal).cgColor, typeface: type.upright)
+                }
+            } else {
+                let compact = style == .scorebar
+                let height: CGFloat = compact ? 71 : 54
+                addText(title.uppercased(), to: header, x: 0, y: arena.map != nil && mode != nil ? 29 : 13,
+                        width: layout.map.width, height: height, size: compact ? 27 : 53, unit: unit,
+                        centered: compact, color: layout.ink, typeface: type.italic)
+                if let mode, arena.map != nil {
+                    addText(mode.uppercased(), to: header, x: 0, y: 3, width: layout.map.width, height: 24,
+                            size: compact ? 19 : 22, unit: unit, centered: compact, color: layout.tint, typeface: type.upright)
+                }
+            }
+            header.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: duration), forKey: "arena")
+            return
+        }
         let strip = CALayer()
         strip.frame = CGRect(x: arenaRailX * unit, y: 957 * unit, width: arenaRailWidth * unit, height: 98 * unit)
         strip.opacity = 0
@@ -1112,9 +1306,11 @@ enum ReelGraphics {
         strip.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: duration), forKey: "arena")
     }
 
-    static func addArenaTransitions(to parent: CALayer, canvas: CGSize, ranges: [CMTimeRange], theme: ReelTheme) {
+    static func addArenaTransitions(to parent: CALayer, canvas: CGSize, ranges: [CMTimeRange], theme: ReelTheme,
+                                    style: ReelFrameStyle? = nil) {
         let unit = canvas.width / 1920
         let halftone = texture("impact-halftone", theme: theme)
+        let tint = style.map { FrameLayout($0).tint } ?? accent
         for range in ranges {
             let sweep = CALayer()
             sweep.frame = CGRect(x: 0, y: 0, width: 695 * unit, height: canvas.height)
@@ -1123,7 +1319,7 @@ enum ReelGraphics {
             arenaSlash(in: sweep, frame: CGRect(x: 0, y: 0, width: 616 * unit, height: canvas.height),
                         lean: 440 * unit, tint: arenaBase)
             arenaSlash(in: sweep, frame: CGRect(x: 53 * unit, y: 0, width: 581 * unit, height: canvas.height),
-                        lean: 440 * unit, tint: accent, texture: halftone)
+                        lean: 440 * unit, tint: tint, texture: halftone)
             arenaSlash(in: sweep, frame: CGRect(x: 183 * unit, y: 0, width: 448 * unit, height: canvas.height),
                         lean: 440 * unit, tint: arenaInk)
             sweep.add(animation("transform.translation.x", values: [-645 * unit, -265 * unit, canvas.width + 36 * unit],
@@ -1133,12 +1329,13 @@ enum ReelGraphics {
         }
     }
 
-    static func addFrameEntry(to parent: CALayer, canvas: CGSize, begin: Double, duration: Double) {
+    static func addFrameEntry(to parent: CALayer, canvas: CGSize, begin: Double, duration: Double,
+                              style: ReelFrameStyle? = nil) {
         let span = min(0.56, duration)
         guard span > 0 else { return }
-        let frame = gameplayFrame(canvas)
+        let frame = gameplayFrame(canvas, style: style)
         let unit = canvas.width / 1920
-        let tint = accent
+        let tint = style.map { FrameLayout($0).tint } ?? accent
         let low = frame.minY - 96 * unit
         let high = frame.maxY + 96 * unit
         for (x, start, end) in [(frame.minX - 10 * unit, low, high), (frame.maxX + 10 * unit, high, low)] {
@@ -1156,12 +1353,12 @@ enum ReelGraphics {
         }
     }
 
-    private static func frameMask(_ canvas: CGSize) -> CAShapeLayer {
+    private static func frameMask(_ canvas: CGSize, style: ReelFrameStyle?) -> CAShapeLayer {
         let mask = CAShapeLayer()
         mask.frame = CGRect(origin: .zero, size: canvas)
         let path = CGMutablePath()
         path.addRect(mask.bounds)
-        path.addRect(gameplayFrame(canvas))
+        path.addRect(gameplayFrame(canvas, style: style))
         mask.path = path
         mask.fillRule = .evenOdd
         return mask
@@ -1169,8 +1366,13 @@ enum ReelGraphics {
 
     static func addPlayerCard(_ player: MontagePlayerCard, alternate: Bool, to parent: CALayer,
                               canvas: CGSize, begin: Double, duration: Double, framed: Bool, theme: ReelTheme,
-                              switching: Bool, spectating: Bool, type: Typography) {
+                              switching: Bool, spectating: Bool, type: Typography, style: ReelFrameStyle? = nil) {
         guard duration > 0 else { return }
+        if let style {
+            addStyledPlayer(player, layout: FrameLayout(style), role: spectating ? "SPECTATING" : (alternate ? "ALTERNATE ANGLE" : "PLAYER VIEW"),
+                            to: parent, canvas: canvas, begin: begin, duration: duration, theme: theme, switching: switching, type: type)
+            return
+        }
         if framed {
             addArenaPlayer(player, alternate: alternate, to: parent, canvas: canvas, begin: begin, duration: duration,
                            theme: theme, switching: switching, spectating: spectating, type: type)
@@ -1228,7 +1430,8 @@ enum ReelGraphics {
             addText("\(formatted(score)) RS", to: card, x: x, y: 38, width: width, height: 44, size: 31, unit: unit)
         }
         if let delta = match?.delta {
-            addText(signedScore(delta), to: card, x: x, y: score == nil ? 38 : 17, width: width, height: 23, size: 19, unit: unit)
+            addText(signedScore(delta), to: card, x: x, y: score == nil ? 38 : 17, width: width, height: 23, size: 19,
+                    unit: unit, color: matchChangeColor(delta))
         } else if match?.scoreAtStart != nil {
             addText("At match start", to: card, x: x, y: 17, width: width, height: 23, size: 18, unit: unit)
         }
@@ -1285,8 +1488,14 @@ enum ReelGraphics {
                         size: 44, unit: unit, color: arenaInk, typeface: type.italic)
             }
             if let delta = player.matchRank?.delta {
-                addText(signedScore(delta), to: rank, x: scoreX, y: score == nil ? 29 : 11, width: 237 - scoreX, height: 28,
-                        size: 23, unit: unit, color: arenaMuted, typeface: type.upright)
+                let y: CGFloat = score == nil ? 29 : 11
+                let mark = CALayer()
+                mark.frame = CGRect(x: scoreX * unit, y: (y + 8) * unit, width: 7 * unit, height: 12 * unit)
+                mark.backgroundColor = matchChangeColor(delta)
+                rank.addSublayer(mark)
+                let outcome = delta == 0 ? "0 RS" : signedScore(delta)
+                addText("\(outcome) · MATCH", to: rank, x: scoreX + 14, y: y, width: 264 - scoreX - 14, height: 28,
+                        size: 23, unit: unit, color: matchChangeColor(delta), typeface: type.upright)
             } else if player.matchRank?.scoreAtStart != nil {
                 addText("At match start", to: rank, x: scoreX, y: 11, width: 237 - scoreX, height: 28,
                         size: 23, unit: unit, color: arenaMuted, typeface: type.upright)
@@ -1304,6 +1513,107 @@ enum ReelGraphics {
                            begin: begin, duration: min(0.32, duration)), forKey: "perspective")
     }
 
+    private static func addStyledPlayer(_ player: MontagePlayerCard, layout: FrameLayout, role: String, to parent: CALayer,
+                                        canvas: CGSize, begin: Double, duration: Double, theme: ReelTheme,
+                                        switching: Bool, type: Typography) {
+        let unit = canvas.width / 1920
+        let group = CALayer()
+        group.frame = parent.bounds
+        group.opacity = 0
+        parent.addSublayer(group)
+        let card = frameBox(layout.player, in: group, unit: unit)
+        let w = layout.player.width, h = layout.player.height
+        let compact = layout.style == .scorebar
+        let avatarSize: CGFloat = compact ? 48 : 62
+        let hasAvatar = addDiscordAvatar(player.discord?.avatarPNG, to: card, x: 1,
+                                         y: compact ? 27 : h - 112, size: avatarSize, unit: unit)
+        let x: CGFloat = hasAvatar ? avatarSize + 13 : 0
+        let nameWidth = (compact ? 335 : w) - x
+        addText(role, to: card, x: x, y: h - 28, width: nameWidth, height: 23, size: compact ? 16 : 22,
+                unit: unit, color: compact ? arenaInk : layout.tint, typeface: type.upright)
+        let nameY: CGFloat = compact ? 24 : h - 110
+        addText(player.name, to: card, x: x, y: nameY, width: nameWidth, height: compact ? 48 : 82,
+                size: compact ? 47 : 72, unit: unit, color: layout.ink, typeface: type.italic)
+        let discordName = player.discord.flatMap { profile in
+            profile.displayName.caseInsensitiveCompare(player.name) == .orderedSame
+                ? profile.username.map { "@" + $0 } : profile.displayName
+        }
+        let names = [player.embarkID, discordName].compactMap { $0 }.joined(separator: "  ·  ")
+        if !names.isEmpty {
+            addText(names, to: card, x: x, y: nameY - (compact ? 18 : 24), width: nameWidth, height: compact ? 21 : 27,
+                    size: compact ? 17 : 21, unit: unit, color: compact ? arenaInk : layout.muted, typeface: type.upright)
+        }
+        if let loadout = player.loadout {
+            let art = weaponImage(loadout, theme: theme)
+            let artBox = compact ? CGRect(x: 512, y: 15, width: 170, height: 63)
+                : CGRect(x: 0, y: 79, width: w, height: max(75, h - 235))
+            if let art {
+                if !compact {
+                    let plate = artBox.insetBy(dx: 12, dy: 12)
+                    let paper = NSColor(DesignTokens.afterimageBackground).cgColor
+                    arenaSlash(in: card, frame: plate.applying(CGAffineTransform(scaleX: unit, y: unit)),
+                               lean: 27 * unit, tint: layout.light ? layout.tint.copy(alpha: 0.16) ?? layout.tint : paper)
+                    arenaSlash(in: card, frame: CGRect(x: (w - 97) * unit, y: plate.minY * unit, width: 58 * unit, height: plate.height * unit),
+                               lean: 26 * unit, tint: layout.tint)
+                }
+                let weapon = frameBox(artBox, in: card, unit: unit, image: art)
+                weapon.contentsGravity = .resizeAspect
+                weapon.shadowOpacity = 0.72
+                weapon.shadowRadius = 7 * unit
+                weapon.shadowOffset = CGSize(width: 4 * unit, height: -6 * unit)
+                weapon.add(animation("transform.translation.x", values: [24 * unit, -2 * unit, 0], keys: [0, 0.72, 1],
+                                     begin: begin, duration: min(0.30, duration)), forKey: "equipment")
+            }
+            let labelX: CGFloat = compact ? 333 : 0
+            let labelWidth = compact && art != nil ? 171 : w - labelX
+            addText(loadout.weapon == nil ? "CLASS" : loadout.build.rawValue.uppercased(), to: card, x: labelX,
+                    y: compact ? 55 : 52, width: labelWidth, height: 22, size: 19, unit: unit,
+                    color: compact ? arenaInk : layout.tint, typeface: type.upright)
+            addText(loadout.weapon ?? loadout.build.rawValue, to: card, x: labelX, y: compact ? 18 : 3,
+                    width: labelWidth, height: compact ? 35 : 49, size: compact ? 29 : 46,
+                    unit: unit, color: layout.ink, typeface: type.italic)
+        }
+        addStyledRank(player, layout: layout, to: group, unit: unit, theme: theme, type: type)
+        let settle = min(0.22, duration)
+        group.add(animation("opacity", values: [0.32, 1, 1], keys: [0, NSNumber(value: min(settle / duration, 0.85)), 1],
+                            begin: begin, duration: duration), forKey: "player")
+        let distance: CGFloat = switching ? 48 : 21
+        let axis = compact ? "y" : "x"
+        let offset = compact || layout.style == .replayDesk ? -distance : distance
+        group.add(animation("transform.translation." + axis, values: [offset * unit, 0], keys: [0, 1],
+                            begin: begin, duration: settle), forKey: "camera")
+    }
+
+    private static func addStyledRank(_ player: MontagePlayerCard, layout: FrameLayout, to parent: CALayer,
+                                      unit: CGFloat, theme: ReelTheme, type: Typography) {
+        let score = player.matchRank?.scoreAtStart ?? player.rank?.score
+        let delta = player.matchRank?.delta
+        let badge = rankBadge(player.rank, displayedScore: score, theme: theme)
+        guard score != nil || delta != nil || badge != nil else { return }
+        let panel = frameBox(layout.rank, in: parent, unit: unit)
+        let w = layout.rank.width, h = layout.rank.height
+        arenaRule(in: panel, x: 0, y: h - 2, width: w, unit: unit, tint: layout.muted.copy(alpha: 0.58) ?? layout.muted)
+        addRankBadge(badge, to: panel, x: 0, y: 12, size: 65, unit: unit)
+        let x: CGFloat = badge == nil ? 1 : 72
+        let split = score != nil && delta != nil ? x + (w - x) * 0.51 : w
+        if let score {
+            addText("\(formatted(score)) RS", to: panel, x: x, y: 33, width: split - x - 2, height: 47, size: 43,
+                    unit: unit, color: layout.ink, typeface: type.italic)
+            addText(player.matchRank?.scoreAtStart == nil ? "RANK SCORE" : "AT MATCH START", to: panel,
+                    x: x + 2, y: 10, width: split - x - 3, height: 22, size: 18, unit: unit, color: layout.muted, typeface: type.upright)
+        }
+        if let delta {
+            let start = score == nil ? x : split + 8
+            if score != nil {
+                frameBox(CGRect(x: split, y: 13, width: 1.5, height: 60), in: panel, unit: unit, fill: layout.muted.copy(alpha: 0.55))
+            }
+            addText(signedScore(delta), to: panel, x: start, y: 33, width: w - start, height: 47, size: 43,
+                    unit: unit, color: matchChangeColor(delta, light: layout.light), typeface: type.italic)
+            addText("MATCH CHANGE", to: panel, x: start + 1, y: 10, width: w - start - 1, height: 22,
+                    size: 18, unit: unit, color: layout.muted, typeface: type.upright)
+        }
+    }
+
     @discardableResult
     private static func addDiscordAvatar(_ data: Data?, to parent: CALayer, x: CGFloat, y: CGFloat,
                                          size: CGFloat, unit: CGFloat) -> Bool {
@@ -1319,14 +1629,18 @@ enum ReelGraphics {
         return true
     }
 
-    private static func addArenaLoadout(_ loadout: DetectedLoadout, to rail: CALayer, unit: CGFloat, theme: ReelTheme,
-                                        type: Typography, begin: Double, duration: Double) {
-        let picture = loadout.weapon.flatMap { weapon -> String? in
+    private static func weaponImage(_ loadout: DetectedLoadout, theme: ReelTheme) -> CGImage? {
+        loadout.weapon.flatMap { weapon -> String? in
             let name = weapon.lowercased().split { !$0.isASCII || !($0.isLetter || $0.isNumber) }.joined(separator: "-")
             return name.isEmpty ? nil : name
         }.flatMap { name in
             loadImage(theme.embarkArtwork?.appendingPathComponent("weapons/\(name).webp"), maxPixels: 430)
         }
+    }
+
+    private static func addArenaLoadout(_ loadout: DetectedLoadout, to rail: CALayer, unit: CGFloat, theme: ReelTheme,
+                                        type: Typography, begin: Double, duration: Double) {
+        let picture = weaponImage(loadout, theme: theme)
         if let picture {
             let mount = CALayer()
             mount.frame = CGRect(x: 0, y: 245 * unit, width: arenaRailWidth * unit, height: 147 * unit)
@@ -1371,7 +1685,7 @@ enum ReelGraphics {
     }
 
     static func addArenaComment(_ comment: MontageComment, to parent: CALayer, canvas: CGSize,
-                                begin: Double, duration: Double, type: Typography) {
+                                begin: Double, duration: Double, type: Typography, style: ReelFrameStyle? = nil) {
         guard duration >= 0.55 else { return }
         let clean: (String?) -> String = { value in
             String((value ?? "").split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ").prefix(66))
@@ -1386,6 +1700,40 @@ enum ReelGraphics {
         guard !quote.isEmpty || !reactions.isEmpty else { return }
 
         let unit = canvas.width / 1920
+        if let style {
+            let layout = FrameLayout(style)
+            let box = layout.reply
+            let card = frameBox(box, in: parent, unit: unit,
+                                fill: layout.light ? NSColor(DesignTokens.afterimageSecondaryBackground).cgColor : arenaBase)
+            card.cornerRadius = 8 * unit
+            card.borderColor = layout.muted.copy(alpha: 0.55)
+            card.borderWidth = unit
+            card.shadowOpacity = 0.84
+            card.shadowRadius = 12 * unit
+            card.shadowOffset = CGSize(width: 4 * unit, height: -6 * unit)
+            card.opacity = 0
+            let avatar = addDiscordAvatar(comment.discord?.avatarPNG, to: card, x: 12, y: box.height - 56, size: 36, unit: unit)
+            let x: CGFloat = avatar ? 57 : 15
+            let attribution = author.isEmpty ? "Discord reply" : author
+            let byline = comment.discord?.username.map { attribution + "  ·  @" + $0 } ?? attribution
+            addText(byline, to: card, x: x, y: box.height - 37, width: box.width - x - 16, height: 30,
+                    size: 25, unit: unit, color: layout.muted, typeface: type.upright)
+            if !quote.isEmpty {
+                let quoteY: CGFloat = reactions.isEmpty ? 17 : 34
+                addText(quote, to: card, x: x, y: quoteY, width: box.width - x - 16, height: box.height - quoteY - 39,
+                        size: 31, unit: unit, color: layout.ink, typeface: type.upright)
+            }
+            if !reactions.isEmpty {
+                addText(reactions, to: card, x: x, y: quote.isEmpty ? 31 : 8, width: box.width - x - 16, height: 25,
+                        size: 23, unit: unit, color: layout.ink, typeface: type.upright)
+            }
+            let fade = min(0.16 / duration, 0.27)
+            card.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1],
+                                begin: begin, duration: duration), forKey: "comment")
+            card.add(animation("transform.translation.y", values: [-13 * unit, 2 * unit, 0], keys: [0, 0.68, 1],
+                                begin: begin, duration: min(0.24, duration)), forKey: "reply")
+            return
+        }
         let card = CALayer()
         card.frame = CGRect(x: 1480 * unit, y: 150 * unit, width: 381 * unit, height: 174 * unit)
         card.opacity = 0
@@ -1449,7 +1797,7 @@ enum ReelGraphics {
 
     static func addFramedCaption(_ caption: ReelCaption?, activity: [ReelActivityCue], to parent: CALayer,
                                  canvas: CGSize, begin: Double, duration: Double, showsPlayerCard: Bool = false,
-                                 theme: ReelTheme, type: Typography) {
+                                 theme: ReelTheme, type: Typography, style: ReelFrameStyle? = nil) {
         guard duration > 0 else { return }
         let unit = canvas.width / 1920
         let panel = CALayer()
@@ -1479,6 +1827,23 @@ enum ReelGraphics {
             context.append("Team +$\(formatted(money))")
         }
         if let health = caption?.lowHealth, health.isLow { context.append("\(health.current) HP") }
+
+        if let style {
+            guard let headline else { return }
+            let layout = FrameLayout(style)
+            let box = layout.headline
+            let title = caption?.story?.title ?? (count > 1 ? "\(count) takedowns" : headline)
+            let compact = style == .scorebar
+            let detailHeight: CGFloat = compact || context.isEmpty ? 0 : 24
+            addText(title, to: panel, x: box.minX, y: box.minY + detailHeight, width: box.width,
+                    height: box.height - detailHeight, size: box.height * (detailHeight == 0 ? 0.95 : 0.73),
+                    unit: unit, color: layout.ink, typeface: type.italic)
+            if detailHeight > 0 {
+                addText(context.joined(separator: "  ·  "), to: panel, x: box.minX + 2, y: box.minY, width: box.width,
+                        height: detailHeight + 4, size: 23, unit: unit, color: layout.muted, typeface: type.upright)
+            }
+            return
+        }
 
         let profile = caption?.rankedPlayer
         let rankedMatch = caption?.matchRank
@@ -1523,7 +1888,8 @@ enum ReelGraphics {
             } else {
                 markContext = "Profile RS"
             }
-            addText(markContext, to: panel, x: 940, y: 39, width: 345, height: 33, size: 25, unit: unit, typeface: type.upright)
+            addText(markContext, to: panel, x: 940, y: 39, width: 345, height: 33, size: 25, unit: unit,
+                    color: rankedMatch?.delta.map { matchChangeColor($0) }, typeface: type.upright)
             if rankedMatch != nil || profile?.source == .finalsID || caption?.rankedElimination != nil {
                 addText("Finals.ID · finals.id", to: panel, x: 940, y: 19, width: 285, height: 21, size: 19,
                         unit: unit, color: arenaMuted, typeface: type.upright)
@@ -1532,7 +1898,60 @@ enum ReelGraphics {
     }
 
     private static func signedScore(_ points: Int) -> String {
-        (points < 0 ? "−" : "+") + points.magnitude.formatted(.number.locale(Locale(identifier: "en_NZ"))) + " RS"
+        let sign = points < 0 ? "−" : (points > 0 ? "+" : "")
+        return sign + points.magnitude.formatted(.number.locale(Locale(identifier: "en_NZ"))) + " RS"
+    }
+
+    private static func matchChangeColor(_ points: Int, light: Bool = false) -> CGColor {
+        if points > 0 { return NSColor(light ? DesignTokens.afterimageSuccess : DesignTokens.success).cgColor }
+        if points < 0 { return NSColor(light ? DesignTokens.afterimageDanger : DesignTokens.afterimageDarkPrimary).cgColor }
+        return light ? NSColor(DesignTokens.afterimageSecondaryText).cgColor : arenaMuted
+    }
+
+    static func addReplayTimeline(_ cues: [ReelActivityCue], to parent: CALayer, canvas: CGSize, onscreen: Range<Double>,
+                                  type: Typography) {
+        let span = onscreen.upperBound - onscreen.lowerBound
+        guard span > 0 else { return }
+        let unit = canvas.width / 1920
+        let rail = frameBox(CGRect(x: 443, y: 27, width: 984, height: 78), in: parent, unit: unit)
+        let tint = NSColor(DesignTokens.eventsCashoutSteal).cgColor
+        let lineY: CGFloat = 35
+        let left: CGFloat = 16, width: CGFloat = 952
+        rail.opacity = 0
+        rail.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: onscreen.lowerBound, duration: span), forKey: "timeline")
+        frameBox(CGRect(x: left, y: lineY, width: width, height: 2), in: rail, unit: unit, fill: arenaMuted.copy(alpha: 0.55))
+        let progress = frameBox(CGRect(x: left, y: lineY, width: width, height: 2), in: rail, unit: unit, fill: tint)
+        progress.anchorPoint = CGPoint(x: 0, y: 0.5)
+        progress.position = CGPoint(x: left * unit, y: (lineY + 1) * unit)
+        progress.add(animation("transform.scale.x", values: [0, 1], keys: [0, 1], begin: onscreen.lowerBound, duration: span), forKey: "progress")
+        addText("0:00", to: rail, x: 16, y: 6, width: 53, height: 18, size: 16, unit: unit, color: arenaMuted, typeface: type.upright)
+        let seconds = max(1, Int(span.rounded()))
+        let length = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        addText(length, to: rail, x: 915, y: 6, width: 53, height: 18, size: 16, unit: unit,
+                centered: true, color: arenaMuted, typeface: type.upright)
+        var previous: CGFloat = -100
+        var lane: CGFloat = 0
+        for cue in cues.sorted(by: { $0.time < $1.time }).prefix(48) {
+            guard onscreen.contains(cue.time), let icon = MetricIcon(cue: cue.kind) else { continue }
+            let x = left + CGFloat((cue.time - onscreen.lowerBound) / span) * width
+            lane = x - previous < 31 ? (lane == 0 ? 19 : 0) : 0
+            previous = x
+            let badge = frameBox(CGRect(x: x - 14, y: lineY - 13 + lane, width: 28, height: 28),
+                                 in: rail, unit: unit, fill: arenaBase)
+            badge.cornerRadius = 6 * unit
+            badge.borderColor = icon.counterColor.copy(alpha: 0.65)
+            badge.borderWidth = unit
+            let mark = CAShapeLayer()
+            mark.frame = CGRect(x: 6 * unit, y: 6 * unit, width: 16 * unit, height: 16 * unit)
+            mark.path = metricPath(icon, size: mark.bounds.width)
+            mark.strokeColor = icon.counterColor
+            mark.fillColor = nil
+            mark.lineCap = .round
+            mark.lineWidth = 2 * unit
+            badge.addSublayer(mark)
+            badge.add(animation("transform.scale", values: [1, 1.35, 1], keys: [0, 0.34, 1], begin: cue.time,
+                                duration: min(0.33, onscreen.upperBound - cue.time)), forKey: "event")
+        }
     }
 
     private static func rankBadge(_ player: RankedPlayerSnapshot?, displayedScore: Int?, theme: ReelTheme) -> CGImage? {

@@ -703,6 +703,7 @@ import JobEngine
             let destination = try $0.content.decode(ClipExportSettings.self)
             #expect(destination.destination == .custom)
             #expect(destination.customPath == nil)
+            #expect(destination.frameStyle == .replayDesk)
         })
         try await app.testing().test(.PUT, exports, headers: localWrite,
                                      body: ByteBuffer(string: #"{"destination":"custom","customPath":"/tmp"}"#), afterResponse: {
@@ -829,12 +830,13 @@ import JobEngine
         })
         let exports = "/api/v1/settings/clip-exports"
         try await app.testing().test(.PUT, exports, headers: headers,
-                                     body: ByteBuffer(string: #"{"destination":"subfolder","presentation":"fullFrame"}"#),
+                                     body: ByteBuffer(string: #"{"destination":"subfolder","presentation":"fullFrame","frameStyle":"contactSheet"}"#),
                                      afterResponse: { #expect($0.status == .ok) })
         try await app.testing().test(.PUT, exports, headers: headers,
                                      body: ByteBuffer(string: #"{"destination":"alongside"}"#), afterResponse: {
             let saved = try $0.content.decode(ClipExportSettings.self)
             #expect(saved.presentation == .fullFrame)
+            #expect(saved.frameStyle == .contactSheet)
         })
         let crossOrigin: HTTPHeaders = ["Host": "10.36.4.8:8798", "Origin": "http://192.168.2.8:8798"]
         try await app.testing().test(.POST, reactionCheck, headers: crossOrigin, afterResponse: { #expect($0.status == .forbidden) })

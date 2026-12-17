@@ -119,7 +119,10 @@ public enum ReelExporter {
             throw PlatformError.media(details)
         }
         try Task.checkCancellation()
+        return try await verifiedMP4(at: destination, duration: duration, clipCount: clipCount, hasAudio: hasAudio)
+    }
 
+    static func verifiedMP4(at destination: URL, duration: Double, clipCount: Int = 1, hasAudio: Bool) async throws -> ReelArtifact {
         let metadata = try await VideoProcessor().metadata(url: destination)
         let sizeOnDisk = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard sizeOnDisk > 0, metadata.codec == "avc1", !hasAudio || metadata.audioTracks > 0,

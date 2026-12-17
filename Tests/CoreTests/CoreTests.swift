@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import ImageIO
-import VideoEngine
+@testable import VideoEngine
 import Testing
 import SharedModels
 import StorageEngine
@@ -30,6 +30,24 @@ import ClipEngine
     #expect(resolved[5]?.embarkID == nil && resolved[6]?.featureKey != resolved[7]?.featureKey)
     let distinct = MontagePlayerCard.resolvingIdentities(in: clips, roster: ["ionwatso#5555", "jonwatso#2222"])
     #expect(distinct[2]?.featureKey == "ionwatso#5555")
+}
+
+@Test func aPlayerCardUsesTheOutcomeOfTheMatchedClipOnly() {
+    let capture = Date(timeIntervalSince1970: 0)
+    let win = RecordingMatchSpan(id: "win", mode: "Ranked", embarkID: "Fixture#0042", captureStart: capture,
+        range: .init(start: 0, end: 100), rounds: [], rankedScoreDelta: 620)
+    let loss = RecordingMatchSpan(id: "loss", mode: "Ranked", embarkID: "Fixture#0042", captureStart: capture,
+        range: .init(start: 100, end: 200), rounds: [], rankedScoreDelta: -410)
+    let wrongPlayer = RecordingMatchSpan(id: "other", mode: "Ranked", embarkID: "Fixture#0018", captureStart: capture,
+        range: .init(start: 0, end: 100), rounds: [], rankedScoreDelta: 1_000)
+    let hidden = RecordingMatchSpan(id: "hidden", mode: "Ranked", embarkID: "Fixture#0042", captureStart: capture,
+        range: .init(start: 200, end: 300), rounds: [])
+    let spans = [win, loss, wrongPlayer, hidden]
+    let player = MontagePlayerCard(name: "fixture", embarkID: "fixture#0042")
+    #expect(player.withMatchOutcome(at: 80, in: spans).matchRank?.delta == 620)
+    #expect(player.withMatchOutcome(at: 100, in: spans).matchRank?.delta == -410)
+    #expect(player.withMatchOutcome(at: 220, in: spans).matchRank == nil)
+    #expect(MontagePlayerCard(name: "fixture").withMatchOutcome(at: 80, in: spans).matchRank == nil)
 }
 
 @Test func dailyReelUsesContributorTimeForSelection() throws {
@@ -361,6 +379,62 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
     #expect(abs(viewport.minY - 0.03) < 0.0001 && abs(viewport.width - 0.84) < 0.0001)
 }
 
+private let discordTestFFmpeg = ProcessInfo.processInfo.environment["HIGHLIGHTER_TEST_FFMPEG"] ?? "/opt/homebrew/bin/ffmpeg"
+
+@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: discordTestFFmpeg), "Requires FFmpeg with libx264"))
+func discordAttachmentRecoversFromNativeFailureWithTheFullVideoAndAudio() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let input = root.appendingPathComponent("synthetic-960x540-with-audio.mp4")
+    let output = root.appendingPathComponent("discord.mp4")
+    let fixture = Process()
+    fixture.executableURL = URL(fileURLWithPath: discordTestFFmpeg)
+    fixture.arguments = ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=30:duration=4",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-crf", "12", "-threads", "2",
+        "-c:a", "aac", input.path]
+    try fixture.run()
+    fixture.waitUntilExit()
+    try #require(fixture.terminationStatus == 0)
+    let original = try Data(contentsOf: input)
+    let artifact = try await ReelExporter.verifiedMP4(at: input, duration: 4, hasAudio: true)
+    let budget = 245_000
+    try #require(artifact.fileSize > budget)
+    let passthrough = try await DiscordAttachment.prepare(source: input, artifact: artifact, destination: output,
+        maxBytes: Int(artifact.fileSize), ffmpeg: discordTestFFmpeg, native: { _, _, _, _ in
+            Issue.record("An in-budget original should bypass encoding.")
+        })
+    #expect(passthrough == input)
+
+    let recovered = try await DiscordAttachment.prepare(source: input, artifact: artifact, destination: output,
+        maxBytes: budget, ffmpeg: discordTestFFmpeg, onFallback: { reason in
+            #expect(reason == "Simulated native pixel-transfer failure")
+        }, native: { _, _, _, _ in
+            throw PlatformError.media("Simulated native pixel-transfer failure")
+        })
+    #expect(recovered == output)
+    let copy = try await ReelExporter.verifiedMP4(at: recovered, duration: artifact.duration, hasAudio: true)
+    #expect(copy.fileSize <= budget)
+    #expect(copy.width == 640 && copy.height == 360)
+    #expect(copy.audioTracks == artifact.audioTracks)
+    #expect(try Data(contentsOf: input) == original)
+    #expect(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)) == [input.lastPathComponent, output.lastPathComponent])
+}
+
+@Test func aCancelledDiscordEncodeDoesNotStartFFmpeg() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let input = root.appendingPathComponent("fixture.mp4")
+    let output = root.appendingPathComponent("discord.mp4")
+    try Data(repeating: 0, count: 2).write(to: input)
+    let artifact = ReelArtifact(duration: 2, width: 640, height: 360, videoCodec: "avc1", audioTracks: 0, fileSize: 2)
+    await #expect(throws: CancellationError.self) {
+        _ = try await DiscordAttachment.prepare(source: input, artifact: artifact, destination: output, maxBytes: 1,
+            ffmpeg: "/usr/bin/false", onFallback: { _ in Issue.record("Cancellation should bypass fallback.") },
+            native: { _, _, _, _ in throw CancellationError() })
+    }
+    #expect(!FileManager.default.fileExists(atPath: output.path))
+}
+
 @Test func dailyReelRendersAfterMixedResolutionTransition() async throws {
     let root = try temporary()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -420,6 +494,44 @@ private func recording(_ root: URL, fingerprint: String = "abc") -> Recording { 
             #expect(try centerPixel(opening) != red)
             #expect(teaser[0] > 160 && teaser[1] < 80 && teaser[2] < 80)
             #expect(try centerPixel(ending)[1] > 160)
+        }
+    }
+}
+
+@Test func framedChildExportsCanBeReframedInReplayDesk() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("synthetic-green-gameplay.mp4")
+    try await writeSolidVideo(to: source, width: 1280, height: 720, pixel: 0xFF00FF00)
+    let range = ScanRange(start: 0, end: 1)
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "UTC", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 30)
+    var inputs: [MontageInput] = []
+    var viewports: Set<Int> = []
+    for style in ReelFrameStyle.allCases {
+        let child = root.appendingPathComponent(style.rawValue + ".mp4")
+        _ = try await MontageExporter.render(inputs: [.init(source: source, range: range)], options: request,
+                                             destination: child, frameStyle: style)
+        let version = MontageExporter.graphicsVersion(for: style)
+        viewports.insert(version)
+        inputs.append(MontageInput(source: child, range: range, sourceFramed: true, sourceGraphicsVersion: version))
+    }
+    #expect(viewports.count == ReelFrameStyle.allCases.count)
+
+    let combined = root.appendingPathComponent("parent-replay-desk.mp4")
+    _ = try await MontageExporter.render(inputs: inputs, options: request, destination: combined, frameStyle: .replayDesk)
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: combined))
+    generator.maximumSize = CGSize(width: 320, height: 180)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let viewport = MontageExporter.normalizedGameplayViewport(graphicsVersion: MontageExporter.graphicsVersion(for: .replayDesk))
+    for index in inputs.indices {
+        let image = try await generator.image(at: CMTime(seconds: Double(index) + 0.55, preferredTimescale: 60)).image
+        for (x, y) in [(0.07, 0.07), (0.93, 0.07), (0.07, 0.93), (0.93, 0.93)] {
+            let point = CGPoint(x: floor((viewport.minX + x * viewport.width) * Double(image.width)),
+                                y: floor((viewport.minY + y * viewport.height) * Double(image.height)))
+            let rgb = try pixel(image, at: point)
+            #expect(rgb[1] > 150 && rgb[0] < 80 && rgb[2] < 80, "The input frame exterior must stay outside the parent gameplay view.")
         }
     }
 }

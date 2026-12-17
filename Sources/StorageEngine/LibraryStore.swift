@@ -1240,7 +1240,8 @@ public actor LibraryStore {
     public func saveClipExportSettings(_ input: ClipExportSettings) throws -> ClipExportSettings {
         let existing = try clipExportSettings()
         let settings = ClipExportSettings(destination: input.destination, customPath: input.customPath,
-                                          presentation: input.presentation ?? existing.presentation)
+                                          presentation: input.presentation ?? existing.presentation,
+                                          frameStyle: input.frameStyle ?? existing.frameStyle)
         try write("INSERT OR REPLACE INTO clip_export_settings(id,json) VALUES(1,?)", [try json(settings)])
         changeContinuation.yield(())
         return settings

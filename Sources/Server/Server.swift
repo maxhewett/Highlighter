@@ -47,7 +47,7 @@ import ServerCore
             environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
         let instances = InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup)
         let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs,
-                                       instances: instances, finalsLookup: finalsLookup)
+                                       instances: instances, finalsLookup: finalsLookup, ffmpeg: c.ffmpegPath)
         let ingestor = FolderIngestor(store: store, configuration: c)
         let validateSource: @Sendable (Recording) async throws -> URL = {
             try await MediaPaths.authorized($0, folders: store.watchedFolders(configured: c.watchedFolders))
