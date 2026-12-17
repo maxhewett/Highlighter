@@ -32,6 +32,13 @@ public struct RankedPlayerLookup: Codable, Sendable {
         self.capturedAt = capturedAt
         self.scoreHidden = scoreHidden
     }
+
+    public func snapshot() -> RankedPlayerSnapshot? {
+        guard scoreHidden != true, let score, let name = WatchRoster.handle(embarkID) else { return nil }
+        var value = RankedPlayerSnapshot(hudName: name, embarkID: embarkID, score: score, league: league, source: source)
+        value.capturedAt = capturedAt ?? Date()
+        return try? value.validated()
+    }
 }
 
 public enum MatchSource: String, Codable, Sendable {
@@ -226,6 +233,7 @@ public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
     public let range: ScanRange
     public let rounds: [FinalsRoundWindow]
     public var rankedScoreDelta: Int?
+    public var rankedProfile: RankedPlayerSnapshot?
 
     public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow],
                 map: String? = nil, rankedScoreDelta: Int? = nil) {

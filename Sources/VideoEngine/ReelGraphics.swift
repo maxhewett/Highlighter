@@ -1599,7 +1599,7 @@ enum ReelGraphics {
         if let score {
             addText("\(formatted(score)) RS", to: panel, x: x, y: 33, width: split - x - 2, height: 47, size: 43,
                     unit: unit, color: layout.ink, typeface: type.italic)
-            addText(player.matchRank?.scoreAtStart == nil ? "RANK SCORE" : "AT MATCH START", to: panel,
+            addText(player.matchRank?.scoreAtStart == nil ? "PROFILE SCORE" : "AT MATCH START", to: panel,
                     x: x + 2, y: 10, width: split - x - 3, height: 22, size: 18, unit: unit, color: layout.muted, typeface: type.upright)
         }
         if let delta {

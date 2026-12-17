@@ -229,12 +229,11 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
             onChange={event => edit('includeCoverImage', event.target.checked)}/>
           Attach a separate cover image
         </label>
-        <label>Discord upload limit
+        <label>Maximum Discord upload size
           <input type="number" min={5} max={1000} step={1} required value={schedule.uploadLimitMB ?? 20}
             onChange={event => edit('uploadLimitMB', Number(event.target.value))}/>
         </label>
-        <p className="publishing-help">Enter a limit in MB. Highlighter uses the original when it fits and tries a smaller copy if the webhook rejects the size.</p>
-        {status?.effectiveUploadLimitMB && <p className="publishing-help">This webhook last accepted a retry at {status.effectiveUploadLimitMB} MB. Change the saved limit to try a different maximum.</p>}
+        <p className="publishing-help">Enter the maximum in MB. Each post starts at this limit, uses the original when it fits, and tries a smaller copy only if Discord rejects the size.</p>
         <button className="secondary-button" type="button" disabled={working || (!configured && !webhook.trim())}
           onClick={() => void checkWebhook()}><Link2 size={15}/> Check webhook</button>
         {connection && <p className="publishing-help connection-result" role="status">Verified{connection.name ? ` · ${connection.name}` : ''}

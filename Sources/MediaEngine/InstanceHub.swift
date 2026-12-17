@@ -507,21 +507,97 @@ public actor InstanceHub {
         guard let finalsLookup, timeline.contains(where: { ReelArena.isRankedMode($0.mode) }),
               (try? await store.finalsContextSettings().automatic) == true else { return timeline }
         var decorated = timeline
-        var visible: [String: Bool] = [:]
+        var profiles: [String: RankedPlayerLookup] = [:]
+        var checked: Set<String> = []
         for index in decorated.indices {
             if Task.isCancelled { break }
             let span = decorated[index]
+            guard ReelArena.isRankedMode(span.mode) else { continue }
             let player = span.embarkID.lowercased()
-            guard let outcome = history.first(where: { match in
-                match.source == .finalsID && match.isRanked && match.providerMatchID == span.id && match.embarkID.lowercased() == player
-            })?.rankedScoreDelta else { continue }
-            if visible[player] == nil {
-                let profile = try? await finalsLookup.ranked(for: span.embarkID)
-                visible[player] = profile?.scoreHidden == false && profile?.embarkID.lowercased() == player
+            if checked.insert(player).inserted, let profile = try? await finalsLookup.ranked(for: span.embarkID),
+               profile.embarkID.lowercased() == player, profile.scoreHidden == false {
+                profiles[player] = profile
             }
-            if visible[player] == true { decorated[index].rankedScoreDelta = outcome }
+            guard let profile = profiles[player] else { continue }
+            decorated[index].rankedProfile = profile.snapshot()
+            decorated[index].rankedScoreDelta = history.first(where: { match in
+                match.source == .finalsID && match.isRanked && match.providerMatchID == span.id && match.embarkID.lowercased() == player
+            })?.rankedScoreDelta
         }
         return decorated
+    }
+
+    func cardsWithRankContext(_ clips: [MontageClip], window: DateInterval) async throws -> [MontagePlayerCard?] {
+        var cards = clips.map(\.playerCard)
+        guard try await store.finalsContextSettings().automatic else { return cards }
+        let ids = WatchRoster.lookupIDs(cards.compactMap { $0?.confirmedEmbarkID })
+        guard !ids.isEmpty else { return cards }
+        let history = try await store.finalsHistory(in: window)
+        for id in ids.prefix(16) {
+            try Task.checkCancellation()
+            let player = id.lowercased()
+            let indices = cards.indices.filter { cards[$0]?.confirmedEmbarkID?.lowercased() == player }
+            let ranked = indices.filter { clips[$0].arena?.isRanked == true &&
+                (cards[$0]?.matchRank?.scoreAtStart == nil || cards[$0]?.matchRank?.delta == nil) }
+            let needsProfile = indices.contains { cards[$0]?.rank == nil }
+            guard needsProfile || !ranked.isEmpty else { continue }
+            let profile = try? await finalsLookup?.ranked(for: id)
+            let confirmed = profile?.embarkID.lowercased() == player ? profile : nil
+            if confirmed?.scoreHidden == true {
+                for index in indices {
+                    if cards[index]?.rank?.source == .finalsID { cards[index]?.rank = nil }
+                    cards[index]?.matchRank = nil
+                }
+                continue
+            }
+            // A dated snapshot can identify rank in any play by the same player. A match result cannot.
+            let shared = indices.compactMap { cards[$0]?.rank }.filter { snapshot in
+                snapshot.embarkID.lowercased() == player && snapshot.capturedAt != nil
+            }.max { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) }
+            let snapshot = confirmed?.snapshot() ?? shared
+            for index in indices where cards[index]?.rank == nil { cards[index]?.rank = snapshot }
+            guard let finalsLookup, confirmed?.scoreHidden == false, !ranked.isEmpty else { continue }
+
+            var matches = history.filter { $0.embarkID.lowercased() == player }
+            let unresolved = ranked.filter { Self.rankMatch(for: clips[$0], in: matches) == nil }
+            let earliest = unresolved.compactMap { clips[$0].capturedAt ?? clips[$0].angleCues?.first?.captureTime }.min()
+            if let earliest, let recent = try? await finalsLookup.recent(for: id, since: earliest) {
+                try await store.saveFinalsHistory(recent)
+                matches = recent + matches.filter { saved in !recent.contains { $0.providerMatchID == saved.providerMatchID } }
+            }
+            var brackets: [String: FinalsRankedBracket] = [:]
+            var checkedMatches: Set<String> = []
+            for index in ranked {
+                try Task.checkCancellation()
+                let old = cards[index]?.matchRank
+                guard let match = Self.rankMatch(for: clips[index], in: matches), let matchID = match.providerMatchID else { continue }
+                if old?.scoreAtStart == nil, checkedMatches.insert(matchID).inserted {
+                    brackets[matchID] = try? await finalsLookup.bracket(for: match)
+                }
+                let score = old?.scoreAtStart ?? brackets[matchID]?.startScore(for: id)
+                let change = old?.delta ?? match.rankedScoreDelta
+                if score != nil || change != nil {
+                    cards[index]?.matchRank = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: change)
+                }
+            }
+        }
+        return cards
+    }
+
+    private static func rankMatch(for clip: MontageClip, in matches: [MatchSnapshot]) -> MatchSnapshot? {
+        let anchors = Set((clip.angleCues ?? []).map(\.matchID))
+        guard anchors.count <= 1 else { return nil }
+        let time = clip.capturedAt.map { start in
+            start.addingTimeInterval(clip.caption.map { max(0, $0.timestamp - clip.start) } ?? 0)
+        }
+        let confirmed = matches.filter { match in
+            guard match.source == .finalsID else { return false }
+            if let id = anchors.first { return match.providerMatchID == id }
+            guard let time, let start = match.startedAt, let end = match.endedAt else { return false }
+            return start <= time && time < end
+        }
+        guard confirmed.count == 1, let match = confirmed.first, match.isRanked else { return nil }
+        return match
     }
 
     static func playerCard(_ source: MontageSource, caption: ReelCaption?, range: ScanRange,
@@ -532,9 +608,9 @@ public actor InstanceHub {
         }
         let name = caption?.player ?? visible?.player
         guard let name, let handle = WatchRoster.handle(name) else { return nil }
-        let rank = caption == nil ? source.recording.rankedPlayers?.first {
+        let rank = caption?.rankedPlayer ?? source.recording.rankedPlayers?.first {
             WatchRoster.handle($0.hudName) == handle
-        } : caption?.rankedPlayer
+        }
         let matchRank = caption?.matchRank.flatMap { WatchRoster.handle($0.embarkID) == handle ? $0 : nil }
         let ids = [rank?.embarkID, matchRank?.embarkID, source.recording.player] + timeline.map { Optional($0.embarkID) }
         let id = WatchRoster.lookupIDs(ids.compactMap { $0 }).first { WatchRoster.handle($0) == handle }
@@ -652,7 +728,7 @@ public actor InstanceHub {
             WatchRoster.handle(snapshot.hudName) == handle && WatchRoster.handle(snapshot.embarkID) == handle ? snapshot : nil
         }
         let matchRank = card.matchRank.flatMap { rank in
-            rank.embarkID == id && (rank.scoreAtStart.map { (0...999_999_999).contains($0) } ?? true) &&
+            rank.embarkID.lowercased() == id?.lowercased() && (rank.scoreAtStart.map { (0...999_999_999).contains($0) } ?? true) &&
                 (rank.delta.map { (-999_999_999...999_999_999).contains($0) } ?? true) ? rank : nil
         }
         let loadout = card.loadout.flatMap { item in

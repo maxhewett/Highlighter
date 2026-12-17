@@ -502,6 +502,59 @@ import JobEngine
     }
 }
 
+@Test func reelRankContextUsesThePlayersOwnMatchAndKeepsSharedSnapshotsWhenAccessIsDenied() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let web = root.appendingPathComponent("web")
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    try await store.saveFinalsContextSettings(.init(automatic: true))
+    let client = ArenyzeMatches(storage: root, webRoot: web, environmentKey: "ftk_synthetic", service: .finalsID) { request in
+        let url = try #require(request.url)
+        // Synthetic provider responses for one visible account and one paired player the parent key cannot read.
+        let denied = url.path.contains("Paired")
+        let body: String
+        if denied {
+            body = "{}"
+        } else if url.path.hasSuffix("/bracket") {
+            #expect(url.path.contains("/settled-fixture/bracket"))
+            body = #"{"teams":[{"teamIndex":0,"players":[{"name":"Owner#0042","rankScore":19500}]}]}"#
+        } else {
+            body = #"{"username":"Owner#0042","rankScoreHidden":false,"ranked":{"score":19040,"leagueName":"Gold","capturedAt":"2026-12-07T12:40:00Z"}}"#
+        }
+        let response = try #require(HTTPURLResponse(url: url, statusCode: denied ? 403 : 200, httpVersion: nil, headerFields: nil))
+        return (Data(body.utf8), response)
+    }
+    let hub = InstanceHub(store: store, storage: root, webRoot: web, finalsLookup: client)
+    let start = Date(timeIntervalSince1970: 1_796_644_800)
+    let end = start.addingTimeInterval(1_800)
+    let match = MatchSnapshot(source: .finalsID, embarkID: "Owner#0042", mode: "Ranked", startedAt: start,
+        endedAt: end, providerMatchID: "settled-fixture", rankedScoreDelta: -460, rankBracketAvailable: true)
+    try await store.saveFinalsHistory([match])
+    let local = MontagePlayerCard(name: "Owner", embarkID: "Owner#0042")
+    let remote = MontagePlayerCard(name: "Paired", embarkID: "Paired#0001")
+    var snapshot = RankedPlayerSnapshot(hudName: "Paired", embarkID: "Paired#0001", score: 27_350, source: .finalsID)
+    snapshot.capturedAt = start
+    var remoteSnapshot = remote
+    remoteSnapshot.rank = snapshot
+    let sameName = MontagePlayerCard(name: "Paired", embarkID: "Paired#0002")
+    let child = ChildMontageMedia(instanceID: UUID(), name: "Synthetic child", duration: 60, bytes: 1,
+                                  sha256: String(repeating: "a", count: 64))
+    func clip(_ player: MontagePlayerCard, mode: String, child media: ChildMontageMedia? = nil) -> MontageClip {
+        MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Fixture",
+            start: 5, end: 15, child: media, playerCard: player, capturedAt: start.addingTimeInterval(60),
+            arena: .init(map: nil, mode: mode))
+    }
+    let clips = [clip(local, mode: "Ranked"), clip(local, mode: "Cashout"), clip(remote, mode: "Ranked", child: child),
+                 clip(remoteSnapshot, mode: "Cashout", child: child), clip(sameName, mode: "Ranked", child: child)]
+    let cards = try await hub.cardsWithRankContext(clips, window: DateInterval(start: start, end: end))
+    #expect(cards[0]?.rank?.score == 19_040)
+    #expect(cards[0]?.matchRank?.scoreAtStart == 19_500 && cards[0]?.matchRank?.delta == -460)
+    #expect(cards[1]?.rank?.score == 19_040 && cards[1]?.matchRank == nil)
+    #expect(cards[2]?.rank == snapshot && cards[2]?.matchRank == nil)
+    #expect(cards[4]?.rank == nil && cards[4]?.matchRank == nil)
+}
+
 @Test func matchLookupSuggestsTheTimestampOverlapAndOnlyPersistsAConfirmedLink() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -949,13 +1002,15 @@ private actor ScheduledUploadFixture {
     private(set) var count = 0
     private(set) var receivedBytes: [Int] = []
     private(set) var captions: [String] = []
-    let acceptedBytes: Int?
+    private var acceptedBytes: Int?
     let expectsCover: Bool
 
     init(acceptedBytes: Int? = nil, expectsCover: Bool = false) {
         self.acceptedBytes = acceptedBytes
         self.expectsCover = expectsCover
     }
+
+    func changeLimit(to bytes: Int) { acceptedBytes = bytes }
 
     func send(_ request: URLRequest, _ body: Data) throws -> (Data, HTTPURLResponse) {
         count += 1
@@ -977,7 +1032,7 @@ private actor ScheduledUploadFixture {
         receivedBytes.append(body.count)
         if let acceptedBytes, body.count > acceptedBytes {
             let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil))
-            return (Data(#"{"code":40005,"message":"Request entity too large"}"#.utf8), response)
+            return (Data(#"{"code":50045,"message":"File uploaded exceeds the maximum size"}"#.utf8), response)
         }
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
         return (Data(#"{"id":"123456789012345679"}"#.utf8), response)
@@ -1047,8 +1102,33 @@ func discordSizeRejectionRetriesWithSmallerAttachmentFromSameReel(legacyFailure:
     let posted = try #require(await publisher.status(reelID: job.id).deliveries.first)
     #expect(posted.id == delivery.id && posted.state == .posted && posted.attachmentCompressed == true)
     #expect(await fixture.receivedBytes.count == (legacyFailure ? 1 : 2))
-    #expect(try await publisher.status().effectiveUploadLimitMB == fallback)
     #expect(try await store.jobs().count == 1)
+
+    if legacyFailure {
+        // An older app saved 50 MB for this same destination. The next scheduled upload can now fit at full size.
+        let settingsFile = root.appendingPathComponent(".discord-publishing.json")
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: settingsFile)) as? [String: Any])
+        saved["acceptedFallbackMB"] = fallback
+        var savedSchedule = try #require(saved["schedule"] as? [String: Any])
+        savedSchedule["enabled"] = true
+        saved["schedule"] = savedSchedule
+        try JSONSerialization.data(withJSONObject: saved).write(to: settingsFile)
+        let restarted = DiscordPublisher(store: store, storage: root, webRoot: root.appendingPathComponent("web"), transport: transport)
+        let nextRequest = DailyMontageRequest(day: "2026-12-05", timeZone: options.timeZone, dateBasis: options.dateBasis,
+            transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 45)
+        let nextPlan = DailyMontagePlan(request: nextRequest, clips: plan.clips)
+        let session = try await store.scheduleDiscordMontage(nextPlan, day: nextRequest.day, webhookID: delivery.webhookID, now: Date())
+        _ = try await store.claimNext()
+        try FileManager.default.linkItem(at: movie, to: exports.appendingPathComponent(ReelReport.filename(jobID: session.reelID)))
+        try await store.completeMontage(.init(jobID: session.reelID, plan: nextPlan,
+            artifact: ReelArtifact(duration: 2, width: 320, height: 180, videoCodec: "avc1", audioTracks: 0, fileSize: Int64(size))))
+        await fixture.changeLimit(to: 100_000_000)
+        try await restarted.tick()
+        let published = try #require(await store.discordDelivery(session.id))
+        #expect(published.scheduled && published.state == .posted && published.attempts == 1)
+        #expect(published.attachmentBytes == size && published.attachmentCompressed == false)
+        #expect(await fixture.receivedBytes.count == 2)
+    }
 }
 
 private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async throws {

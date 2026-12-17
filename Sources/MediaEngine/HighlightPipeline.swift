@@ -271,17 +271,12 @@ public struct HighlightPipeline: Sendable {
                 ?? (rosterMatches.count == 1 ? rosterMatches.first : nil)
             if player == nil, let owner = try await finalsLookup.accountUsername(),
                WatchRoster.handle(owner).map(observed.contains) == true { player = owner }
-            guard let embarkID = player, let handle = WatchRoster.handle(embarkID) else { return context }
+            guard let embarkID = player else { return context }
             context.embarkID = embarkID
             let lookup = try await finalsLookup.ranked(for: embarkID)
             guard lookup.embarkID.caseInsensitiveCompare(embarkID) == .orderedSame else { return context }
             context.hidesRank = lookup.scoreHidden == true
-            if let score = lookup.score {
-                var snapshot = RankedPlayerSnapshot(hudName: handle, embarkID: lookup.embarkID, score: score,
-                                                    league: lookup.league, source: .finalsID)
-                snapshot.capturedAt = lookup.capturedAt ?? Date()
-                context.profile = try? snapshot.validated()
-            }
+            context.profile = lookup.snapshot()
             context.state = .ambiguousMatch
             let match: MatchSnapshot
             if let linkedMatch, linkedMatch.embarkID.caseInsensitiveCompare(embarkID) == .orderedSame {

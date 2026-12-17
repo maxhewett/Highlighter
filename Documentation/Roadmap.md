@@ -141,6 +141,8 @@
 - [x] E58 Fall back to a two-pass FFmpeg encode for manual and scheduled Discord uploads when native compression fails.
 - [x] E59 Label the ranked RS outcome in Arena and recover it for reel plays with a verified finals.id match and visible rank.
 - [x] E60 Offer Replay Desk, Sideline, Scorebar and Contact Sheet for framed exports, with Replay Desk as the default and signed RS outcome colors.
+- [x] E61 Start each Discord delivery at the saved maximum and keep size fallback scoped to that delivery.
+- [x] E62 Fill missing profile scores from verified player data and use the matched bracket for per-play starting scores and RS results.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.

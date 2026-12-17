@@ -28,7 +28,6 @@ public actor DiscordPublisher {
         var webhook: String?
         var enabledSince = Date.distantFuture
         var cadenceEnabledSince: [String: Date]?
-        var acceptedFallbackMB: Int?
         var swiftBot: SwiftBotPairing?
         var swiftBotControls: Bool?
         var playerLinks: SavedPlayerLinks?
@@ -113,7 +112,6 @@ public actor DiscordPublisher {
         status.problem = problem
         status.lastCheckedAt = lastCheckedAt
         status.preparingDelivery = preparingDelivery
-        status.effectiveUploadLimitMB = settings.acceptedFallbackMB
         status.managedByParent = child ? true : nil
         if reelID == nil { status.latestPost = try await store.latestDiscordPost() }
         if !child {
@@ -584,9 +582,6 @@ public actor DiscordPublisher {
             settings.swiftBot = nil
             settings.swiftBotControls = nil
         }
-        if previousWebhook != settings.webhook || schedule.configuredUploadLimitMB != settings.schedule.configuredUploadLimitMB {
-            settings.acceptedFallbackMB = nil
-        }
         if schedule.enabled, !settings.schedule.enabled || schedule.time != settings.schedule.time ||
             schedule.timeZone != settings.schedule.timeZone || schedule.dateBasis != settings.schedule.dateBasis ||
             schedule.sessionStart != settings.schedule.sessionStart || schedule.sessionEnd != settings.schedule.sessionEnd {
@@ -715,9 +710,7 @@ public actor DiscordPublisher {
         // Version 1.0.4 stored a single size rejection with the actual rejected file size.
         guard delivery.detail?.hasPrefix("Discord rejected the attachment size.") == true,
               let bytes = delivery.attachmentBytes else { return nil }
-        let settings = try preferences()
-        let configured = settings.schedule.configuredUploadLimitMB
-        let limit = min(configured, settings.acceptedFallbackMB ?? configured)
+        let limit = try preferences().schedule.configuredUploadLimitMB
         guard DiscordSchedule.attachmentBudget(limitMB: limit) >= bytes else { return nil }
         return smallerUploadLimit(than: limit, forAttachmentOf: bytes)
     }
@@ -902,7 +895,7 @@ public actor DiscordPublisher {
         do {
             let settings = try preferences()
             configuredLimit = settings.schedule.configuredUploadLimitMB
-            limitMB = min(configuredLimit, settings.acceptedFallbackMB ?? configuredLimit, pending.fallbackLimitMB ?? configuredLimit)
+            limitMB = min(configuredLimit, pending.fallbackLimitMB ?? configuredLimit)
             let budget = DiscordSchedule.attachmentBudget(limitMB: limitMB)
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             let source = try await outputs.locate(jobID: pending.reelID, size: reel.artifact.fileSize).url
@@ -986,14 +979,6 @@ public actor DiscordPublisher {
         delivery.messageURL = outcome.messageURL
         delivery.postedAt = Date()
         try await finish(delivery, state: .posted, detail: nil)
-        if delivery.fallbackLimitMB != nil {
-            var settings = try preferences()
-            if settings.schedule.configuredUploadLimitMB == configuredLimit, try endpoint()?.destination == delivery.webhookID {
-                settings.acceptedFallbackMB = limitMB
-                try writePreferences(settings)
-                cached = settings
-            }
-        }
     }
 
     private func finish(_ input: DiscordDelivery, state: DiscordDeliveryState, detail: String?) async throws {

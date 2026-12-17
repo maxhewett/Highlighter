@@ -224,7 +224,7 @@ struct DiscordPost: Sendable {
         if (400..<500).contains(status) {
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let code = body?["code"] as? Int
-            if status == 413 || code == 40005 { throw DiscordSendError.attachmentTooLarge }
+            if status == 413 || code == 40005 || code == 50045 { throw DiscordSendError.attachmentTooLarge }
             if code == 220001 || code == 220002 {
                 throw DiscordSendError.rejected("Discord requires a thread destination. Use a regular text channel or save a webhook URL with the thread ID.")
             }

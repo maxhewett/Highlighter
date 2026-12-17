@@ -282,6 +282,16 @@ public struct DailyMontagePipeline: Sendable {
                     message: "Couldn’t check the loadout on one source play. The reel can still render."), repeatAfter: 60)
             }
         }
+        if let instances {
+            do {
+                let cards = try await instances.cardsWithRankContext(clips, window: input.request.validated().window)
+                for (index, card) in zip(clips.indices, cards) { clips[index].playerCard = card }
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: jobID.uuidString,
+                    message: "Couldn’t prepare ranked context for this reel. The render can continue."), repeatAfter: 60)
+            }
+        }
         if let discord {
             do {
                 let cards = try await discord.cardsWithPlayerProfiles(clips.map(\.playerCard))

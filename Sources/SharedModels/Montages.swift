@@ -314,7 +314,7 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
 
     public let name: String
     public var embarkID: String?
-    public let rank: RankedPlayerSnapshot?
+    public var rank: RankedPlayerSnapshot?
     public var matchRank: ReelMatchRank?
     public var loadout: DetectedLoadout?
     public var discord: DiscordProfile?
@@ -333,22 +333,24 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
         (confirmedEmbarkID ?? WatchRoster.handle(name) ?? name).lowercased()
     }
 
-    private var confirmedEmbarkID: String? {
+    public var confirmedEmbarkID: String? {
         WatchRoster.lookupIDs([embarkID, matchRank?.embarkID, rank?.embarkID].compactMap { $0 }).first
     }
 
     public func withMatchOutcome(at timestamp: Double, in timeline: [RecordingMatchSpan]) -> Self {
-        guard matchRank?.delta == nil, let handle = WatchRoster.handle(name) else { return self }
+        guard let handle = WatchRoster.handle(name) else { return self }
         let identity = confirmedEmbarkID
         let spans = timeline.filter { span in
             guard timestamp >= span.range.start && timestamp < span.range.end, WatchRoster.handle(span.embarkID) == handle else { return false }
             return identity.map { $0.caseInsensitiveCompare(span.embarkID) == .orderedSame } ?? true
         }
-        guard spans.count == 1, let span = spans.first, ReelArena.isRankedMode(span.mode),
-              let delta = span.rankedScoreDelta, (-999_999_999...999_999_999).contains(delta) else { return self }
+        guard spans.count == 1, let span = spans.first, ReelArena.isRankedMode(span.mode) else { return self }
         var card = self
         card.embarkID = span.embarkID
-        card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: matchRank?.scoreAtStart, delta: delta)
+        card.rank = rank ?? span.rankedProfile
+        if matchRank?.delta == nil, let delta = span.rankedScoreDelta, (-999_999_999...999_999_999).contains(delta) {
+            card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: matchRank?.scoreAtStart, delta: delta)
+        }
         return card
     }
 
