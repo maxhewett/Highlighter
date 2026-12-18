@@ -364,7 +364,7 @@ function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips'];
     <ul>{Array.from(cast, ([key, {player, time}]) => {
       const id = embarkID(player);
       const score = player.matchRank?.scoreAtStart ?? player.rank?.score;
-      const league = player.rank?.score === score ? player.rank?.league : undefined;
+      const league = player.matchRank?.leagueAtStart ?? (player.rank?.score === score ? player.rank?.league : undefined);
       const ranked = score !== undefined || Boolean(league);
       const profile = player.discord;
       return <li key={key}>
@@ -378,7 +378,7 @@ function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips'];
             {id && <small className="reels-cast-id">{id}</small>}
           </span>
           {ranked && <span className="reels-cast-rank" title={league}>
-            {league && <PlayerRankMark league={league}/>}
+            <PlayerRankMark league={league} score={score}/>
             {score !== undefined ? <span>{score.toLocaleString('en-NZ')} <small>RS</small></span>
               : <span>{league}</span>}
           </span>}

@@ -518,18 +518,23 @@ import JobEngine
             body = "{}"
         } else if url.path.hasSuffix("/bracket") {
             #expect(url.path.contains("/settled-fixture/bracket"))
-            body = #"{"teams":[{"teamIndex":0,"players":[{"name":"Owner#0042","rankScore":19500}]}]}"#
+            body = #"{"teams":[{"teamIndex":0,"players":[{"name":"Owner#0042","rankScore":19500,"leagueRankIndex":8}]}]}"#
+        } else if url.path.hasSuffix("/matches/settled-fixture") {
+            body = """
+            {"matchId":"settled-fixture","mode":"Ranked","startedAt":"2026-12-07T12:00:00Z","endedAt":"2026-12-07T12:30:00Z",
+              "tournament":{"live":false,"bracketAvailable":true,"rsDelta":-460}}
+            """
         } else {
-            body = #"{"username":"Owner#0042","rankScoreHidden":false,"ranked":{"score":19040,"leagueName":"Gold","capturedAt":"2026-12-07T12:40:00Z"}}"#
+            body = #"{"username":"Owner#0042","rankScoreHidden":false,"ranked":{"score":19040,"leagueName":"Silver","rankIndex":8,"capturedAt":"2026-12-07T12:40:00Z"}}"#
         }
         let response = try #require(HTTPURLResponse(url: url, statusCode: denied ? 403 : 200, httpVersion: nil, headerFields: nil))
         return (Data(body.utf8), response)
     }
     let hub = InstanceHub(store: store, storage: root, webRoot: web, finalsLookup: client)
-    let start = Date(timeIntervalSince1970: 1_796_644_800)
+    let start = try Date.ISO8601FormatStyle().parse("2026-12-07T12:00:00Z")
     let end = start.addingTimeInterval(1_800)
     let match = MatchSnapshot(source: .finalsID, embarkID: "Owner#0042", mode: "Ranked", startedAt: start,
-        endedAt: end, providerMatchID: "settled-fixture", rankedScoreDelta: -460, rankBracketAvailable: true)
+        endedAt: end, providerMatchID: "settled-fixture", rankBracketAvailable: false)
     try await store.saveFinalsHistory([match])
     let local = MontagePlayerCard(name: "Owner", embarkID: "Owner#0042")
     let remote = MontagePlayerCard(name: "Paired", embarkID: "Paired#0001")
@@ -546,13 +551,255 @@ import JobEngine
             arena: .init(map: nil, mode: mode))
     }
     let clips = [clip(local, mode: "Ranked"), clip(local, mode: "Cashout"), clip(remote, mode: "Ranked", child: child),
-                 clip(remoteSnapshot, mode: "Cashout", child: child), clip(sameName, mode: "Ranked", child: child)]
+                 clip(remoteSnapshot, mode: "Cashout", child: child), clip(sameName, mode: "Ranked", child: child),
+                 clip(local, mode: "Ranked")]
     let cards = try await hub.cardsWithRankContext(clips, window: DateInterval(start: start, end: end))
     #expect(cards[0]?.rank?.score == 19_040)
     #expect(cards[0]?.matchRank?.scoreAtStart == 19_500 && cards[0]?.matchRank?.delta == -460)
+    #expect(cards[0]?.matchRank?.leagueAtStart == "Silver 1" && cards[5]?.matchRank == cards[0]?.matchRank)
     #expect(cards[1]?.rank?.score == 19_040 && cards[1]?.matchRank == nil)
     #expect(cards[2]?.rank == snapshot && cards[2]?.matchRank == nil)
     #expect(cards[4]?.rank == nil && cards[4]?.matchRank == nil)
+}
+
+@Test func finalsTeamKeyCanEnrichATeammatesReelWhileAccountLookupUsesThePersonalKey() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let web = root.appendingPathComponent("web")
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    try await store.saveFinalsContextSettings(.init(automatic: true))
+    let client = ArenyzeMatches(storage: root, webRoot: web, environmentKey: nil, service: .finalsID) { request in
+        let url = try #require(request.url)
+        #expect(url.host == "api.finals.id")
+        let team = request.value(forHTTPHeaderField: "Authorization") == "Bearer ftk_fixture_team"
+        let personal = request.value(forHTTPHeaderField: "Authorization") == "Bearer ftk_fixture_personal"
+        let match = """
+        {"matchId":"consented-fixture","mode":"Ranked","startedAt":"2026-12-07T12:00:00Z","endedAt":"2026-12-07T12:30:00Z",
+          "tournament":{"live":false,"bracketAvailable":true,"rsDelta":-275}}
+        """
+        let result: (Int, String)
+        if url.path == "/v1/me" {
+            #expect(personal)
+            result = (200, #"{"username":"Owner#0042"}"#)
+        } else if url.absoluteString.hasSuffix("/Owner%230042") {
+            result = personal ? (200, #"{"username":"Owner#0042","rankScoreHidden":false,"ranked":{"score":26500}}"#) : (403, "{}")
+        } else if !team || !url.absoluteString.contains("/Member%233771") {
+            result = (403, "{}")
+        } else if url.path.hasSuffix("/matches") {
+            result = (200, "{\"results\":[\(match)]}")
+        } else if url.path.hasSuffix("/bracket") {
+            #expect(url.path.contains("/consented-fixture/bracket"))
+            result = (200, #"{"teams":[{"teamIndex":0,"players":[{"name":"Member#3771","rankScore":30300,"leagueRankIndex":13}]}]}"#)
+        } else {
+            result = (200, #"{"username":"Member#3771","rankScoreHidden":false,"ranked":{"score":30025,"leagueName":"Platinum","rankIndex":13}}"#)
+        }
+        return (Data(result.1.utf8), try #require(HTTPURLResponse(url: url, statusCode: result.0, httpVersion: nil, headerFields: nil)))
+    }
+    _ = try await client.updateKey("ftk_fixture_team", scope: .team)
+    let personalStatus = try await client.settings()
+    #expect(personalStatus.keySource == .none && personalStatus.lookupAvailable)
+    await #expect(throws: ArenyzeMatches.LookupError.missingKey) { _ = try await client.accountUsername() }
+
+    let start = try Date.ISO8601FormatStyle().parse("2026-12-07T12:00:00Z")
+    let source = MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Fixture",
+        start: 10, end: 20, playerCard: .init(name: "Member", embarkID: "Member#3771"),
+        capturedAt: start.addingTimeInterval(60), arena: .init(map: nil, mode: "Ranked"))
+    let hub = InstanceHub(store: store, storage: root, webRoot: web, finalsLookup: client)
+    let cards = try await hub.cardsWithRankContext([source], window: DateInterval(start: start, duration: 1_800))
+    let rank = cards[0]?.matchRank
+    #expect(rank?.scoreAtStart == 30_300 && rank?.delta == -275 && rank?.leagueAtStart == "Platinum 4")
+
+    _ = try await client.updateKey("ftk_fixture_personal")
+    #expect(try await client.ranked(for: "Owner#0042").score == 26_500)
+    #expect(try await client.accountUsername() == "Owner#0042")
+    _ = try await client.updateKey(nil, scope: .team)
+    await #expect(throws: ArenyzeMatches.LookupError.forbidden) { _ = try await client.recent(for: "Member#3771") }
+}
+
+@Test func personalPlayerKeysAreVerifiedPersistedAndUsedForTheirOwnRankedPlays() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let web = root.appendingPathComponent("web")
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    try await store.saveFinalsContextSettings(.init(automatic: true))
+    let roster = ["One#1234", "Two#5678"]
+    let transport: ArenyzeMatches.Transport = { request in
+        let url = try #require(request.url)
+        #expect(url.host == "api.finals.id")
+        let token = request.value(forHTTPHeaderField: "Authorization")
+        let one = token == "Bearer ftk_fixture_one"
+        let two = token == "Bearer ftk_fixture_two"
+        let owner = token == "Bearer ftk_fixture_owner"
+        let limited = token == "Bearer ftk_fixture_limited_one"
+        let team = token == "Bearer ftk_fixture_team"
+        let firstPlayer = url.absoluteString.lowercased().contains("/one%231234")
+        let result: (Int, String)
+        if url.path == "/v1/me" {
+            result = one || limited ? (200, #"{"username":"One#1234"}"#)
+                : two ? (200, #"{"username":"Two#5678"}"#)
+                : owner ? (200, #"{"username":"Owner#0042"}"#) : (401, "{}")
+        } else if ((one || team) && firstPlayer) ||
+                  (two && url.absoluteString.lowercased().contains("/two%235678")) {
+            if url.path.hasSuffix("/bracket") {
+                result = (200, """
+                {"teams":[{"teamIndex":0,"players":[{"name":"One#1234","rankScore":30000,"leagueRankIndex":13},
+                  {"name":"Two#5678","rankScore":32000,"leagueRankIndex":13}]}]}
+                """)
+            } else if url.path.hasSuffix("/matches") {
+                result = (200, """
+                {"results":[{"matchId":"fixture-shared","mode":"Ranked","startedAt":"2026-12-07T12:00:00Z",
+                    "endedAt":"2026-12-07T12:30:00Z","tournament":{"live":false,"bracketAvailable":true,"rsDelta":\(firstPlayer ? 650 : -400)}}]}
+                """)
+            } else {
+                result = (200, """
+                {"username":"\(firstPlayer ? "One#1234" : "Two#5678")","rankScoreHidden":false,
+                  "ranked":{"score":\(firstPlayer ? 30650 : 31600),"rankIndex":13}}
+                """)
+            }
+        } else {
+            result = (403, "{}")
+        }
+        return (Data(result.1.utf8), try #require(HTTPURLResponse(url: url, statusCode: result.0, httpVersion: nil, headerFields: nil)))
+    }
+
+    let client = ArenyzeMatches(storage: root, webRoot: web, environmentKey: nil, service: .finalsID, transport: transport)
+    let initial = try await client.playerKeySettings(roster: roster)
+    #expect(initial.players.count == 2 && initial.players.allSatisfy { !$0.configured })
+    _ = try await client.updatePlayerKey("ftk_fixture_one", for: "one#1234", roster: roster)
+    _ = try await client.updatePlayerKey("ftk_fixture_two", for: "Two#5678", roster: roster)
+    #expect(try await client.settings().lookupAvailable)
+    await #expect(throws: ArenyzeMatches.LookupError.missingKey) { _ = try await client.accountUsername() }
+    await #expect(throws: PlatformError.self) {
+        _ = try await client.updatePlayerKey("ftk_fixture_two", for: "One#1234", roster: roster)
+    }
+    await #expect(throws: PlatformError.self) {
+        _ = try await client.updatePlayerKey("ftk_fixture_owner", for: "Owner#0042", roster: roster)
+    }
+    await #expect(throws: ArenyzeMatches.LookupError.unauthorized) {
+        _ = try await client.updatePlayerKey("ftk_fixture_invalid", for: "One#1234", roster: roster)
+    }
+    let file = root.appendingPathComponent(".finals-id-player-keys.json")
+    let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+    #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+
+    let restored = ArenyzeMatches(storage: root, webRoot: web, environmentKey: "ftk_fixture_owner", service: .finalsID, transport: transport)
+    let status = try await restored.playerKeySettings(roster: roster)
+    #expect(status.players.allSatisfy { $0.configured })
+    #expect(!String(decoding: try JSONEncoder().encode(status), as: UTF8.self).contains("ftk_"))
+    #expect(try await restored.accountUsername() == "Owner#0042")
+    #expect(try await restored.ranked(for: "one#1234").score == 30_650)
+    #expect(try await restored.ranked(for: "Two#5678").score == 31_600)
+    await #expect(throws: ArenyzeMatches.LookupError.forbidden) {
+        _ = try await restored.recent(for: "One#9999")
+    }
+
+    let start = try Date.ISO8601FormatStyle().parse("2026-12-07T12:00:00Z")
+    let clips = roster.map { player in
+        MontageClip(recordingID: UUID(), sourceFingerprint: player, sourceReelID: UUID(), recordingTitle: "Fixture",
+            start: 10, end: 20, playerCard: .init(name: player, embarkID: player),
+            capturedAt: start.addingTimeInterval(60), arena: .init(map: nil, mode: "Ranked"))
+    }
+    let hub = InstanceHub(store: store, storage: root, webRoot: web, finalsLookup: restored)
+    let cards = try await hub.cardsWithRankContext(clips, window: DateInterval(start: start, duration: 1_800))
+    #expect(cards[0]?.matchRank?.delta == 650 && cards[0]?.matchRank?.scoreAtStart == 30_000)
+    #expect(cards[1]?.matchRank?.delta == -400 && cards[1]?.matchRank?.scoreAtStart == 32_000)
+
+    let former = try await restored.playerKeySettings(roster: ["Two#5678"])
+    #expect(former.players.contains { $0.embarkID == "one#1234" && $0.configured && !$0.savedPlayer })
+    _ = try await restored.updatePlayerKey(nil, for: "One#1234", roster: ["Two#5678"])
+    await #expect(throws: ArenyzeMatches.LookupError.forbidden) { _ = try await restored.recent(for: "One#1234") }
+    #expect(try await restored.recent(for: "Two#5678").count == 1)
+    _ = try await restored.updatePlayerKey(nil, for: "Two#5678", roster: [])
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+
+    let fallback = ArenyzeMatches(storage: root, webRoot: web, environmentKey: nil, service: .finalsID,
+                                   environmentTeamKey: "ftk_fixture_team", transport: transport)
+    _ = try await fallback.updatePlayerKey("ftk_fixture_limited_one", for: "One#1234", roster: roster)
+    #expect(try await fallback.recent(for: "One#1234").first?.rankedScoreDelta == 650)
+    _ = try await fallback.updatePlayerKey(nil, for: "One#1234", roster: roster)
+}
+
+@Test func aPersonalFinalsKeyCanUseVisibleClubScoresAndSharedBracketWithoutBorrowingTheOwnersResult() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let web = root.appendingPathComponent("web")
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    try await store.saveFinalsContextSettings(.init(automatic: true))
+    let client = ArenyzeMatches(storage: root, webRoot: web, environmentKey: "ftk_personal_fixture", service: .finalsID) { request in
+        let url = try #require(request.url)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer ftk_personal_fixture")
+        let result: (Int, String)
+        if url.path == "/v1/me" {
+            result = (200, #"{"username":"Owner#0042"}"#)
+        } else if url.path == "/v1/clubs/c-fixture" {
+            result = (200, """
+            {"clubId":"c-fixture","tag":"TEST","refreshedAt":"2026-12-07T13:00:00.375Z","members":[
+              {"username":"Member#3771","displayName":"Member#3771","score":31004},
+              {"username":"Hidden#0001","displayName":"Hidden#0001","score":null},
+              {"displayName":"Anonymous","score":39000}]}
+            """)
+        } else if !url.absoluteString.contains("/Owner%230042") {
+            result = (403, "{}")
+        } else if url.path.hasSuffix("/matches") {
+            result = (200, """
+            {"results":[{"matchId":"shared-fixture","mode":"Ranked","startedAt":"2026-12-07T12:00:00Z","endedAt":"2026-12-07T12:30:00Z",
+                "rounds":[{"map":"Fixture map"}],"tournament":{"live":false,"bracketAvailable":true,"rsDelta":722}}]}
+            """)
+        } else if url.path.hasSuffix("/bracket") {
+            result = (200, """
+            {"teams":[{"teamIndex":0,"players":[{"name":"Owner#0042","rankScore":29450,"leagueRankIndex":12},
+              {"name":"Member#3771","rankScore":30535,"leagueRankIndex":13}]}]}
+            """)
+        } else {
+            result = (200, #"{"username":"Owner#0042","rankScoreHidden":false,"ranked":{"score":30172},"club":{"clubId":"c-fixture"}}"#)
+        }
+        return (Data(result.1.utf8), try #require(HTTPURLResponse(url: url, statusCode: result.0, httpVersion: nil, headerFields: nil)))
+    }
+    let snapshot = try await client.ranked(for: "member#3771")
+    #expect(snapshot.score == 31_004 && snapshot.clubRoster == true && snapshot.league == "Platinum 4")
+    #expect(snapshot.capturedAt != nil && snapshot.snapshot()?.clubRoster == true)
+    #expect(try await client.ranked(for: "Hidden#0001").scoreHidden == true)
+    await #expect(throws: ArenyzeMatches.LookupError.forbidden) { _ = try await client.ranked(for: "Member#4321") }
+    let start = try Date.ISO8601FormatStyle().parse("2026-12-07T12:00:00Z")
+    func clip(player: String, name: String, map: String) -> MontageClip {
+        MontageClip(recordingID: UUID(), sourceFingerprint: "fixture", sourceReelID: UUID(), recordingTitle: "Fixture",
+            start: 10, end: 20, playerCard: .init(name: name, embarkID: player), capturedAt: start.addingTimeInterval(60),
+            arena: .init(map: map, mode: "Ranked"))
+    }
+    let hub = InstanceHub(store: store, storage: root, webRoot: web, finalsLookup: client)
+    let clips = [clip(player: "Member#3771", name: "Member", map: "Fixture map"),
+                 clip(player: "Owner#0042", name: "Owner", map: "Fixture map"),
+                 clip(player: "Member#3771", name: "Member", map: "Different arena")]
+    let cards = try await hub.cardsWithRankContext(clips, window: DateInterval(start: start, duration: 1_800))
+    #expect(cards[0]?.rank?.score == 31_004 && cards[0]?.rank?.clubRoster == true)
+    #expect(cards[0]?.matchRank?.scoreAtStart == 30_535 && cards[0]?.matchRank?.leagueAtStart == "Platinum 4")
+    #expect(cards[0]?.matchRank?.delta == nil)
+    #expect(cards[1]?.matchRank?.delta == 722)
+    #expect(cards[2]?.matchRank == nil)
+}
+
+@Test func rebuildingRetainsVerifiedRankForTheSameShotAfterAKeyChange() throws {
+    let start = try Date.ISO8601FormatStyle().parse("2026-12-07T12:00:00Z")
+    let recordingID = UUID(), reelID = UUID()
+    let request = DailyMontageRequest.automatic(day: "2026-12-07", throughDay: nil, timeZone: "UTC")
+    let previous = ReelMatchRank(embarkID: "Member#3771", scoreAtStart: 30_535, delta: 1_131, leagueAtStart: "Platinum 4")
+    func shot(id: String = "Member#3771", end: Double = 20, capture: Date = start, match: ReelMatchRank? = nil) -> MontageClip {
+        MontageClip(recordingID: recordingID, sourceFingerprint: "fixture", sourceReelID: reelID, recordingTitle: "Fixture",
+            start: 10, end: end, playerCard: .init(name: "Member", embarkID: id, matchRank: match),
+            capturedAt: capture, arena: .init(map: "Fixture map", mode: "Ranked"))
+    }
+    let prior = DailyMontagePlan(request: request, clips: [shot(match: previous)])
+    let updated = ReelMatchRank(embarkID: "Member#3771", scoreAtStart: nil, delta: 1_100)
+    let change = DailyMontagePlan(request: request, clips: [shot(), shot(match: updated),
+        shot(end: 21), shot(id: "Member#1111"), shot(capture: start.addingTimeInterval(60))])
+    let retained = DailyMontagePipeline.retainingRankContext(in: change, from: prior)
+    #expect(retained.clips[0].playerCard?.matchRank == previous)
+    #expect(retained.clips[1].playerCard?.matchRank?.delta == 1_100)
+    #expect(retained.clips[1].playerCard?.matchRank?.scoreAtStart == 30_535)
+    #expect(retained.clips.dropFirst(2).allSatisfy { $0.playerCard?.matchRank == nil })
 }
 
 @Test func matchLookupSuggestsTheTimestampOverlapAndOnlyPersistsAConfirmedLink() async throws {
@@ -777,6 +1024,14 @@ import JobEngine
                                      body: ByteBuffer(string: #"{"automatic":true}"#), afterResponse: {
             #expect($0.status == .forbidden)
         })
+        for method in [HTTPMethod.GET, .PUT, .DELETE] {
+            try await app.testing().test(method, "/api/v1/settings/finals-id/team-key", headers: localWrite,
+                                         body: method == .PUT ? ByteBuffer(string: #"{"apiKey":"ftk_fixture_denied"}"#) : nil,
+                                         afterResponse: { #expect($0.status == .forbidden) })
+            try await app.testing().test(method, "/api/v1/settings/finals-id/player-keys", headers: localWrite,
+                                         body: method == .GET ? nil : ByteBuffer(string: #"{"embarkID":"Fixture#1234","apiKey":"ftk_fixture_denied"}"#),
+                                         afterResponse: { #expect($0.status == .forbidden) })
+        }
         try await app.testing().test(.GET, "/api/v1/settings/playscope", headers: host, afterResponse: {
             #expect($0.status == .forbidden)
         })
@@ -832,10 +1087,17 @@ import JobEngine
     let phone = try PhoneAccess(settings: .init(address: "auto", port: 8798), webRoot: config.webRoot, addresses: addresses)
     let app = try await Application.make(.testing)
     let publisher = DiscordPublisher(store: store, storage: root, webRoot: URL(fileURLWithPath: config.webRoot))
+    let finalsLookup = ArenyzeMatches(storage: root, webRoot: URL(fileURLWithPath: config.webRoot),
+                                      environmentKey: nil, service: .finalsID) { request in
+        let url = try #require(request.url)
+        #expect(url.path == "/v1/me" && request.value(forHTTPHeaderField: "Authorization") == "Bearer ftk_fixture_remote_player")
+        return (Data(#"{"username":"Fixture#1234"}"#.utf8),
+                try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+    }
     let headers: HTTPHeaders = ["Host": "10.36.4.8:8798", "Origin": "http://10.36.4.8:8798", "Content-Type": "application/json"]
     do {
         try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
-                      worker: JobWorker(store: store) { _ in }, discord: publisher, phone: phone)
+                      worker: JobWorker(store: store) { _ in }, discord: publisher, phone: phone, finalsLookup: finalsLookup)
         for address in addresses {
             try await app.testing().test(.GET, "/api/v1/status", headers: ["Host": "\(address):8798"], afterResponse: {
                 let status = try $0.content.decode(ServerStatus.self)
@@ -881,6 +1143,42 @@ import JobEngine
             let saved = try $0.content.decode(FinalsContextSettings.self)
             #expect(saved.automatic)
         })
+        let teamPath = "/api/v1/settings/finals-id/team-key"
+        try await app.testing().test(.PUT, teamPath, headers: headers, body: ByteBuffer(string: #"{"apiKey":"ftk_fixture_remote"}"#),
+            afterResponse: {
+                #expect($0.status == .ok)
+                #expect(!$0.body.string.contains("ftk_fixture_remote"))
+            })
+        try await app.testing().test(.GET, teamPath, headers: ["Host": "192.168.2.8:8798"], afterResponse: {
+            let saved = try $0.content.decode(ArenyzeSettingsStatus.self)
+            #expect(saved.keySource == .settings && saved.lookupAvailable)
+        })
+        let file = root.appendingPathComponent(".finals-id-team-api-key")
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        try await app.testing().test(.DELETE, teamPath, headers: headers, afterResponse: { #expect($0.status == .ok) })
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let playerPath = "/api/v1/settings/finals-id/player-keys"
+        try await app.testing().test(.PUT, "/api/v1/settings/finals-roster", headers: headers,
+            body: ByteBuffer(string: #"{"players":["Fixture#1234"]}"#), afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.PUT, playerPath, headers: headers,
+            body: ByteBuffer(string: #"{"embarkID":"Fixture#1234","apiKey":"ftk_fixture_remote_player"}"#), afterResponse: {
+                #expect($0.status == .ok && !$0.body.string.contains("ftk_fixture_remote_player"))
+                #expect($0.headers.first(name: "Cache-Control") == "private, no-store")
+                let status = try $0.content.decode(FinalsPlayerKeysStatus.self)
+                #expect(status.players.first?.configured == true)
+            })
+        try await app.testing().test(.GET, playerPath, headers: ["Host": "192.168.2.8:8798"], afterResponse: {
+            #expect($0.status == .ok && !$0.body.string.contains("ftk_fixture_remote_player"))
+            let status = try $0.content.decode(FinalsPlayerKeysStatus.self)
+            #expect(status.players.first?.embarkID == "Fixture#1234" && status.players.first?.configured == true)
+        })
+        try await app.testing().test(.DELETE, playerPath, headers: headers,
+            body: ByteBuffer(string: #"{"embarkID":"Fixture#1234"}"#), afterResponse: {
+                #expect($0.status == .ok)
+                let status = try $0.content.decode(FinalsPlayerKeysStatus.self)
+                #expect(status.players.first?.configured == false)
+            })
         let exports = "/api/v1/settings/clip-exports"
         try await app.testing().test(.PUT, exports, headers: headers,
                                      body: ByteBuffer(string: #"{"destination":"subfolder","presentation":"fullFrame","frameStyle":"contactSheet"}"#),

@@ -73,7 +73,7 @@ function GameCard({game}: {game: Game}) {
           title={player.rank ? [player.rank.league, player.rank.score.toLocaleString() + ' RS',
             player.rank.capturedAt && 'Snapshot ' + matchTime.format(new Date(player.rank.capturedAt))].filter(Boolean).join(' · ') : undefined}>
           <span className="game-player-identity">
-            {player.rank && <PlayerRankMark league={player.rank.league}/>}
+            {player.rank && <PlayerRankMark league={player.rank.league} score={player.rank.score}/>}
             <strong>{player.embarkID.split('#')[0]}</strong>
             {player.rank && <small>{player.rank.league ?? player.rank.score.toLocaleString() + ' RS'}</small>}
           </span>

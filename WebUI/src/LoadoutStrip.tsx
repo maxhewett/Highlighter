@@ -23,10 +23,14 @@ export function LoadoutStrip({loadouts}: {loadouts: DetectedLoadout[]}) {
   </span>;
 }
 
-export function PlayerRankMark({league}: {league?: string}) {
+export function PlayerRankMark({league, score}: {league?: string; score?: number}) {
   const label = league?.toLowerCase().trim() ?? '';
   const division = /^((?:bronze|silver|gold|platinum|diamond))[\s–-]+([1-4])$/.exec(label);
-  const asset = label === 'ruby' ? 'ruby' : division ? `${division[1]}-${division[2]}` : undefined;
+  // Embark publishes fixed bands through Diamond 2. Ruby also depends on leaderboard place.
+  const index = score !== undefined && score >= 0 && score < 47_500 ? Math.floor(score / 2_500) : undefined;
+  const tier = index === undefined ? undefined : ['bronze', 'silver', 'gold', 'platinum', 'diamond'][Math.floor(index / 4)];
+  const inferred = tier && index !== undefined && (!label || label === tier) ? `${tier}-${4 - index % 4}` : undefined;
+  const asset = label === 'ruby' ? 'ruby' : division ? `${division[1]}-${division[2]}` : inferred;
   return asset ? <img className="game-player-rank" src={`/embark/ranks/${asset}.png`} alt="" width={22} height={22}/>
     : <Shield size={15} aria-hidden="true"/>;
 }

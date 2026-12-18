@@ -566,7 +566,7 @@ function PlayContext({report}: {report: ReelReport}) {
       if (caption?.matchRank?.delta !== undefined) context.push(`${signedRankScore(caption.matchRank.delta)} this match`);
       if (caption?.rankedPlayer && caption.matchRank?.scoreAtStart === undefined) {
         const rank = caption.rankedPlayer;
-        context.push([rank.league, `${rank.score.toLocaleString('en-NZ')} RS profile snapshot`].filter(Boolean).join(' · '));
+        context.push([rank.league, `${rank.score.toLocaleString('en-NZ')} RS ${rank.clubRoster ? 'club' : 'profile'} snapshot`].filter(Boolean).join(' · '));
       }
       if (caption?.rankedElimination) {
         const opponent = caption.rankedElimination;

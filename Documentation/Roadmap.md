@@ -143,6 +143,7 @@
 - [x] E60 Offer Replay Desk, Sideline, Scorebar and Contact Sheet for framed exports, with Replay Desk as the default and signed RS outcome colors.
 - [x] E61 Start each Discord delivery at the saved maximum and keep size fallback scoped to that delivery.
 - [x] E62 Fill missing profile scores from verified player data and use the matched bracket for per-play starting scores and RS results.
+- [x] E63 Refresh incomplete ranked outcomes by exact match ID and show the crest for the displayed score.
 
 ## M5 — Multi-user
 - [x] U01a Optional private-LAN HTTPS access for the owner, with a locally generated access code and expiring sessions.
@@ -153,7 +154,7 @@
 - [x] U01c A phone access mode without an access code for testing on a private LAN, with a Mac menu setting for switching to HTTPS and sign-in.
 - [ ] U02 Uploads, shared collections and per-player libraries.
 - [x] U03a Local watch roster accepts public finals.id player and club links.
-- [ ] U03b Authenticated finals.id provider and automatic club roster sync.
+- [ ] U03b Automatically sync consented club players into the watch roster.
 - [x] U03c Attach match stats to a recording by hand or confirm an optional Arenyze timestamp suggestion.
 - [x] U03d Configure an owner-only, write-only Arenyze key in the WebUI and look up current ranked scores for an overlay draft.
 - [x] U03e Reuse the saved player roster for match and rank lookups and reel filters.
@@ -161,6 +162,9 @@
 - [x] U03g Optionally enrich highlights with a confirmed finals.id match delta, profile or bracket rank score, and evidence of a higher-RS opponent.
 - [x] U03h Suggest PlayScope rounds by capture-time overlap and link one round’s PC performance and exact finals.id match to a recording.
 - [x] U03i Find finals.id matches near older recording dates and allow lookup using the configured key’s account.
+- [x] U03j Use a separate finals.id Team key for consented teammate match and ranked data.
+- [x] U03k Read visible individual ranks from the personal key's club roster and recover historical starting ranks from verified shared brackets.
+- [x] U03l Connect verified personal finals.id API keys per recognized player for individual match and ranked result lookups.
 - [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
 - [x] U01e Offer full WebUI settings on trusted routed private networks and apply network listener changes from the WebUI.
 - [ ] U04 Investigate synchronized multi-perspective edits.

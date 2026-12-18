@@ -594,7 +594,8 @@ public enum MontageExporter {
                 let changedPlayer = index > 0 && pieces[index - 1].playerCard?.name != player.name
                 ReelGraphics.addPlayerCard(player, alternate: piece.alternateAngle && !piece.cameraCut, to: parent, canvas: size,
                                            begin: first, duration: last - first, framed: framed, theme: theme,
-                                           switching: changedPlayer, spectating: piece.caption?.perspective == .spectator, type: type, style: style)
+                                           switching: changedPlayer, spectating: piece.caption?.perspective == .spectator,
+                                           ranked: piece.arena?.isRanked == true, type: type, style: style)
             }
             if framed {
                 let panelEnd = index + 1 < pieces.count ? (pieces[index + 1].start + pieces[index + 1].fadeIn).seconds : last

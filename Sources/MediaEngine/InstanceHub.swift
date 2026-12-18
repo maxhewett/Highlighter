@@ -532,13 +532,14 @@ public actor InstanceHub {
         guard try await store.finalsContextSettings().automatic else { return cards }
         let ids = WatchRoster.lookupIDs(cards.compactMap { $0?.confirmedEmbarkID })
         guard !ids.isEmpty else { return cards }
-        let history = try await store.finalsHistory(in: window)
+        var history = try await store.finalsHistory(in: window)
+        var visiblePlayers: Set<String> = []
         for id in ids.prefix(16) {
             try Task.checkCancellation()
             let player = id.lowercased()
             let indices = cards.indices.filter { cards[$0]?.confirmedEmbarkID?.lowercased() == player }
             let ranked = indices.filter { clips[$0].arena?.isRanked == true &&
-                (cards[$0]?.matchRank?.scoreAtStart == nil || cards[$0]?.matchRank?.delta == nil) }
+                (cards[$0]?.matchRank?.leagueAtStart == nil || cards[$0]?.matchRank?.delta == nil) }
             let needsProfile = indices.contains { cards[$0]?.rank == nil }
             guard needsProfile || !ranked.isEmpty else { continue }
             let profile = try? await finalsLookup?.ranked(for: id)
@@ -557,6 +558,7 @@ public actor InstanceHub {
             let snapshot = confirmed?.snapshot() ?? shared
             for index in indices where cards[index]?.rank == nil { cards[index]?.rank = snapshot }
             guard let finalsLookup, confirmed?.scoreHidden == false, !ranked.isEmpty else { continue }
+            visiblePlayers.insert(player)
 
             var matches = history.filter { $0.embarkID.lowercased() == player }
             let unresolved = ranked.filter { Self.rankMatch(for: clips[$0], in: matches) == nil }
@@ -564,42 +566,108 @@ public actor InstanceHub {
             if let earliest, let recent = try? await finalsLookup.recent(for: id, since: earliest) {
                 try await store.saveFinalsHistory(recent)
                 matches = recent + matches.filter { saved in !recent.contains { $0.providerMatchID == saved.providerMatchID } }
+                history = history.filter { $0.embarkID.lowercased() != player } + matches
             }
             var brackets: [String: FinalsRankedBracket] = [:]
-            var checkedMatches: Set<String> = []
+            var details: [String: MatchSnapshot] = [:]
+            var checkedBrackets: Set<String> = []
+            var checkedDetails: Set<String> = []
             for index in ranked {
                 try Task.checkCancellation()
                 let old = cards[index]?.matchRank
-                guard let match = Self.rankMatch(for: clips[index], in: matches), let matchID = match.providerMatchID else { continue }
-                if old?.scoreAtStart == nil, checkedMatches.insert(matchID).inserted {
+                let saved = Self.rankMatch(for: clips[index], in: matches)
+                let anchors = Set((clips[index].angleCues ?? []).map(\.matchID))
+                guard let matchID = saved?.providerMatchID ?? (anchors.count == 1 ? anchors.first : nil) else { continue }
+                let needsResult = old?.delta == nil && saved?.rankedScoreDelta == nil
+                let needsBracket = old?.leagueAtStart == nil && saved?.rankBracketAvailable != true
+                if (saved == nil || needsResult || needsBracket), checkedDetails.count < 12, checkedDetails.insert(matchID).inserted,
+                   let detail = try? await finalsLookup.finalsMatch(for: id, id: matchID), detail.isRanked {
+                    details[matchID] = detail
+                }
+                guard let match = details[matchID] ?? saved else { continue }
+                if old?.leagueAtStart == nil, checkedBrackets.insert(matchID).inserted {
                     brackets[matchID] = try? await finalsLookup.bracket(for: match)
                 }
-                let score = old?.scoreAtStart ?? brackets[matchID]?.startScore(for: id)
-                let change = old?.delta ?? match.rankedScoreDelta
+                let bracket = brackets[matchID]
+                let bracketScore = bracket?.startScore(for: id)
+                let score = old?.scoreAtStart ?? bracketScore
+                let change = match.rankedScoreDelta ?? saved?.rankedScoreDelta ?? old?.delta
+                let providerLeague = bracketScore == score ? bracket?.startLeague(for: id) : nil
+                let league = old?.leagueAtStart ?? FinalsRankCrest(league: providerLeague, score: score)?.label
                 if score != nil || change != nil {
-                    cards[index]?.matchRank = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: change)
+                    cards[index]?.matchRank = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: change, leagueAtStart: league)
                 }
+            }
+        }
+        if let finalsLookup {
+            // A visible bracket belonging to another tracked player may establish a
+            // teammate's starting score. Its result is still specific to its owner.
+            var brackets: [String: FinalsRankedBracket] = [:]
+            var checked: Set<String> = []
+            for index in clips.indices {
+                try Task.checkCancellation()
+                guard clips[index].arena?.isRanked == true, let card = cards[index],
+                      let id = card.confirmedEmbarkID, visiblePlayers.contains(id.lowercased()),
+                      card.matchRank?.scoreAtStart == nil else { continue }
+                let candidates = Self.sharedRankMatches(for: clips[index], player: id, history: history)
+                let needed = Set(candidates.compactMap { match in
+                    match.providerMatchID.map { match.embarkID.lowercased() + "/" + $0 }
+                }).subtracting(checked)
+                guard candidates.count <= 12, checked.count + needed.count <= 16 else { continue }
+                var starting: [String: ReelMatchRank] = [:]
+                for match in candidates {
+                    guard let matchID = match.providerMatchID else { continue }
+                    let key = match.embarkID.lowercased() + "/" + matchID
+                    if checked.insert(key).inserted {
+                        brackets[key] = try? await finalsLookup.bracket(for: match)
+                    }
+                    guard let bracket = brackets[key], let score = bracket.startScore(for: id) else { continue }
+                    starting[matchID] = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: card.matchRank?.delta,
+                        leagueAtStart: bracket.startLeague(for: id) ?? FinalsRankCrest(league: nil, score: score)?.label)
+                }
+                if starting.count == 1 { cards[index]?.matchRank = starting.values.first }
             }
         }
         return cards
     }
 
-    private static func rankMatch(for clip: MontageClip, in matches: [MatchSnapshot]) -> MatchSnapshot? {
-        let anchors = Set((clip.angleCues ?? []).map(\.matchID))
-        guard anchors.count <= 1 else { return nil }
-        let time = clip.capturedAt.map { start in
+    private static func rankCaptureTime(for clip: MontageClip) -> Date? {
+        clip.capturedAt.map { start in
             start.addingTimeInterval(clip.caption.map { max(0, $0.timestamp - clip.start) } ?? 0)
         }
-        let confirmed = matches.filter { match in
+    }
+
+    private static func rankMatchCandidates(for clip: MontageClip, in matches: [MatchSnapshot]) -> [MatchSnapshot] {
+        let anchors = Set((clip.angleCues ?? []).map(\.matchID))
+        guard anchors.count <= 1 else { return [] }
+        let time = rankCaptureTime(for: clip)
+        return matches.filter { match in
             guard match.source == .finalsID else { return false }
             if let id = anchors.first { return match.providerMatchID == id }
             guard let time, let start = match.startedAt, let end = match.endedAt else { return false }
             return start <= time && time < end
         }
+    }
+
+    private static func rankMatch(for clip: MontageClip, in matches: [MatchSnapshot]) -> MatchSnapshot? {
+        let confirmed = rankMatchCandidates(for: clip, in: matches)
         guard confirmed.count == 1, let match = confirmed.first, match.isRanked else { return nil }
         return match
     }
 
+    private static func sharedRankMatches(for clip: MontageClip, player: String, history: [MatchSnapshot]) -> [MatchSnapshot] {
+        rankMatchCandidates(for: clip, in: history).filter { match in
+            guard match.isRanked, match.rankBracketAvailable == true,
+                  match.embarkID.caseInsensitiveCompare(player) != .orderedSame else { return false }
+            if !(clip.angleCues ?? []).isEmpty { return true }
+            guard let map = clip.arena?.map, let time = rankCaptureTime(for: clip) else { return false }
+            let activeMaps = Set((match.rounds ?? []).filter {
+                $0.startedAt <= time && time < $0.endedAt
+            }.compactMap(\.map))
+            let verifiedMap = activeMaps.count == 1 ? activeMaps.first : (activeMaps.isEmpty ? match.map : nil)
+            return verifiedMap?.caseInsensitiveCompare(map) == .orderedSame
+        }
+    }
     static func playerCard(_ source: MontageSource, caption: ReelCaption?, range: ScanRange,
                            timeline: [RecordingMatchSpan], includeMatchOutcome: Bool = true) -> MontagePlayerCard? {
         let visible = source.report.cues.first {
@@ -727,9 +795,12 @@ public actor InstanceHub {
         let profile = card.rank.flatMap { try? $0.validated() }.flatMap { snapshot in
             WatchRoster.handle(snapshot.hudName) == handle && WatchRoster.handle(snapshot.embarkID) == handle ? snapshot : nil
         }
-        let matchRank = card.matchRank.flatMap { rank in
-            rank.embarkID.lowercased() == id?.lowercased() && (rank.scoreAtStart.map { (0...999_999_999).contains($0) } ?? true) &&
-                (rank.delta.map { (-999_999_999...999_999_999).contains($0) } ?? true) ? rank : nil
+        let matchRank = card.matchRank.flatMap { rank -> ReelMatchRank? in
+            guard rank.embarkID.lowercased() == id?.lowercased(),
+                  rank.scoreAtStart.map({ (0...999_999_999).contains($0) }) ?? true,
+                  rank.delta.map({ (-999_999_999...999_999_999).contains($0) }) ?? true else { return nil }
+            return ReelMatchRank(embarkID: rank.embarkID, scoreAtStart: rank.scoreAtStart, delta: rank.delta,
+                                 leagueAtStart: FinalsRankCrest(league: rank.leagueAtStart, score: nil)?.label)
         }
         let loadout = card.loadout.flatMap { item in
             item.weapon.map { $0.utf8.count <= 32 && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) } ?? true

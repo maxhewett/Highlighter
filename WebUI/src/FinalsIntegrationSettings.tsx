@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { request } from './api';
-import type { ArenyzeSettings, DiscordPlayerLinks, FinalsContextSettings, FinalsRoster, PlayScopeConnection, PlayScopeSettings } from './api';
+import type { ArenyzeSettings, DiscordPlayerLinks, FinalsContextSettings, FinalsPlayerKeysSettings, FinalsRoster, PlayScopeConnection, PlayScopeSettings } from './api';
 
 export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
+  const [rosterRevision, setRosterRevision] = useState(0);
   return <section className="settings-panel finals-integrations">
     <h2>THE FINALS integrations</h2>
     <h3>Saved players</h3>
@@ -10,11 +12,18 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
     <div className="settings-actions">
       <a className="secondary-button" href="https://finals.id/player" target="_blank" rel="noreferrer">Find players</a>
     </div>
-    {canManage && <RosterSettings/>}
-    <ProviderKeySettings name="finals.id" route="settings/finals-id" keyURL="https://finals.id/account/api" canManage={canManage} check/>
+    {canManage && <RosterSettings onSaved={() => setRosterRevision(value => value + 1)}/>}
+    <ProviderKeySettings name="finals.id" route="settings/finals-id" keyURL="https://finals.id/account/api" canManage={canManage}
+      description={<>Connect your personal account for match lookups, visible club scores and Discord account linking. <a href="https://api.finals.id/" target="_blank" rel="noreferrer">API reference</a></>}
+      placeholder="ftk_…" check/>
+    {canManage && <ProviderKeySettings name="finals.id Team" route="settings/finals-id/team-key" keyURL="https://finals.id/account/api"
+      description="Use an approved Team or Organization key to look up match results and ranks your players share with that team."
+      placeholder="ftk_…" emptyStatus="No Team key saved" canManage/>}
+    {canManage && <PlayerKeysSettings revision={rosterRevision}/>}
     {canManage && <AutomaticFinalsContext/>}
     {canManage && <PlayScopeIntegrationSettings/>}
-    <ProviderKeySettings name="Arenyze" route="settings/arenyze" keyURL="https://docs.arenyze.com/authentication" canManage={canManage}/>
+    <ProviderKeySettings name="Arenyze" route="settings/arenyze" keyURL="https://docs.arenyze.com/authentication" canManage={canManage}
+      description="Arenyze supplies match and rank lookups when only an Arenyze key is configured."/>
     {!canManage && <p>Use a full-access Highlighter session to manage integrations.</p>}
   </section>;
 }
@@ -115,7 +124,7 @@ function AutomaticFinalsContext() {
 
   return <>
     <h3>Ranked context in highlights</h3>
-    <p>Use your finals.id key and saved Embark IDs to look up the player’s rank. Highlighter adds match RS changes and opponent comparisons when it can verify the match and the opponent.</p>
+    <p>Use finals.id and saved Embark IDs to look up the player’s rank. Highlighter adds match RS changes and opponent comparisons when it can verify the match and the opponent.</p>
     {automatic !== undefined && <form className="clip-destination-form" onSubmit={event => {
       event.preventDefault(); void save();
     }}>
@@ -131,8 +140,9 @@ function AutomaticFinalsContext() {
   </>;
 }
 
-function ProviderKeySettings({name, route, keyURL, canManage, check = false}: {
-  name: string; route: string; keyURL: string; canManage: boolean; check?: boolean;
+function ProviderKeySettings({name, route, keyURL, canManage, description, placeholder, emptyStatus = 'API key needed', check = false}: {
+  name: string; route: string; keyURL: string; canManage: boolean; description: ReactNode; placeholder?: string;
+  emptyStatus?: string; check?: boolean;
 }) {
   const [settings, setSettings] = useState<ArenyzeSettings>();
   const [key, setKey] = useState('');
@@ -170,20 +180,19 @@ function ProviderKeySettings({name, route, keyURL, canManage, check = false}: {
 
   return <>
     <h3>{name}</h3>
-    <p>{check ? <>Highlighter uses this key first for match and rank lookups. <a href="https://api.finals.id/" target="_blank" rel="noreferrer">API reference</a></>
-      : 'Arenyze supplies match and rank lookups when only an Arenyze key is configured.'}</p>
+    <p>{description}</p>
     {settings && <p>{settings.keySource === 'settings' ? 'API key saved' :
-      settings.keySource === 'environment' ? 'API key supplied by the server environment' : 'API key needed'}</p>}
+      settings.keySource === 'environment' ? 'API key supplied by the server environment' : emptyStatus}</p>}
     {canManage && settings?.canSaveKey && <form className="clip-destination-form" onSubmit={event => {
       event.preventDefault(); void change('save');
     }}>
-      <label>{name} API key<input type="password" autoComplete="off" maxLength={512} placeholder={check ? 'ftk_…' : undefined}
+      <label>{name} API key<input type="password" autoComplete="off" maxLength={512} placeholder={placeholder}
         value={key} required onChange={event => setKey(event.target.value)}/></label>
       <div className="settings-actions">
         <button className="primary-button" type="submit" disabled={busy || !key.trim()}>Save {name} key</button>
         {settings.keySource === 'settings' && <button className="secondary-button" type="button" disabled={busy}
           onClick={() => void change('remove')}>Remove key</button>}
-        {check && settings.lookupAvailable && <button className="secondary-button" type="button" disabled={busy}
+        {check && settings.keySource !== 'none' && <button className="secondary-button" type="button" disabled={busy}
           onClick={() => void change('check')}>Check connection</button>}
         <a href={keyURL} target="_blank" rel="noreferrer">Get a key</a>
       </div>
@@ -193,7 +202,72 @@ function ProviderKeySettings({name, route, keyURL, canManage, check = false}: {
   </>;
 }
 
-function RosterSettings() {
+function PlayerKeysSettings({revision}: {revision: number}) {
+  const route = 'settings/finals-id/player-keys';
+  const [settings, setSettings] = useState<FinalsPlayerKeysSettings>();
+  const [embarkID, setEmbarkID] = useState('');
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
+
+  useEffect(() => {
+    const abort = new AbortController();
+    request<FinalsPlayerKeysSettings>(route, 'GET', undefined, abort.signal).then(setSettings).catch(reason => {
+      if (!abort.signal.aborted) setFeedback({message: String(reason), error: true});
+    });
+    return () => abort.abort();
+  }, [revision]);
+
+  const player = settings?.players.find(value => value.embarkID === embarkID);
+  async function change(remove: boolean) {
+    if (!player) return;
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const next = await request<FinalsPlayerKeysSettings>(route, remove ? 'DELETE' : 'PUT',
+        remove ? {embarkID: player.embarkID} : {embarkID: player.embarkID, apiKey: key.trim()});
+      setSettings(next);
+      setKey('');
+      setFeedback({message: remove ? `Key removed for ${player.embarkID}.` : `Personal key verified and saved for ${player.embarkID}.`});
+    } catch (reason) {
+      setFeedback({message: String(reason), error: true});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <h3>Player keys</h3>
+    <p>Use each player’s personal finals.id key to retrieve their own match history, rank score and RS changes. Highlighter verifies the key against their full Embark ID.</p>
+    {settings && !settings.players.length && <p>Add a full Embark ID to Saved players to connect their account.</p>}
+    {settings && settings.players.length > 0 && <form className="clip-destination-form" onSubmit={event => {
+      event.preventDefault(); void change(false);
+    }}>
+      <label>Player<select value={player?.embarkID ?? ''} disabled={busy} onChange={event => {
+        setEmbarkID(event.target.value); setKey(''); setFeedback(undefined);
+      }}>
+        <option value="">Choose a player</option>
+        {settings.players.map(value => <option key={value.embarkID} value={value.embarkID}>
+          {value.embarkID} · {value.configured ? 'Key saved' : 'No key'}{!value.savedPlayer && ' · Former player'}
+        </option>)}
+      </select></label>
+      {player?.configured && <p>Personal key saved and verified at connection.</p>}
+      {player?.savedPlayer && settings.canSaveKey && <label>Personal API key<input type="password" autoComplete="off"
+        maxLength={512} placeholder="ftk_…" value={key} disabled={busy} onChange={event => setKey(event.target.value)}/></label>}
+      <div className="settings-actions">
+        {player?.savedPlayer && settings.canSaveKey && <button className="primary-button" type="submit"
+          disabled={busy || !key.trim()}>{player.configured ? 'Replace key' : 'Verify and save key'}</button>}
+        {player?.configured && <button type="button" className="secondary-button" disabled={busy}
+          onClick={() => void change(true)}>Remove key</button>}
+        <a href="https://finals.id/account/api" target="_blank" rel="noreferrer">Get a personal key</a>
+      </div>
+    </form>}
+    {settings && !settings.canSaveKey && <p>Use private server storage to save player keys.</p>}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'media-error' : undefined}>{feedback.message}</p>}
+  </>;
+}
+
+function RosterSettings({onSaved}: {onSaved: () => void}) {
   const [draft, setDraft] = useState<{players: string; clubURL: string}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -217,6 +291,7 @@ function RosterSettings() {
       }));
       setSaved(true);
       setRevision(value => value + 1);
+      onSaved();
     } catch (reason) {
       setError(String(reason));
     } finally {

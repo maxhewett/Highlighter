@@ -520,7 +520,8 @@ enum ReelGraphics {
                                     keys: [0, 0.29, 0.48, 1], begin: begin, duration: duration), forKey: "underline")
             addMetrics(metrics, to: layer, at: CGPoint(x: 126, y: 235), unit: unit, compact: false)
             if let rank = rankLine(caption) {
-                let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart, theme: theme)
+                let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart,
+                                      matchLeague: caption.matchRank?.leagueAtStart, theme: theme)
                 addRankBadge(badge, to: layer, x: 124, y: 169, size: 47, unit: unit)
                 addLegacyRankLine(rank, delta: caption.matchRank?.delta, to: layer, x: badge == nil ? 125 : 178,
                                   y: 170, width: 1140, height: 46, size: 32, unit: unit)
@@ -553,7 +554,8 @@ enum ReelGraphics {
                 }
             }
             if let rank = rankLine(caption) {
-                let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart, theme: theme)
+                let badge = rankBadge(caption.rankedPlayer, displayedScore: caption.matchRank?.scoreAtStart,
+                                      matchLeague: caption.matchRank?.leagueAtStart, theme: theme)
                 addRankBadge(badge, to: layer, x: 60, y: 3, size: 29, unit: unit)
                 addLegacyRankLine(rank, delta: caption.matchRank?.delta, to: layer, x: badge == nil ? 60 : 96,
                                   y: 3, width: 452, height: 29, size: 25, unit: unit)
@@ -1126,7 +1128,7 @@ enum ReelGraphics {
             let pictured = addDiscordAvatar(player.discord?.avatarPNG, to: line, x: 0, y: 23, size: 69, unit: unit)
             let labelX: CGFloat = pictured ? 82 : 0
             let score = player.matchRank?.scoreAtStart ?? player.rank?.score
-            let badge = rankBadge(player.rank, displayedScore: score, theme: theme)
+            let badge = rankBadge(player.rank, displayedScore: score, matchLeague: player.matchRank?.leagueAtStart, theme: theme)
             let available = width - labelX
             addText(player.name, to: line, x: labelX, y: 59, width: available, height: 45, size: 43,
                     unit: unit, color: arenaInk, typeface: type.italic)
@@ -1366,16 +1368,17 @@ enum ReelGraphics {
 
     static func addPlayerCard(_ player: MontagePlayerCard, alternate: Bool, to parent: CALayer,
                               canvas: CGSize, begin: Double, duration: Double, framed: Bool, theme: ReelTheme,
-                              switching: Bool, spectating: Bool, type: Typography, style: ReelFrameStyle? = nil) {
+                              switching: Bool, spectating: Bool, ranked: Bool = false, type: Typography, style: ReelFrameStyle? = nil) {
         guard duration > 0 else { return }
         if let style {
             addStyledPlayer(player, layout: FrameLayout(style), role: spectating ? "SPECTATING" : (alternate ? "ALTERNATE ANGLE" : "PLAYER VIEW"),
-                            to: parent, canvas: canvas, begin: begin, duration: duration, theme: theme, switching: switching, type: type)
+                            to: parent, canvas: canvas, begin: begin, duration: duration, theme: theme,
+                            switching: switching, ranked: ranked, type: type)
             return
         }
         if framed {
             addArenaPlayer(player, alternate: alternate, to: parent, canvas: canvas, begin: begin, duration: duration,
-                           theme: theme, switching: switching, spectating: spectating, type: type)
+                           theme: theme, switching: switching, spectating: spectating, ranked: ranked, type: type)
             return
         }
         let unit = canvas.width / 1920
@@ -1422,7 +1425,7 @@ enum ReelGraphics {
         divider.frame = CGRect(x: 305 * unit, y: 16 * unit, width: unit, height: 83 * unit)
         divider.backgroundColor = CGColor(gray: 1, alpha: 0.22)
         card.addSublayer(divider)
-        let badge = rankBadge(player.rank, displayedScore: score, theme: theme)
+        let badge = rankBadge(player.rank, displayedScore: score, matchLeague: match?.leagueAtStart, theme: theme)
         addRankBadge(badge, to: card, x: 313, y: 23, size: 71, unit: unit)
         let x: CGFloat = badge == nil ? 325 : 386
         let width = 519 - x
@@ -1443,10 +1446,10 @@ enum ReelGraphics {
 
     private static func addArenaPlayer(_ player: MontagePlayerCard, alternate: Bool, to parent: CALayer,
                                        canvas: CGSize, begin: Double, duration: Double, theme: ReelTheme,
-                                       switching: Bool, spectating: Bool, type: Typography) {
+                                       switching: Bool, spectating: Bool, ranked: Bool, type: Typography) {
         let unit = canvas.width / 1920
         let score = player.matchRank?.scoreAtStart ?? player.rank?.score
-        let badge = rankBadge(player.rank, displayedScore: score, theme: theme)
+        let badge = rankBadge(player.rank, displayedScore: score, matchLeague: player.matchRank?.leagueAtStart, theme: theme)
         let rail = CALayer()
         rail.frame = CGRect(x: arenaRailX * unit, y: 350 * unit, width: arenaRailWidth * unit, height: 546 * unit)
         rail.opacity = 0
@@ -1475,7 +1478,7 @@ enum ReelGraphics {
             addArenaLoadout(loadout, to: rail, unit: unit, theme: theme, type: type,
                             begin: begin, duration: duration)
         }
-        if score != nil || player.matchRank?.delta != nil || badge != nil {
+        if score != nil || player.matchRank?.delta != nil || badge != nil || ranked {
             let rank = CALayer()
             rank.frame = CGRect(x: 0, y: (player.loadout == nil ? 257 : 24) * unit,
                                 width: arenaRailWidth * unit, height: 103 * unit)
@@ -1496,9 +1499,19 @@ enum ReelGraphics {
                 let outcome = delta == 0 ? "0 RS" : signedScore(delta)
                 addText("\(outcome) · MATCH", to: rank, x: scoreX + 14, y: y, width: 264 - scoreX - 14, height: 28,
                         size: 23, unit: unit, color: matchChangeColor(delta), typeface: type.upright)
-            } else if player.matchRank?.scoreAtStart != nil {
-                addText("At match start", to: rank, x: scoreX, y: 11, width: 237 - scoreX, height: 28,
-                        size: 23, unit: unit, color: arenaMuted, typeface: type.upright)
+            } else {
+                if score != nil {
+                    let label = player.matchRank?.scoreAtStart != nil ? "At match start"
+                        : (player.rank?.clubRoster == true ? "Club score" : "Profile score")
+                    addText(label,
+                            to: rank, x: scoreX, y: 11, width: 237 - scoreX, height: 28,
+                            size: 23, unit: unit, color: arenaMuted, typeface: type.upright)
+                }
+                if ranked {
+                    addText("RS CHANGE UNAVAILABLE", to: rank, x: scoreX, y: score == nil ? 37 : 78,
+                            width: arenaRailWidth - scoreX, height: 23, size: 18, unit: unit,
+                            color: arenaMuted, typeface: type.upright)
+                }
             }
             if player.rank?.source == .finalsID || player.matchRank != nil {
                 addText("finals.id", to: rank, x: 272, y: 11, width: 71, height: 22, size: 17,
@@ -1515,7 +1528,7 @@ enum ReelGraphics {
 
     private static func addStyledPlayer(_ player: MontagePlayerCard, layout: FrameLayout, role: String, to parent: CALayer,
                                         canvas: CGSize, begin: Double, duration: Double, theme: ReelTheme,
-                                        switching: Bool, type: Typography) {
+                                        switching: Bool, ranked: Bool, type: Typography) {
         let unit = canvas.width / 1920
         let group = CALayer()
         group.frame = parent.bounds
@@ -1573,7 +1586,7 @@ enum ReelGraphics {
                     width: labelWidth, height: compact ? 35 : 49, size: compact ? 29 : 46,
                     unit: unit, color: layout.ink, typeface: type.italic)
         }
-        addStyledRank(player, layout: layout, to: group, unit: unit, theme: theme, type: type)
+        addStyledRank(player, layout: layout, ranked: ranked, to: group, unit: unit, theme: theme, type: type)
         let settle = min(0.22, duration)
         group.add(animation("opacity", values: [0.32, 1, 1], keys: [0, NSNumber(value: min(settle / duration, 0.85)), 1],
                             begin: begin, duration: duration), forKey: "player")
@@ -1584,22 +1597,29 @@ enum ReelGraphics {
                             begin: begin, duration: settle), forKey: "camera")
     }
 
-    private static func addStyledRank(_ player: MontagePlayerCard, layout: FrameLayout, to parent: CALayer,
+    private static func addStyledRank(_ player: MontagePlayerCard, layout: FrameLayout, ranked: Bool, to parent: CALayer,
                                       unit: CGFloat, theme: ReelTheme, type: Typography) {
         let score = player.matchRank?.scoreAtStart ?? player.rank?.score
         let delta = player.matchRank?.delta
-        let badge = rankBadge(player.rank, displayedScore: score, theme: theme)
-        guard score != nil || delta != nil || badge != nil else { return }
+        let badge = rankBadge(player.rank, displayedScore: score, matchLeague: player.matchRank?.leagueAtStart, theme: theme)
+        guard score != nil || delta != nil || badge != nil || ranked else { return }
         let panel = frameBox(layout.rank, in: parent, unit: unit)
         let w = layout.rank.width, h = layout.rank.height
         arenaRule(in: panel, x: 0, y: h - 2, width: w, unit: unit, tint: layout.muted.copy(alpha: 0.58) ?? layout.muted)
-        addRankBadge(badge, to: panel, x: 0, y: 12, size: 65, unit: unit)
-        let x: CGFloat = badge == nil ? 1 : 72
-        let split = score != nil && delta != nil ? x + (w - x) * 0.51 : w
+        let pairedValues = score != nil && delta != nil
+        let compact = pairedValues && badge != nil && w < 350
+        let badgeSize: CGFloat = compact ? 55 : 65
+        addRankBadge(badge, to: panel, x: 0, y: 12, size: badgeSize, unit: unit)
+        let x: CGFloat = badge == nil ? 1 : badgeSize + 7
+        let split = pairedValues ? x + (w - x) * 0.48 : w
+        let scoreSize: CGFloat = compact ? 35 : 43
         if let score {
-            addText("\(formatted(score)) RS", to: panel, x: x, y: 33, width: split - x - 2, height: 47, size: 43,
+            let value = formatted(score) + (compact ? "" : " RS")
+            addText(value, to: panel, x: x, y: 33, width: split - x - 2, height: 47, size: scoreSize,
                     unit: unit, color: layout.ink, typeface: type.italic)
-            addText(player.matchRank?.scoreAtStart == nil ? "PROFILE SCORE" : "AT MATCH START", to: panel,
+            let label = player.matchRank?.scoreAtStart == nil ? (player.rank?.clubRoster == true ? "CLUB SCORE" : "PROFILE SCORE")
+                : (compact ? "STARTING RS" : "AT MATCH START")
+            addText(label, to: panel,
                     x: x + 2, y: 10, width: split - x - 3, height: 22, size: 18, unit: unit, color: layout.muted, typeface: type.upright)
         }
         if let delta {
@@ -1607,10 +1627,13 @@ enum ReelGraphics {
             if score != nil {
                 frameBox(CGRect(x: split, y: 13, width: 1.5, height: 60), in: panel, unit: unit, fill: layout.muted.copy(alpha: 0.55))
             }
-            addText(signedScore(delta), to: panel, x: start, y: 33, width: w - start, height: 47, size: 43,
+            addText(signedScore(delta), to: panel, x: start, y: 33, width: w - start, height: 47, size: scoreSize,
                     unit: unit, color: matchChangeColor(delta, light: layout.light), typeface: type.italic)
             addText("MATCH CHANGE", to: panel, x: start + 1, y: 10, width: w - start - 1, height: 22,
                     size: 18, unit: unit, color: layout.muted, typeface: type.upright)
+        } else if ranked {
+            addText("RS CHANGE UNAVAILABLE", to: panel, x: x + 1, y: score == nil ? 32 : h - 26,
+                    width: w - x - 2, height: 23, size: 18, unit: unit, color: layout.muted, typeface: type.upright)
         }
     }
 
@@ -1876,7 +1899,7 @@ enum ReelGraphics {
             divider.frame = CGRect(x: 917 * unit, y: 29 * unit, width: unit, height: 80 * unit)
             divider.backgroundColor = CGColor(gray: 1, alpha: 0.2)
             panel.addSublayer(divider)
-            let badge = rankBadge(profile, displayedScore: score, theme: theme)
+            let badge = rankBadge(profile, displayedScore: score, matchLeague: rankedMatch?.leagueAtStart, theme: theme)
             addRankBadge(badge, to: panel, x: 933, y: 70, size: 45, unit: unit)
             let text = score.map { "\(formatted($0)) RS" } ?? "Ranked result"
             addText(text, to: panel, x: badge == nil ? 940 : 982, y: 71, width: 313, height: 48, size: 42, unit: unit, typeface: type.italic)
@@ -1886,7 +1909,7 @@ enum ReelGraphics {
             } else if matchScore != nil {
                 markContext = "At match start"
             } else {
-                markContext = "Profile RS"
+                markContext = profile?.clubRoster == true ? "Club RS" : "Profile RS"
             }
             addText(markContext, to: panel, x: 940, y: 39, width: 345, height: 33, size: 25, unit: unit,
                     color: rankedMatch?.delta.map { matchChangeColor($0) }, typeface: type.upright)
@@ -1954,15 +1977,17 @@ enum ReelGraphics {
         }
     }
 
-    private static func rankBadge(_ player: RankedPlayerSnapshot?, displayedScore: Int?, theme: ReelTheme) -> CGImage? {
-        guard let player, displayedScore == nil || player.score == displayedScore,
-              let league = player.league?.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }),
-              let tier = league.first, let root = theme.embarkArtwork?.appendingPathComponent("ranks") else { return nil }
-        if tier == "ruby" { return loadImage(root.appendingPathComponent("ruby.png"), maxPixels: 192) }
-        guard ["bronze", "silver", "gold", "platinum", "diamond"].contains(tier) else { return nil }
-        let division = league.last.flatMap { Int($0) }.flatMap { (1...4).contains($0) ? $0 : nil }
-        guard let image = loadImage(root.appendingPathComponent("\(tier)-\(division ?? 4).png"), maxPixels: 192) else { return nil }
-        if division != nil { return image }
+    private static func rankBadge(_ player: RankedPlayerSnapshot?, displayedScore: Int?, matchLeague: String? = nil,
+                                  theme: ReelTheme) -> CGImage? {
+        let score = displayedScore ?? player?.score
+        guard let score else { return nil }
+        let league = matchLeague ?? (player?.score == score ? player?.league : nil)
+        guard let crest = FinalsRankCrest(league: league, score: score),
+              let root = theme.embarkArtwork?.appendingPathComponent("ranks") else { return neutralRankBadge() }
+        let tier = crest.league
+        let asset = tier == "ruby" ? "ruby.png" : "\(tier)-\(crest.division ?? 4).png"
+        guard let image = loadImage(root.appendingPathComponent(asset), maxPixels: 192) else { return neutralRankBadge() }
+        if tier == "ruby" || crest.division != nil { return image }
         // A tier without a confirmed division keeps the whole crest and gets an unnumbered plaque.
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -1982,6 +2007,22 @@ enum ReelGraphics {
         context.fillEllipse(in: plaque)
         context.setFillColor(arenaInk.copy(alpha: 0.78) ?? arenaInk)
         context.fill(CGRect(x: 91.5 * scale, y: 47 * scale, width: 9 * scale, height: 3 * scale))
+        return context.makeImage()
+    }
+
+    private static func neutralRankBadge() -> CGImage? {
+        guard let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.addLines(between: [.init(x: 32, y: 6), .init(x: 12, y: 22), .init(x: 12, y: 48), .init(x: 32, y: 57),
+                                   .init(x: 52, y: 48), .init(x: 52, y: 22)])
+        context.closePath()
+        context.setFillColor(CGColor(gray: 0.34, alpha: 0.5))
+        context.setStrokeColor(CGColor(gray: 0.76, alpha: 1))
+        context.setLineWidth(3)
+        context.drawPath(using: .fillStroke)
+        context.addLines(between: [.init(x: 22, y: 31), .init(x: 32, y: 41), .init(x: 42, y: 31)])
+        context.strokePath()
         return context.makeImage()
     }
 

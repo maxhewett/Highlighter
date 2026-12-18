@@ -44,7 +44,8 @@ import ServerCore
         let webRoot = URL(fileURLWithPath: c.webRoot)
         let outputs = ClipOutputs(store: store, storage: storage, webRoot: webRoot)
         let finalsLookup = ArenyzeMatches(storage: storage, webRoot: webRoot,
-            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID)
+            environmentKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_API_KEY"], service: .finalsID,
+            environmentTeamKey: ProcessInfo.processInfo.environment["HIGHLIGHTER_FINALS_ID_TEAM_API_KEY"])
         let instances = InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup)
         let discord = DiscordPublisher(store: store, storage: storage, webRoot: webRoot, sharedOutputs: outputs,
                                        instances: instances, finalsLookup: finalsLookup, ffmpeg: c.ffmpegPath)

@@ -306,7 +306,8 @@ public struct HighlightPipeline: Sendable {
                 context.bracket = try? await finalsLookup.bracket(for: match)
                 let starting = context.bracket?.startScore(for: embarkID)
                 if starting != nil || match.rankedScoreDelta != nil {
-                    context.matchRank = ReelMatchRank(embarkID: embarkID, scoreAtStart: starting, delta: match.rankedScoreDelta)
+                    context.matchRank = ReelMatchRank(embarkID: embarkID, scoreAtStart: starting, delta: match.rankedScoreDelta,
+                                                      leagueAtStart: context.bracket?.startLeague(for: embarkID))
                 }
             }
         } catch {

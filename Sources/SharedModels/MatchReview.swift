@@ -13,6 +13,28 @@ public struct ArenyzeSettingsStatus: Codable, Sendable {
     }
 }
 
+public struct FinalsPlayerKeyStatus: Codable, Sendable {
+    public let embarkID: String
+    public let configured: Bool
+    public let savedPlayer: Bool
+
+    public init(embarkID: String, configured: Bool, savedPlayer: Bool) {
+        self.embarkID = embarkID
+        self.configured = configured
+        self.savedPlayer = savedPlayer
+    }
+}
+
+public struct FinalsPlayerKeysStatus: Codable, Sendable {
+    public let canSaveKey: Bool
+    public let players: [FinalsPlayerKeyStatus]
+
+    public init(canSaveKey: Bool, players: [FinalsPlayerKeyStatus]) {
+        self.canSaveKey = canSaveKey
+        self.players = players
+    }
+}
+
 public struct RankedPlayerLookup: Codable, Sendable {
     public let embarkID: String
     public let score: Int?
@@ -21,9 +43,10 @@ public struct RankedPlayerLookup: Codable, Sendable {
     public let source: MatchSource?
     public let capturedAt: Date?
     public let scoreHidden: Bool?
+    public let clubRoster: Bool?
 
     public init(embarkID: String, score: Int?, league: String?, clubTag: String?, source: MatchSource? = nil,
-                capturedAt: Date? = nil, scoreHidden: Bool? = nil) {
+                capturedAt: Date? = nil, scoreHidden: Bool? = nil, clubRoster: Bool? = nil) {
         self.embarkID = embarkID
         self.score = score
         self.league = league
@@ -31,12 +54,14 @@ public struct RankedPlayerLookup: Codable, Sendable {
         self.source = source
         self.capturedAt = capturedAt
         self.scoreHidden = scoreHidden
+        self.clubRoster = clubRoster
     }
 
     public func snapshot() -> RankedPlayerSnapshot? {
         guard scoreHidden != true, let score, let name = WatchRoster.handle(embarkID) else { return nil }
         var value = RankedPlayerSnapshot(hudName: name, embarkID: embarkID, score: score, league: league, source: source)
         value.capturedAt = capturedAt ?? Date()
+        value.clubRoster = clubRoster
         return try? value.validated()
     }
 }
@@ -59,11 +84,46 @@ public struct ReelMatchRank: Codable, Sendable, Equatable {
     public let embarkID: String
     public let scoreAtStart: Int?
     public let delta: Int?
+    public let leagueAtStart: String?
 
-    public init(embarkID: String, scoreAtStart: Int?, delta: Int?) {
+    public init(embarkID: String, scoreAtStart: Int?, delta: Int?, leagueAtStart: String? = nil) {
         self.embarkID = embarkID
         self.scoreAtStart = scoreAtStart
         self.delta = delta
+        self.leagueAtStart = leagueAtStart
+    }
+}
+
+public struct FinalsRankCrest: Sendable, Equatable {
+    private static let leagues = ["bronze", "silver", "gold", "platinum", "diamond"]
+    public let league: String
+    public let division: Int?
+    public var label: String { league.capitalized + (division.map { " \($0)" } ?? "") }
+
+    public init?(providerIndex: Int) {
+        guard (1...20).contains(providerIndex) else { return nil }
+        let position = providerIndex - 1
+        league = Self.leagues[position / 4]
+        division = 4 - position % 4
+    }
+
+    public init?(league: String?, score: Int?) {
+        let words = league?.lowercased().split { $0.isWhitespace || $0 == "-" || $0 == "–" } ?? []
+        if words == ["ruby"] {
+            self.league = "ruby"
+            division = nil
+            return
+        }
+        let namedLeague = words.first.map(String.init).flatMap { Self.leagues.contains($0) ? $0 : nil }
+        let namedDivision = words.count == 2 ? words.last.flatMap { Int($0) }.flatMap { (1...4).contains($0) ? $0 : nil } : nil
+        let inferred = score.flatMap { score in
+            // Embark's published score bands cover Bronze 4 through Diamond 2.
+            // Diamond 1 and Ruby can depend on leaderboard placement.
+            (0..<47_500).contains(score) ? Self(providerIndex: score / 2_500 + 1) : nil
+        }
+        guard let resolved = namedLeague ?? inferred?.league else { return nil }
+        self.league = resolved
+        division = namedDivision ?? (inferred?.league == resolved ? inferred?.division : nil)
     }
 }
 

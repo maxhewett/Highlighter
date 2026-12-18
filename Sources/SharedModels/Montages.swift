@@ -349,7 +349,8 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
         card.embarkID = span.embarkID
         card.rank = rank ?? span.rankedProfile
         if matchRank?.delta == nil, let delta = span.rankedScoreDelta, (-999_999_999...999_999_999).contains(delta) {
-            card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: matchRank?.scoreAtStart, delta: delta)
+            card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: matchRank?.scoreAtStart, delta: delta,
+                                           leagueAtStart: matchRank?.leagueAtStart)
         }
         return card
     }

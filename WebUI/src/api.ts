@@ -39,6 +39,7 @@ export interface DiagnosticEntry {
 export interface NetworkAccessOptions { enabled:boolean; port:number; address?:string; requireAuthentication:boolean; trustedAdministration?:boolean; proxyHostname?:string }
 export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean; passkeyURL?:string }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
+export interface FinalsPlayerKeysSettings { canSaveKey:boolean; players:{embarkID:string; configured:boolean; savedPlayer:boolean}[] }
 export interface FinalsContextSettings { automatic:boolean }
 export interface PlayScopeSettings { dashboardURL?:string }
 export interface PlayScopeConnection { finalsConnected:boolean; embarkID?:string; syncing:boolean; syncFailed:boolean }
@@ -58,7 +59,7 @@ export interface DiscordPlayerLinks {
   automatic?:{embarkID:string; member:DiscordPlayerMember};
 }
 export type MatchSource = 'manual' | 'arenyze' | 'finalsID';
-export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string; source?:MatchSource }
+export interface RankedPlayerLookup { embarkID:string; score?:number; league?:string; clubTag?:string; source?:MatchSource; clubRoster?:boolean }
 export interface FolderScanStatus {
  folder:Folder; state:'waiting'|'watching'|'paused'|'offline'|'partial'; lastScanAt?:string;
  waitingForStability:number; issues:string[];
@@ -86,10 +87,10 @@ export interface ReelProcessingProgress {
 }
 export const jobPreviewURL = (job:Job) => job.state === 'running' && job.reelProgress?.previewTime !== undefined
   ? `/api/v1/jobs/${job.id}/preview?frame=${job.retryCount}-${job.reelProgress.previewTime}` : undefined;
-export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string; source?:MatchSource }
+export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string; source?:MatchSource; clubRoster?:boolean }
 export interface ReelIdentity { headline:string; mode:string; date:string }
 export interface ReelPlayStats { firstAction:number; eliminations:number; assists?:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }
-export interface ReelMatchRank { embarkID:string; scoreAtStart?:number; delta?:number }
+export interface ReelMatchRank { embarkID:string; scoreAtStart?:number; delta?:number; leagueAtStart?:string }
 export const signedRankScore = (score: number) => `${score > 0 ? '+' : ''}${score.toLocaleString('en-NZ')} RS`;
 export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cashGain'> & {
  timestamp:number; rankedPlayer?:RankedPlayerSnapshot; play?:ReelPlayStats; story?:{title:string};

@@ -78,9 +78,11 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | PUT | /api/v1/settings/folder-processing | Save `stabilitySeconds`, `scanIntervalSeconds` (both 1–3,600), and `automaticHighlights` |
 | GET | /api/v1/settings/finals-roster | Saved handles, public links and extracted full Embark IDs, with owner access |
 | PUT | /api/v1/settings/finals-roster | Save `players` and optional `clubURL` for lookups and reel filters, with owner access |
-| GET | /api/v1/settings/finals-id | Key source and lookup availability. The key is write-only. |
+| GET | /api/v1/settings/finals-id | Personal key source and player lookup availability through the configured personal, player or Team keys. All keys are write-only. |
 | PUT | /api/v1/settings/finals-id | Save a finals.id `ftk_` key with owner access |
 | DELETE | /api/v1/settings/finals-id | Remove the saved finals.id key with owner access |
+| GET, PUT, DELETE | /api/v1/settings/finals-id/team-key | Read Team key status, save an approved Team or Organization `ftk_` key, or remove the saved Team key. Requires full access. |
+| GET, PUT, DELETE | /api/v1/settings/finals-id/player-keys | List recognized players and key status, verify and save a personal key for a full Embark ID, or remove its saved key. Requires full access. |
 | GET, PUT | /api/v1/settings/playscope | Read, save or clear the PlayScope dashboard origin with full access |
 | POST | /api/v1/settings/playscope/check | Check the saved dashboard and its finals.id connection with full access |
 | POST | /api/v1/settings/finals-id/check | Verify the saved key using the account endpoint and return the Embark ID if available, with owner access |
@@ -109,6 +111,8 @@ Skipped recordings carry `highlightProcessingSkipped: true`. Skipping cancels a 
 Match review is available for ready THE FINALS recordings. Manual snapshots have `source: "manual"`, a full `embarkID`, and a `stats` object with optional nonnegative numbers. Optional fields include `map`, `mode`, `placement`, a finals.id HTTPS `url`, and paired `startedAt` and `endedAt` ISO-8601 dates. Both lookups accept `{"embarkID":"Name#1234"}` with owner access and a configured provider key. The server uses finals.id when configured, or Arenyze when only Arenyze is configured. finals.id matches include `source: "finalsID"` and the opaque `providerMatchID`. The server excludes redacted matches and suppresses hidden ranked scores. Match lookup returns rows with `match` and optional `timing`. Ranked lookup returns `embarkID` with optional current `score`, `league`, and `clubTag` and leaves the recording unchanged until a snapshot is saved. Positive `overlapSeconds` depends on the stated `assumedCaptureEdge`. To attach a candidate, send its `match` snapshot in a PUT to the recording. A lookup alone leaves the library unchanged.
 
 The finals.id match lookup also accepts `{}` to use the key’s account. It searches up to 75 matches from lifetime history, stopping after it reaches the recording’s date, and returns up to 20 ranked candidates. The rank lookup still requires a full Embark ID.
+
+Player key settings return `canSaveKey` and `players` entries containing `embarkID`, `configured` and `savedPlayer`. Recognized players come from saved players and full Embark IDs assigned to recordings. PUT accepts `{"embarkID":"Player#1234","apiKey":"ftk_…"}` and verifies the personal account's full Embark ID before saving. DELETE accepts `{"embarkID":"Player#1234"}`. Previously saved player keys remain available for removal if the player is removed from the recognized list. Key values are never returned. A verified player key takes priority for that ID's match and rank lookups.
 
 The match timeline accepts that same player selection and returns matched recording-relative ranges with any visible finals.id rounds. It requires corroborating HUD events from a saved scan.
 

@@ -30,7 +30,9 @@ Open an address listed in **Settings → Network access** from any device with a
 
 Save your finals.id profile links or full Embark IDs in **Settings → THE FINALS integrations**. They appear in **Match stats** and **Ranked players** under a recording. HUD handles also work for reel filters.
 
-Save a finals.id API key in **Settings → THE FINALS integrations** from any full-access Highlighter session. Highlighter also accepts `HIGHLIGHTER_FINALS_ID_API_KEY`. If only an Arenyze key is configured, lookups use Arenyze. Choose a saved player and review the result before linking a match or saving a ranked snapshot. Compare the match time, mode, map and footage. A recording date may be the original capture or a later export. [finals.id API reference](https://api.finals.id/) · [Arenyze key setup](https://docs.arenyze.com/authentication)
+Save a finals.id API key in **Settings → THE FINALS integrations** from any full-access Highlighter session. The personal key connects your account and can supply visible member RS from its club roster. A separate approved Team or Organization key gives Highlighter access to ranks and matches that players have shared with that team. Highlighter also accepts `HIGHLIGHTER_FINALS_ID_API_KEY` and `HIGHLIGHTER_FINALS_ID_TEAM_API_KEY`. If only an Arenyze key is configured, lookups use Arenyze. Compare the match time, mode, map and footage before linking a match. A recording date may be the original capture or a later export. [finals.id API reference](https://api.finals.id/) · [Arenyze key setup](https://docs.arenyze.com/authentication)
+
+Under **Player keys**, select a recognized player's full Embark ID and connect the personal API key they provide. Highlighter verifies the account on save and uses the key for that player's match history, ranked scores and match RS changes, including footage from paired instances. The keys are stored privately on the server and may be removed from the same settings panel.
 
 Open **Death review** under a completed analysis and choose **Review lead-in** to jump eight seconds before a repeated death card. Review cover, teammate spacing and objective pressure in the original video.
 

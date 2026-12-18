@@ -269,6 +269,7 @@ public struct RankedPlayerSnapshot: Codable, Sendable, Equatable {
     public var league: String?
     public var capturedAt: Date?
     public var source: MatchSource?
+    public var clubRoster: Bool?
 
     public init(hudName: String, embarkID: String, score: Int, league: String? = nil, source: MatchSource? = nil) {
         self.hudName = hudName

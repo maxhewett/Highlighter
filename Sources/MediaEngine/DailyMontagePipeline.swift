@@ -28,8 +28,8 @@ public struct DailyMontagePipeline: Sendable {
 
     public static func enqueue(_ input: DailyMontageRequest, in store: LibraryStore,
                                instances: InstanceHub? = nil, roster: [String] = [],
-                               rebuilding: Bool = false) async throws -> PersistentJob {
-        let plan = try await plan(input, in: store, instances: instances, roster: roster)
+                               rebuilding: Bool = false, priorPlan: DailyMontagePlan? = nil) async throws -> PersistentJob {
+        var plan = try await plan(input, in: store, instances: instances, roster: roster)
         if input.rankedOnly && plan.clips.isEmpty {
             throw PlatformError.invalid("No finished highlights had a confirmed Ranked mode in this season.")
         }
@@ -37,7 +37,39 @@ public struct DailyMontagePipeline: Sendable {
             let dateBasis = input.dateBasis == .recorded ? "recording dates" : "import dates"
             throw PlatformError.invalid("The parent and connected children have no finished highlights in these \(dateBasis).")
         }
+        if let priorPlan, try await store.finalsContextSettings().automatic {
+            plan = retainingRankContext(in: plan, from: priorPlan)
+        }
         return try await store.enqueueMontage(plan, rebuilding: rebuilding)
+    }
+
+    static func retainingRankContext(in plan: DailyMontagePlan, from prior: DailyMontagePlan) -> DailyMontagePlan {
+        let clips = plan.clips.map { clip in
+            guard clip.arena?.isRanked == true, var card = clip.playerCard, let id = card.confirmedEmbarkID,
+                  let previous = prior.clips.first(where: { old in
+                      old.arena?.isRanked == true && old.recordingID == clip.recordingID &&
+                      old.sourceFingerprint == clip.sourceFingerprint && old.sourceReelID == clip.sourceReelID &&
+                      old.contributorID == clip.contributorID && old.start == clip.start && old.end == clip.end &&
+                      old.child?.sha256 == clip.child?.sha256 &&
+                      sameCaptureTime(old.capturedAt, clip.capturedAt) &&
+                      old.playerCard?.matchRank?.embarkID.caseInsensitiveCompare(id) == .orderedSame
+                  })?.playerCard?.matchRank else { return clip }
+            let current = card.matchRank
+            let score = current?.scoreAtStart ?? previous.scoreAtStart
+            let change = current?.delta ?? previous.delta
+            let league = current?.scoreAtStart != nil ? current?.leagueAtStart : previous.leagueAtStart
+            card.matchRank = .init(embarkID: id, scoreAtStart: score, delta: change, leagueAtStart: league)
+            var retained = clip
+            retained.playerCard = card
+            return retained
+        }
+        return .init(request: plan.request, clips: clips, presentation: plan.presentation, childSummaries: plan.childSummaries,
+                     contextPrepared: plan.contextPrepared, frameStyle: plan.frameStyle)
+    }
+
+    private static func sameCaptureTime(_ first: Date?, _ second: Date?) -> Bool {
+        guard let first, let second else { return first == nil && second == nil }
+        return abs(first.timeIntervalSince(second)) < 1
     }
 
     public static func plan(_ input: DailyMontageRequest, in store: LibraryStore,

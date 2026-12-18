@@ -43,6 +43,7 @@ extension MatchCandidate: @retroactive Content {}
 extension RankedPlayerSnapshot: @retroactive Content {}
 extension RankedPlayerLookup: @retroactive Content {}
 extension ArenyzeSettingsStatus: @retroactive Content {}
+extension FinalsPlayerKeysStatus: @retroactive Content {}
 extension FinalsRoster: @retroactive Content {}
 extension FinalsContextSettings: @retroactive Content {}
 extension PlayScopeSettings: @retroactive Content {}
@@ -86,6 +87,8 @@ private struct InstanceRoleUpdate: Content { let role: InstanceRole }
 private struct InstanceChildInput: Content { let name: String; let address: URL; let key: String }
 private struct InstanceShareKey: Content { let key: String }
 private struct ArenyzeKeyUpdate: Content { let apiKey: String }
+private struct FinalsPlayerKeyUpdate: Content { let embarkID: String; let apiKey: String }
+private struct FinalsPlayerKeyRemoval: Content { let embarkID: String }
 private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
 private struct PlayerLinkUpdate: Content { let embarkID: String; let discordUserID: String? }
 private struct SwiftBotControlRequest: Content {
@@ -608,6 +611,52 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         guard let finalsLookup else { throw Abort(.serviceUnavailable) }
         do { return try await finalsLookup.updateKey(nil) }
         catch { throw providerFailure(error, service: .finalsID) }
+    }
+    let finalsTeam = finalsAPI.grouped("team-key")
+    finalsTeam.get { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess(req)
+        guard let finalsLookup else { return ArenyzeSettingsStatus(keySource: .none, canSaveKey: false) }
+        return try await finalsLookup.settings(scope: .team)
+    }
+    finalsTeam.put { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess(req)
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        let input = try req.content.decode(ArenyzeKeyUpdate.self)
+        do { return try await finalsLookup.updateKey(input.apiKey, scope: .team) }
+        catch { throw providerFailure(error, service: .finalsID) }
+    }
+    finalsTeam.delete { req async throws -> ArenyzeSettingsStatus in
+        try requireManagementAccess(req)
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        do { return try await finalsLookup.updateKey(nil, scope: .team) }
+        catch { throw providerFailure(error, service: .finalsID) }
+    }
+    @Sendable func finalsKeyPlayers() async throws -> [String] {
+        let roster = try await discord?.finalsRoster().lookupIDs ?? []
+        let recordingPlayers = try await store.recordings().map(\.player)
+        return WatchRoster.lookupIDs(roster + recordingPlayers)
+    }
+    let finalsPlayers = finalsAPI.grouped("player-keys")
+    finalsPlayers.get { req async throws -> Response in
+        try requireManagementAccess(req)
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        return try await privateJSON(finalsLookup.playerKeySettings(roster: finalsKeyPlayers()))
+    }
+    finalsPlayers.put { req async throws -> Response in
+        try requireManagementAccess(req)
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        let input = try req.content.decode(FinalsPlayerKeyUpdate.self)
+        do {
+            return try await privateJSON(finalsLookup.updatePlayerKey(input.apiKey, for: input.embarkID, roster: finalsKeyPlayers()))
+        } catch { throw providerFailure(error, service: .finalsID) }
+    }
+    finalsPlayers.delete { req async throws -> Response in
+        try requireManagementAccess(req)
+        guard let finalsLookup else { throw Abort(.serviceUnavailable) }
+        let input = try req.content.decode(FinalsPlayerKeyRemoval.self)
+        do {
+            return try await privateJSON(finalsLookup.updatePlayerKey(nil, for: input.embarkID, roster: finalsKeyPlayers()))
+        } catch { throw providerFailure(error, service: .finalsID) }
     }
     finalsAPI.post("check") { req async throws -> FinalsAccountStatus in
         try requireManagementAccess(req)
@@ -1223,7 +1272,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     api.post("montages", ":id", "rebuild") { req async throws -> PersistentJob in
         let reelID = try id(req)
         guard let request = try await store.job(reelID)?.montageRequest else { throw Abort(.notFound) }
-        if let plan = try await store.montagePlan(reelID), plan.hasManualComments {
+        let previous = try await store.montagePlan(reelID)
+        if let plan = previous, plan.hasManualComments {
             try requireManagementAccess(req)
             let style = try await store.clipExportSettings().resolvedFrameStyle
             return try await store.enqueueMontage(plan.refreshingContext(frameStyle: style), rebuilding: true)
@@ -1231,7 +1281,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let roster = canManage(req) ? (try? await discord?.finalsRoster())?.lookupIDs ?? [] : []
         do {
             return try await DailyMontagePipeline.enqueue(request.refreshingEdit(), in: store,
-                instances: canManage(req) ? instances : nil, roster: roster, rebuilding: true)
+                instances: canManage(req) ? instances : nil, roster: roster, rebuilding: true,
+                priorPlan: canManage(req) ? previous : nil)
         } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
         catch let error as InstanceHub.ConnectionIssue { throw Abort(.conflict, reason: error.localizedDescription) }
     }

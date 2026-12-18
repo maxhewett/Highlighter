@@ -50,6 +50,15 @@ import ClipEngine
     #expect(MontagePlayerCard(name: "fixture").withMatchOutcome(at: 80, in: spans).matchRank == nil)
 }
 
+@Test func finalsCrestsUseTheDisplayedScoreAndKeepVerifiedLeagueLabels() {
+    #expect(FinalsRankCrest(league: nil, score: 30_535)?.label == "Platinum 4")
+    #expect(FinalsRankCrest(league: "Platinum", score: 32_500)?.label == "Platinum 3")
+    #expect(FinalsRankCrest(league: nil, score: 47_499)?.label == "Diamond 2")
+    #expect(FinalsRankCrest(league: nil, score: 47_500) == nil)
+    #expect(FinalsRankCrest(league: "Ruby", score: 55_000)?.label == "Ruby")
+    #expect(FinalsRankCrest(providerIndex: 13)?.label == "Platinum 4")
+}
+
 @Test func dailyReelUsesContributorTimeForSelection() throws {
     // Synthetic reel candidates with local and paired events competing for the same time budget.
     let origin = Date(timeIntervalSince1970: 0)
