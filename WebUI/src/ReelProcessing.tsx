@@ -14,7 +14,8 @@ const symbols: Record<HUDCue['kind'], typeof Target> = {
 
 export function processingTitle(job: Job) {
   return job.reelProgress ? phaseTitles[job.reelProgress.phase] :
-    job.type === 'mediaImport' ? 'Importing recording' : job.renderReady ? 'Resuming export' : 'Preparing reel';
+    job.type === 'mediaImport' ? 'Importing recording' : job.type === 'coachingReview' ? 'Reviewing gameplay' :
+    job.type === 'coachingExternal' ? 'Generating extended review' : job.renderReady ? 'Resuming export' : 'Preparing reel';
 }
 
 function markerGroups({range, markers}: ReelProcessingProgress) {

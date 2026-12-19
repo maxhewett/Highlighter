@@ -37,8 +37,8 @@ export function ActivityView({jobs, recordings, refresh, canManage}: {
     const recording = recordings.find(item => item.id === job.recordingID);
     const title = job.reelTitle ?? (job.type === 'dailyMontage'
       ? job.montageRequest?.title || `Daily reel · ${job.montageRequest?.day ?? ''}`
-      : recording ? recordingTitle(recording) : 'Recording');
-    const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' :
+      : job.type === 'coachingExternal' ? 'Approved extended review' : recording ? recordingTitle(recording) : 'Recording');
+    const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' : job.type === 'coachingReview' ? 'Coaching review' : job.type === 'coachingExternal' ? 'Extended coaching' :
       job.analysisSourceID ? 'Re-edit' : 'Highlight reel';
     const active = job.state === 'queued' || job.state === 'running';
     const Icon = job.state === 'running' ? LoaderCircle : job.state === 'completed' ? Check : Clock3;
@@ -54,7 +54,7 @@ export function ActivityView({jobs, recordings, refresh, canManage}: {
       {!active && job.type === 'highlightReel' && recording?.highlightProcessingSkipped &&
         (job.state === 'failed' || job.state === 'cancelled') ?
         <a className="text-button" href="#settings?section=highlights">Processing skipped</a>
-      : (active || job.state === 'failed' || job.state === 'cancelled') &&
+      : (active || (job.type !== 'coachingExternal' && (job.state === 'failed' || job.state === 'cancelled'))) &&
         <button className="secondary-button" disabled={busy !== ''} onClick={() => void change(job, active ? 'cancel' : 'retry')}>
           {active ? 'Cancel' : job.renderReady ? 'Retry save' : 'Retry'}
         </button>}

@@ -4,6 +4,16 @@ import Foundation
 import QuartzCore
 import SharedModels
 
+public struct CoachingPreviewCard: Sendable {
+    public let engine: String
+    public let player: String
+    public let range: ScanRange
+    public let assessment: CoachingSampleAssessment
+    public init(engine: String, player: String, range: ScanRange, assessment: CoachingSampleAssessment) {
+        self.engine = engine; self.player = player; self.range = range; self.assessment = assessment
+    }
+}
+
 public struct MontageInput: Sendable {
     public let source: URL
     public let range: ScanRange
@@ -180,9 +190,18 @@ public enum MontageExporter {
                                 frameRate: frameRate, progress: progress)
     }
 
+    /// Identical Replay Desk treatment for each model, with the original gameplay and audio at source speed.
+    public static func renderCoachingPreview(source: URL, card: CoachingPreviewCard, destination: URL,
+                                            theme: ReelTheme) async throws -> ReelArtifact {
+        try await render(inputs: [MontageInput(source: source, range: card.range)], transition: .cut,
+            transitionSeconds: 0, title: nil, destination: destination, theme: theme,
+            presentation: .framed, frameStyle: .replayDesk, frameRate: 60, coaching: card, progress: nil)
+    }
+
     private static func render(inputs: [MontageInput], transition: MontageTransition, transitionSeconds: Double,
                                title: String?, openingIdentity: ReelIdentity? = nil, openingDate: String? = nil, destination: URL,
                                theme: ReelTheme, presentation: ReelPresentation, frameStyle: ReelFrameStyle?, frameRate: CMTimeScale,
+                               coaching: CoachingPreviewCard? = nil,
                                progress: (@Sendable (Double) async -> Void)?) async throws -> ReelArtifact {
         guard !inputs.isEmpty else { throw PlatformError.invalid("A daily reel requires at least one source clip.") }
         var sources: [URL: Source] = [:]
@@ -277,7 +296,7 @@ public enum MontageExporter {
                                                      openingDate: openingDate, teaser: teaser, pieces: pieces,
                                                      boundaries: boundaries, transition: transition,
                                                      theme: theme, glyph: glyph, size: canvas, duration: duration, endFade: endFade,
-                                                     framed: presentation == .framed, style: style)
+                                                     framed: presentation == .framed, style: style, coaching: coaching)
         }
 
         let preset = isHD ? AVAssetExportPreset1920x1080 : AVAssetExportPreset1280x720
@@ -496,7 +515,8 @@ public enum MontageExporter {
     private static func overlay(title: String?, openingIdentity: ReelIdentity?, openingDate: String?, teaser: OpeningShot?, pieces: [Piece],
                                 boundaries: [CMTimeRange], transition: MontageTransition,
                                 theme: ReelTheme, glyph: CGImage?, size: CGSize,
-                                duration: Double, endFade: Double, framed: Bool, style: ReelFrameStyle?) -> AVVideoCompositionCoreAnimationTool {
+                                duration: Double, endFade: Double, framed: Bool, style: ReelFrameStyle?,
+                                coaching: CoachingPreviewCard? = nil) -> AVVideoCompositionCoreAnimationTool {
         let (parent, video) = ReelGraphics.animationLayers(canvas: size)
         let type = ReelGraphics.Typography(theme)
         let transitions: CALayer
@@ -677,6 +697,7 @@ public enum MontageExporter {
             }
         }
         if !framed, let glyph { ReelGraphics.addCornerMark(glyph, to: parent, canvas: size) }
+        if let coaching { ReelGraphics.addCoachingPreview(coaching, to: parent, canvas: size, type: type) }
         ReelGraphics.addReelFinish(to: parent, ending: duration, fade: endFade)
         return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: parent)
     }

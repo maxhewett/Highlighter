@@ -115,6 +115,8 @@ public struct RecordingRecheckDay: Codable, Sendable {
     public let day: String
     public let timeZone: String
 
+    public init(day: String, timeZone: String) { self.day = day; self.timeZone = timeZone }
+
     public func window() throws -> DateInterval {
         guard let zone = TimeZone(identifier: timeZone) else { throw PlatformError.invalid("Choose a valid time zone.") }
         var calendar = Calendar(identifier: .gregorian)
@@ -295,5 +297,77 @@ public struct ChildMontageMedia: Codable, Sendable, Equatable {
         self.sha256 = sha256
         self.presentation = presentation
         self.graphicsVersion = graphicsVersion
+    }
+}
+
+/// Versioned task commands used by the existing paired SwiftBot and instance transports.
+public enum InstanceTaskAction: String, Codable, Sendable {
+    case status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline
+    public var requiresWrite: Bool { [.scan, .coach, .sample, .reel, .post, .estimate, .approve, .decline].contains(self) }
+}
+
+public struct InstanceTaskSelection: Codable, Sendable {
+    public let targetID: UUID?
+    public let recordingIDs: [UUID]?
+    public let day: String?
+    public let throughDay: String?
+    public let timeZone: String?
+    public let cadence: ReelCadence?
+    public let jobID: UUID?
+    public let deliveryID: String?
+    public let confirm: Bool?
+    public let reviewIDs: [UUID]?
+    public let quoteID: UUID?
+    public let model: String?
+    public let range: ScanRange?
+    public let visual: Bool?
+}
+
+public struct InstanceTaskCommand: Codable, Sendable {
+    public let action: InstanceTaskAction
+    public let selection: InstanceTaskSelection?
+    public init(action: InstanceTaskAction, selection: InstanceTaskSelection? = nil) {
+        self.action = action; self.selection = selection
+    }
+}
+
+public struct InstanceTaskTarget: Codable, Sendable {
+    public let id: UUID?
+    public let name: String
+    public init(id: UUID?, name: String) { self.id = id; self.name = name }
+}
+
+public struct InstanceTaskRecording: Codable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let recordedAt: Date
+    public let player: String
+    public init(_ recording: Recording) { id = recording.id; title = recording.displayTitle; recordedAt = recording.recordedAt; player = recording.player }
+}
+
+public struct InstanceTaskJob: Codable, Sendable {
+    public let id: UUID
+    public let type: JobType
+    public let state: JobState
+    public let progress: Double
+    public let error: String?
+    public init(_ job: PersistentJob) { id = job.id; type = job.type; state = job.state; progress = job.progress; error = job.error.map { String($0.prefix(300)) } }
+}
+
+public struct InstanceTaskResult: Codable, Sendable {
+    public let message: String
+    public let targets: [InstanceTaskTarget]?
+    public let recordings: [InstanceTaskRecording]?
+    public let jobs: [InstanceTaskJob]?
+    public let reviewSummary: String?
+    public let deliveryID: String?
+    public let deliveryState: String?
+    public let estimate: CoachingExternalEstimate?
+    public init(message: String, targets: [InstanceTaskTarget]? = nil, recordings: [InstanceTaskRecording]? = nil,
+                jobs: [InstanceTaskJob]? = nil, reviewSummary: String? = nil, deliveryID: String? = nil, deliveryState: String? = nil,
+                estimate: CoachingExternalEstimate? = nil) {
+        self.message = message; self.targets = targets; self.recordings = recordings; self.jobs = jobs
+        self.reviewSummary = reviewSummary; self.deliveryID = deliveryID; self.deliveryState = deliveryState
+        self.estimate = estimate
     }
 }

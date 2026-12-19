@@ -1242,3 +1242,74 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     #expect(try await reopened.montage(job.id)?.artifact == artifact)
     #expect(try await reopened.montage(job.id)?.plan.clips[0].playerCard?.rank?.score == 20_000)
 }
+
+@Test func coachingUsesCorroboratedDeathLeadInsAndExplicitlyExcludesOtherSpectatorCombat() throws {
+    func cue(_ kind: HUDCueKind, _ time: Double, _ samples: Int, _ perspective: HUDPerspective) -> HUDCue {
+        var cue = HUDCue(kind: kind, timestamp: time, evidence: "synthetic fixture", ocrConfidence: 0.9, perspective: perspective)
+        cue.samples = samples
+        return cue
+    }
+    let cues = [cue(.death, 20, 1, .spectator), cue(.death, 23, 5, .spectator), cue(.death, 25, 9, .spectator),
+        cue(.elimination, 100, 3, .firstPerson), cue(.elimination, 150, 3, .spectator), cue(.death, 180, 1, .unknown)]
+    #expect(CoachingCandidate.deathAnchors(cues) == [20])
+    let candidates = CoachingCandidate.select(cues: cues, duration: 240)
+    let death = try #require(candidates.first { $0.kind == .death })
+    #expect(death.time == 20 && death.frameTimes.allSatisfy { $0 < 20 })
+    #expect(death.evidence.contains { $0.contains("spectator") })
+    #expect(candidates.contains { $0.kind == .positive && $0.time == 100 })
+    #expect(!candidates.contains { $0.kind == .positive && $0.time == 150 })
+    #expect(candidates.count <= 8)
+}
+
+@Test func coachingReviewsAndOneTimeExternalApprovalPersistWithoutAutomaticUsageRetry() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = root.appendingPathComponent("coach.sqlite").path
+    let store = try LibraryStore(path: database)
+    var source = recording(root)
+    try await store.insert(source)
+    let imported = try #require(await store.claimNext())
+    source.state = .ready
+    source.metadata = MediaMetadata(duration: 90, width: 1280, height: 720, frameRate: 30, codec: "avc1")
+    try await store.finishImport(source, jobID: imported.id, automaticHighlights: false)
+    await #expect(throws: PlatformError.self) { _ = try await store.enqueueCoaching(recordingID: source.id) }
+    let scanJob = try await store.enqueueReel(recordingID: source.id, range: nil)
+    _ = try #require(await store.claimNext())
+    let analysis = ReelReport(jobID: scanJob.id, recordingID: source.id, sourceFingerprint: source.fingerprint,
+        detector: "synthetic-test", detectorVersion: 1, range: .init(start: 0, end: 90), decodedFrames: 40,
+        sampledFrames: 10, scanSeconds: 1, cues: [], segments: [], artifact: nil)
+    try await store.completeReel(analysis)
+    let job = try await store.enqueueCoaching(recordingID: source.id)
+    #expect(try await store.enqueueCoaching(recordingID: source.id).id == job.id)
+    _ = try #require(await store.claimNext())
+    let review = CoachingReview(jobID: job.id, recording: source, analysis: analysis, chapters: [],
+        summary: "Synthetic review", strengths: [], priorities: [], practice: [], previousReviews: 0)
+    try await store.completeCoaching(review)
+    let range = ScanRange(start: 6, end: 18)
+    let sampleJob = try await store.enqueueCoachingSample(recordingID: source.id, range: range, frameTimes: [7, 10, 12])
+    _ = try #require(await store.claimNext())
+    let sampleReview = CoachingReview(jobID: sampleJob.id, recording: source, analysis: analysis, chapters: [],
+        summary: "Synthetic clip review", strengths: [], priorities: [], practice: [], previousReviews: 0, sampleRange: range)
+    let sample = CoachingVisualSample(recordingID: source.id, sourceFingerprint: source.fingerprint, range: range,
+        instructions: "Synthetic comparison instructions", prompt: "Synthetic comparison prompt",
+        frames: [7.0, 10.0, 12.0].map { CoachingSampleFrame(time: $0, jpeg: Data([1, 2, 3])) })
+    try await store.completeCoaching(sampleReview, sample: sample)
+    let visual = try await store.estimateExternalCoaching(reviewIDs: [sampleJob.id], model: "fixture-model", cliAvailable: true, visual: true)
+    #expect(visual.visualFrameCount == 3 && visual.sampleRange == range)
+    #expect(visual.estimatedInputTokens >= CoachingExternalPlan.initialCLIOverhead + 3 * 612)
+    try await store.declineExternalCoaching(visual.quoteID)
+    let quote = try await store.estimateExternalCoaching(reviewIDs: [job.id], model: nil, cliAvailable: false)
+    #expect(quote.estimatedInputTokens > 0 && quote.usagePercent == nil && !quote.cliAvailable)
+    #expect(try await store.jobs().filter { $0.type == .coachingExternal }.isEmpty)
+    try await store.declineExternalCoaching(quote.quoteID)
+    await #expect(throws: PlatformError.self) { _ = try await store.approveExternalCoaching(quote.quoteID) }
+    let approved = try await store.estimateExternalCoaching(reviewIDs: [job.id], model: "available-model-fixture", cliAvailable: true)
+    let external = try await store.approveExternalCoaching(approved.quoteID)
+    #expect(try await store.approveExternalCoaching(approved.quoteID).id == external.id)
+    _ = try #require(await store.claimNext())
+    let restarted = try LibraryStore(path: database)
+    try await restarted.recover()
+    #expect(try await restarted.job(external.id)?.state == .failed)
+    await #expect(throws: PlatformError.self) { try await restarted.retry(external.id) }
+    #expect(try await restarted.coachingReviews().contains { $0.jobID == job.id })
+}

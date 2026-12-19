@@ -44,6 +44,10 @@ extension RankedPlayerSnapshot: @retroactive Content {}
 extension RankedPlayerLookup: @retroactive Content {}
 extension ArenyzeSettingsStatus: @retroactive Content {}
 extension FinalsPlayerKeysStatus: @retroactive Content {}
+extension CoachingStatus: @retroactive Content {}
+extension CoachingExternalEstimate: @retroactive Content {}
+extension InstanceTaskCommand: @retroactive Content {}
+extension InstanceTaskResult: @retroactive Content {}
 extension FinalsRoster: @retroactive Content {}
 extension FinalsContextSettings: @retroactive Content {}
 extension PlayScopeSettings: @retroactive Content {}
@@ -89,16 +93,19 @@ private struct InstanceShareKey: Content { let key: String }
 private struct ArenyzeKeyUpdate: Content { let apiKey: String }
 private struct FinalsPlayerKeyUpdate: Content { let embarkID: String; let apiKey: String }
 private struct FinalsPlayerKeyRemoval: Content { let embarkID: String }
+private struct CoachingQueueRequest: Content { let recordingIDs: [UUID]; let regenerate: Bool? }
+private struct CoachingEstimateRequest: Content { let reviewIDs: [UUID]; let model: String?; let visual: Bool? }
+private struct CoachingSampleRequest: Content { let recordingID: UUID; let range: ScanRange; let frameTimes: [Double] }
+private struct CoachingApprovalRequest: Content { let confirm: Bool }
 private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
 private struct PlayerLinkUpdate: Content { let embarkID: String; let discordUserID: String? }
 private struct SwiftBotControlRequest: Content {
-    enum Action: String, Codable { case status, scan, reel }
-    let action: Action
+    let action: InstanceTaskAction
     let guildID: String
     let channelID: String
+    let selection: InstanceTaskSelection?
 }
 private struct SwiftBotControlOptions: Content { let enabled: Bool }
-private struct SwiftBotControlResult: Content { let message: String }
 private struct FinalsAccountStatus: Content { let embarkID: String? }
 private struct RecordingTitleRequest: Content { let title: String }
 private struct DiscordCheckRequest: Content { let webhook: String? }
@@ -466,6 +473,204 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     @Sendable func requireManagementAccess(_ req: Request) throws {
         guard canManage(req) else { throw Abort(.forbidden, reason: "This session has playback access.") }
+    }
+    @Sendable func coachingStatus() async throws -> CoachingStatus {
+        let availability = CoachingPipeline.availability()
+        return try await CoachingStatus(available: availability.available, reason: availability.reason,
+            analyzedRecordings: store.coachingRecordingIDs(), reviews: store.coachingReviews(), externalReviews: store.externalCoachingReviews())
+    }
+    @Sendable func enqueueCoaching(_ input: CoachingQueueRequest) async throws -> [PersistentJob] {
+        let availability = CoachingPipeline.availability()
+        guard availability.available else { throw Abort(.serviceUnavailable, reason: availability.reason ?? "Local coaching is unavailable.") }
+        let ids = Set(input.recordingIDs)
+        guard !ids.isEmpty, ids.count <= 20, ids.isSubset(of: Set(try await store.coachingRecordingIDs())) else {
+            throw Abort(.badRequest, reason: "Select up to 20 fully analyzed THE FINALS recordings.")
+        }
+        var jobs: [PersistentJob] = []
+        for id in input.recordingIDs where !jobs.contains(where: { $0.recordingID == id }) {
+            jobs.append(try await store.enqueueCoaching(recordingID: id, regenerate: input.regenerate == true))
+        }
+        return jobs
+    }
+    @Sendable func enqueueCoachingSample(_ input: CoachingSampleRequest) async throws -> PersistentJob {
+        let availability = CoachingPipeline.availability()
+        guard availability.available else { throw Abort(.serviceUnavailable, reason: availability.reason ?? "Local coaching is unavailable.") }
+        return try await store.enqueueCoachingSample(recordingID: input.recordingID, range: input.range, frameTimes: input.frameTimes)
+    }
+    let coach = api.grouped("coach")
+    coach.get { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await privateJSON(coachingStatus())
+    }
+    coach.post("reviews") { req async throws -> [PersistentJob] in
+        try requireManagementAccess(req)
+        return try await enqueueCoaching(req.content.decode(CoachingQueueRequest.self))
+    }
+    coach.post("samples") { req async throws -> PersistentJob in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(CoachingSampleRequest.self)
+        do { return try await enqueueCoachingSample(input) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    coach.post("estimate") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(CoachingEstimateRequest.self)
+        do { return try await privateJSON(store.estimateExternalCoaching(reviewIDs: input.reviewIDs, model: input.model,
+            cliAvailable: ExternalCoachingPipeline.executable != nil, visual: input.visual == true)) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    coach.post("estimate", ":id", "approve") { req async throws -> PersistentJob in
+        try requireManagementAccess(req)
+        guard try req.content.decode(CoachingApprovalRequest.self).confirm else { throw Abort(.badRequest, reason: "Confirm the estimated external usage first.") }
+        guard ExternalCoachingPipeline.executable != nil else { throw Abort(.serviceUnavailable, reason: "Install the supported Codex CLI on the task Mac.") }
+        do { return try await store.approveExternalCoaching(id(req)) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
+    coach.delete("estimate", ":id") { req async throws -> HTTPStatus in
+        try requireManagementAccess(req)
+        try await store.declineExternalCoaching(id(req))
+        return .noContent
+    }
+    coach.get("previews", ":id", "video") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let jobID = try id(req)
+        guard let job = try await store.job(jobID), job.state == .completed,
+              job.type == .coachingReview || job.type == .coachingExternal else { throw Abort(.notFound) }
+        let root = storage.appendingPathComponent("coaching-previews")
+        let file = root.appendingPathComponent(jobID.uuidString + ".mp4")
+        guard MediaPaths.contained(file.path, root: root.path), (try? MediaPaths.signature(file)) != nil else {
+            throw Abort(.notFound, reason: "This review has no rendered clip preview.")
+        }
+        let response = try await req.fileio.asyncStreamFile(at: file.path)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        return response
+    }
+    @Sendable func taskRecordings(_ selection: InstanceTaskSelection?) async throws -> [Recording] {
+        let ids = Set(try await store.coachingRecordingIDs())
+        let zone = selection?.timeZone ?? TimeZone.current.identifier
+        var window: DateInterval?
+        if let day = selection?.day {
+            let start = try RecordingRecheckDay(day: day, timeZone: zone).window().start
+            let end = try RecordingRecheckDay(day: selection?.throughDay ?? day, timeZone: zone).window().end
+            guard end > start, end.timeIntervalSince(start) <= 32 * 86_400 else {
+                throw PlatformError.invalid("Choose an inclusive date range of up to 31 days.")
+            }
+            window = DateInterval(start: start, end: end)
+        }
+        return try await store.recordings().filter { recording in
+            ids.contains(recording.id) && (window.map { recording.recordedAt >= $0.start && recording.recordedAt < $0.end } ?? true)
+        }
+    }
+    @Sendable func localTask(_ command: InstanceTaskCommand, child: Bool = false,
+                             authorize: @Sendable () async throws -> Void = {}) async throws -> InstanceTaskResult {
+        let selection = command.selection
+        switch command.action {
+        case .targets:
+            let status = try await instances.status()
+            let local = InstanceTaskTarget(id: nil, name: status.role == .parent ? "Parent" : "This server")
+            let children = child || status.role != .parent ? [] : status.children.map { InstanceTaskTarget(id: $0.id, name: $0.name) }
+            return InstanceTaskResult(message: "Choose a task server.", targets: [local] + children)
+        case .status:
+            let active = try await store.jobs().filter { $0.state == .queued || $0.state == .running }
+            let message = active.isEmpty ? "Highlighter v\(HighlighterVersion.current) is online and idle."
+                                         : "Highlighter v\(HighlighterVersion.current) is online. Active or queued jobs: \(active.count)."
+            return InstanceTaskResult(message: message, jobs: active.prefix(20).map(InstanceTaskJob.init))
+        case .scan:
+            try await authorize()
+            Task { await ingestor.scan() }
+            return InstanceTaskResult(message: "Highlighter is checking its watched folders.")
+        case .recordings:
+            let recordings = try await taskRecordings(selection)
+            return InstanceTaskResult(message: "\(recordings.count) recordings have completed gameplay scans.",
+                recordings: recordings.prefix(20).map(InstanceTaskRecording.init))
+        case .coach:
+            let ids: [UUID]
+            if let selected = selection?.recordingIDs, !selected.isEmpty { ids = selected }
+            else if selection?.day != nil { ids = try await taskRecordings(selection).map(\.id) }
+            else { throw PlatformError.invalid("Choose recordings or a recording date first.") }
+            try await authorize()
+            let jobs = try await enqueueCoaching(CoachingQueueRequest(recordingIDs: ids, regenerate: false))
+            return InstanceTaskResult(message: "\(jobs.count) local coaching reviews requested.", jobs: jobs.map(InstanceTaskJob.init))
+        case .sample:
+            guard let ids = selection?.recordingIDs, ids.count == 1, let recordingID = ids.first,
+                  let range = selection?.range, range.start.isFinite, range.end.isFinite,
+                  range.start >= 0, (2...20).contains(range.duration) else {
+                throw PlatformError.invalid("Choose one recording and a 2–20 second clip range.")
+            }
+            try await authorize()
+            let frameTimes = [0.15, 0.5, 0.85].map { range.start + range.duration * $0 }
+            let job = try await enqueueCoachingSample(CoachingSampleRequest(recordingID: recordingID, range: range, frameTimes: frameTimes))
+            return InstanceTaskResult(message: "Local clip preview queued. Open Coaching on the task server to watch it.", jobs: [InstanceTaskJob(job)])
+        case .reel:
+            guard let discord else { throw Abort(.serviceUnavailable) }
+            let schedule = try await discord.status().schedule
+            let cadence = selection?.cadence ?? .daily
+            let request: DailyMontageRequest
+            if let day = selection?.day {
+                request = .automatic(day: day, throughDay: selection?.throughDay,
+                    timeZone: selection?.timeZone ?? schedule.timeZone, cadence: cadence, includeChildren: !child)
+            } else {
+                guard let period = schedule.latestCompleted(cadence, at: Date()) else {
+                    throw PlatformError.invalid("There isn’t a finished session to build yet.")
+                }
+                request = period.request
+            }
+            let plan = try await DailyMontagePipeline.plan(request, in: store, instances: child ? nil : instances,
+                roster: discord.finalsRoster().lookupIDs)
+            try await authorize()
+            let job = try await store.enqueueMontage(plan)
+            return InstanceTaskResult(message: "Reel queued for \(request.dateLabel).", jobs: [InstanceTaskJob(job)])
+        case .job:
+            guard let id = selection?.jobID, let job = try await store.job(id) else { throw Abort(.notFound, reason: "Job not found.") }
+            let review = job.type == .coachingReview && job.state == .completed ? try await store.coachingReviews().first { $0.jobID == id } : nil
+            let external = job.type == .coachingExternal && job.state == .completed ? try await store.externalCoachingReviews().first { $0.jobID == id } : nil
+            return InstanceTaskResult(message: "\(job.type.rawValue) is \(job.state.rawValue) (\(Int(job.progress * 100))%).",
+                jobs: [InstanceTaskJob(job)], reviewSummary: review.map { String($0.summary.prefix(500)) } ?? external.map { String($0.response.prefix(500)) })
+        case .post:
+            guard !child, let discord else { throw PlatformError.invalid("Post from the parent instance.") }
+            guard selection?.confirm == true else { throw PlatformError.invalid("Confirm the Discord post first.") }
+            guard let id = selection?.jobID, let job = try await store.job(id), job.state == .completed,
+                  job.type == .dailyMontage || job.type == .highlightReel else { throw PlatformError.invalid("Choose a finished reel.") }
+            try await authorize()
+            let delivery = try await discord.queue(reelID: id)
+            return InstanceTaskResult(message: "Discord delivery is \(delivery.state.rawValue).",
+                deliveryID: delivery.id, deliveryState: delivery.state.rawValue)
+        case .delivery:
+            guard !child else { throw PlatformError.invalid("Track Discord delivery from the parent instance.") }
+            let selected: DiscordDelivery?
+            if let id = selection?.deliveryID { selected = try await store.discordDelivery(id) }
+            else if let jobID = selection?.jobID, let discord {
+                selected = try await discord.status().deliveries.first { $0.reelID == jobID }
+            } else { selected = nil }
+            guard let delivery = selected else {
+                throw Abort(.notFound, reason: "Delivery not found.")
+            }
+            return InstanceTaskResult(message: "Discord delivery is \(delivery.state.rawValue). \(delivery.detail ?? "")",
+                deliveryID: delivery.id, deliveryState: delivery.state.rawValue)
+        case .estimate:
+            let ids: [UUID]
+            if let selected = selection?.reviewIDs, !selected.isEmpty { ids = selected }
+            else if selection?.day != nil, selection?.visual != true {
+                let recordings = Set(try await taskRecordings(selection).map(\.id))
+                var seen = Set<UUID>()
+                ids = try await store.coachingReviews().filter { recordings.contains($0.recordingID) && seen.insert($0.recordingID).inserted }.map(\.jobID)
+            } else { throw PlatformError.invalid("Choose completed review IDs or a recording date.") }
+            try await authorize()
+            let estimate = try await store.estimateExternalCoaching(reviewIDs: ids, model: selection?.model,
+                cliAvailable: ExternalCoachingPipeline.executable != nil, visual: selection?.visual == true)
+            return InstanceTaskResult(message: "External review estimate created. Confirm before running.", estimate: estimate)
+        case .approve:
+            guard selection?.confirm == true, let quote = selection?.quoteID else { throw PlatformError.invalid("Confirm a specific estimate first.") }
+            guard ExternalCoachingPipeline.executable != nil else { throw Abort(.serviceUnavailable, reason: "Install the supported Codex CLI on the task Mac.") }
+            try await authorize()
+            let job = try await store.approveExternalCoaching(quote)
+            return InstanceTaskResult(message: "Approved external review queued.", jobs: [InstanceTaskJob(job)])
+        case .decline:
+            guard let quote = selection?.quoteID else { throw PlatformError.invalid("Choose an estimate to decline.") }
+            try await authorize()
+            try await store.declineExternalCoaching(quote)
+            return InstanceTaskResult(message: "External estimate declined.")
+        }
     }
     @Sendable func serverStatus(_ req: Request) async -> ServerStatus {
         let address = await network?.status().urls.first ?? phoneURL
@@ -928,6 +1133,12 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         catch { throw childError(error) }
     }
     let sharedLibrary = share.grouped("library")
+    sharedLibrary.post("task") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        let command = try req.content.decode(InstanceTaskCommand.self)
+        do { return try await privateJSON(localTask(command, child: true)) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+    }
     sharedLibrary.get("games") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
         let roster = (try? await discord?.finalsRoster())?.lookupIDs ?? []
@@ -1353,33 +1564,28 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             let input = try req.content.decode(SwiftBotControlRequest.self)
             let key = req.headers.bearerAuthorization?.token
             do {
-                try await discord.authorizeSwiftBotControl(key: key, guildID: input.guildID,
-                                                           channelID: input.channelID, write: input.action != .status)
-                let message: String
-                switch input.action {
-                case .status:
-                    let active = try await store.jobs().filter { $0.state == .queued || $0.state == .running }.count
-                    message = active == 0 ? "Highlighter v\(HighlighterVersion.current) is online and idle."
-                                          : "Highlighter v\(HighlighterVersion.current) is online. Active or queued jobs: \(active)."
-                case .scan:
-                    Task { await ingestor.scan() }
-                    message = "Highlighter is checking its watched folders."
-                case .reel:
-                    let status = try await discord.status()
-                    guard let period = status.schedule.latestCompletedSession(at: Date()) else {
-                        throw PlatformError.invalid("There isn’t a finished session to build yet.")
-                    }
-                    let plan = try await DailyMontagePipeline.plan(period.request, in: store, instances: instances,
-                                                                   roster: discord.finalsRoster().lookupIDs)
-                    try await discord.authorizeSwiftBotControl(key: key, guildID: input.guildID, channelID: input.channelID, write: true)
-                    let job = try await store.enqueueMontage(plan)
-                    message = "Reel queued for \(period.day). Follow \(job.id.uuidString.prefix(8)) in Highlighter Activity."
+                let authorize: @Sendable () async throws -> Void = {
+                    try await discord.authorizeSwiftBotControl(key: key, guildID: input.guildID,
+                        channelID: input.channelID, write: input.action.requiresWrite)
                 }
-                return try privateJSON(SwiftBotControlResult(message: message))
+                try await authorize()
+                let command = InstanceTaskCommand(action: input.action, selection: input.selection)
+                let result: InstanceTaskResult
+                if let target = input.selection?.targetID, input.action != .targets {
+                    guard input.action != .post, input.action != .delivery else {
+                        throw PlatformError.invalid("Post and track Discord delivery from the parent instance.")
+                    }
+                    result = try await instances.childTask(target, command: command)
+                } else {
+                    result = try await localTask(command, authorize: authorize)
+                }
+                return try privateJSON(result)
             } catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
                 throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
             } catch PlatformError.invalid(let reason) {
                 throw Abort(.conflict, reason: reason)
+            } catch let error as InstanceHub.ConnectionIssue {
+                throw Abort(.badGateway, reason: error.localizedDescription)
             }
         }
         bridge.get("replies") { req async throws -> Response in

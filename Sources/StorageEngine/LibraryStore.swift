@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 19, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 22, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -200,6 +200,31 @@ public actor LibraryStore {
                 BEGIN IMMEDIATE;
                 CREATE TABLE swiftbot_inbox(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, json BLOB NOT NULL);
                 PRAGMA user_version=19;
+                COMMIT;
+                """)
+            }
+            if version < 20 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE coaching_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
+                PRAGMA user_version=20;
+                COMMIT;
+                """)
+            }
+            if version < 21 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE coaching_external(id TEXT PRIMARY KEY, expires REAL NOT NULL, plan BLOB NOT NULL,
+                    job_id TEXT UNIQUE REFERENCES jobs(id), report BLOB);
+                PRAGMA user_version=21;
+                COMMIT;
+                """)
+            }
+            if version < 22 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE coaching_samples(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
+                PRAGMA user_version=22;
                 COMMIT;
                 """)
             }
@@ -719,6 +744,171 @@ public actor LibraryStore {
 
     public func recordingMatchCues(_ recording: Recording) throws -> [HUDCue] {
         try latestRecordingAnalysis(recording)?.cues ?? []
+    }
+
+    public func coachingRecordingIDs() throws -> [UUID] {
+        try recordings().filter { recording in
+            guard recording.state == .ready, recording.game == "the-finals" else { return false }
+            return try latestRecordingAnalysis(recording, fullOnly: true) != nil
+        }.map(\.id)
+    }
+
+    public func enqueueCoaching(recordingID: UUID, regenerate: Bool = false) throws -> PersistentJob {
+        guard let recording = try recording(recordingID), recording.state == .ready,
+              recording.game == "the-finals", let analysis = try latestRecordingAnalysis(recording, fullOnly: true) else {
+            throw PlatformError.invalid("Complete a full gameplay scan before starting a coaching review.")
+        }
+        let existing = try jobs().filter { $0.type == .coachingReview && $0.recordingID == recordingID }
+        if let active = existing.first(where: { $0.state == .queued || $0.state == .running }) { return active }
+        if !regenerate, let completed = existing.first(where: { $0.state == .completed && $0.scanRange == nil && $0.analysisSourceID == analysis.jobID }) {
+            return completed
+        }
+        var job = PersistentJob(recordingID: recordingID, priority: -2, type: .coachingReview)
+        job.analysisSourceID = analysis.jobID
+        try insertJob(job)
+        changeContinuation.yield(())
+        return job
+    }
+
+    public func enqueueCoachingSample(recordingID: UUID, range: ScanRange, frameTimes: [Double]) throws -> PersistentJob {
+        guard let source = try recording(recordingID), source.state == .ready, source.game == "the-finals",
+              let duration = source.metadata?.duration, let analysis = try latestRecordingAnalysis(source, fullOnly: true) else {
+            throw PlatformError.invalid("Complete a full gameplay scan before reviewing a clip.")
+        }
+        let checked = try range.validated(for: duration)
+        guard checked.duration >= 2, checked.duration <= 20, frameTimes.count == 3,
+              Set(frameTimes).count == 3, frameTimes == frameTimes.sorted(),
+              frameTimes.allSatisfy({ $0.isFinite && $0 >= checked.start && $0 < checked.end }) else {
+            throw PlatformError.invalid("Choose a 2–20 second clip with three distinct frame timestamps inside it.")
+        }
+        if let active = try jobs().first(where: { $0.type == .coachingReview && $0.recordingID == recordingID &&
+            ($0.state == .queued || $0.state == .running) }) {
+            guard active.scanRange == checked, active.coachingFrameTimes == frameTimes else {
+                throw PlatformError.invalid("A different review is already running for this recording.")
+            }
+            return active
+        }
+        var job = PersistentJob(recordingID: recordingID, priority: -2, type: .coachingReview, scanRange: checked)
+        job.analysisSourceID = analysis.jobID; job.coachingFrameTimes = frameTimes
+        try insertJob(job); changeContinuation.yield(())
+        return job
+    }
+
+    public func coachingSample(_ reviewID: UUID) throws -> CoachingVisualSample? {
+        try query("SELECT json FROM coaching_samples WHERE job_id=?", [reviewID.uuidString]).first.map {
+            try decoder.decode(CoachingVisualSample.self, from: $0)
+        }
+    }
+
+    public func coachingReviews() throws -> [CoachingReview] {
+        try query("SELECT coaching_reviews.json FROM coaching_reviews JOIN jobs ON jobs.id=coaching_reviews.job_id ORDER BY jobs.rowid DESC LIMIT 100")
+            .map { try decoder.decode(CoachingReview.self, from: $0) }
+    }
+
+    public func estimateExternalCoaching(reviewIDs: [UUID], model: String?, cliAvailable: Bool, visual: Bool = false,
+                                          now: Date = Date()) throws -> CoachingExternalEstimate {
+        let ids = Set(reviewIDs)
+        let selected = try coachingReviews().filter { ids.contains($0.jobID) }
+        guard !selected.isEmpty, selected.count <= 20, selected.count == ids.count else {
+            throw PlatformError.invalid("Select up to 20 completed local coaching reviews.")
+        }
+        let requestedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = requestedModel.flatMap { $0.isEmpty ? nil : $0 }
+        let previous = try externalCoachingReviews().filter { $0.model == normalized }.prefix(5)
+        var overhead = CoachingExternalPlan.initialCLIOverhead
+        for receipt in previous {
+            if let previousPlan = try externalCoachingPlan(receipt.jobID) {
+                overhead = max(overhead, receipt.inputTokens - previousPlan.estimatedPayloadTokens + 1_000)
+            }
+        }
+        let plan: CoachingExternalPlan
+        if visual {
+            guard selected.count == 1, let review = selected.first, let sample = try coachingSample(review.jobID) else {
+                throw PlatformError.invalid("Select one completed clip review with three saved stills.")
+            }
+            plan = try CoachingExternalPlan(review: review, sample: sample, model: model, now: now, overhead: overhead)
+        } else { plan = try CoachingExternalPlan(reviews: selected, model: model, now: now, overhead: overhead) }
+        try transaction {
+            try write("DELETE FROM coaching_external WHERE job_id IS NULL AND expires<?", [String(now.timeIntervalSince1970)])
+            try write("INSERT INTO coaching_external(id,expires,plan) VALUES(?,?,?)",
+                      [plan.id.uuidString, String(plan.expiresAt.timeIntervalSince1970), try json(plan)])
+        }
+        return CoachingExternalEstimate(plan: plan, cliAvailable: cliAvailable)
+    }
+
+    public func approveExternalCoaching(_ id: UUID, now: Date = Date()) throws -> PersistentJob {
+        if let existing = try query("SELECT jobs.json FROM coaching_external JOIN jobs ON jobs.id=coaching_external.job_id WHERE coaching_external.id=?",
+                                    [id.uuidString]).first { return try decoder.decode(PersistentJob.self, from: existing) }
+        guard let data = try query("SELECT plan FROM coaching_external WHERE id=? AND job_id IS NULL AND expires>=?",
+                                   [id.uuidString, String(now.timeIntervalSince1970)]).first else {
+            throw PlatformError.invalid("This estimate expired or was declined. Create a new estimate.")
+        }
+        let plan = try decoder.decode(CoachingExternalPlan.self, from: data)
+        let job = PersistentJob(recordingID: nil, priority: -2, type: .coachingExternal)
+        try transaction {
+            try insertJob(job)
+            try write("UPDATE coaching_external SET job_id=? WHERE id=?", [job.id.uuidString, plan.id.uuidString])
+        }
+        return job
+    }
+
+    public func declineExternalCoaching(_ id: UUID) throws {
+        try write("DELETE FROM coaching_external WHERE id=? AND job_id IS NULL", [id.uuidString])
+    }
+
+    public func externalCoachingPlan(_ jobID: UUID) throws -> CoachingExternalPlan? {
+        try query("SELECT plan FROM coaching_external WHERE job_id=?", [jobID.uuidString]).first.map {
+            try decoder.decode(CoachingExternalPlan.self, from: $0)
+        }
+    }
+
+    public func externalCoachingReviews() throws -> [CoachingExternalReview] {
+        try query("SELECT report FROM coaching_external WHERE report IS NOT NULL ORDER BY rowid DESC LIMIT 30")
+            .map { try decoder.decode(CoachingExternalReview.self, from: $0) }
+    }
+
+    public func checkpointExternalCoaching(_ review: CoachingExternalReview) throws {
+        guard let job = try job(review.jobID), job.type == .coachingExternal, job.state == .running,
+              let plan = try externalCoachingPlan(job.id), plan.reviewIDs == review.reviewIDs else {
+            throw PlatformError.invalid("External coaching job is no longer running.")
+        }
+        try write("UPDATE coaching_external SET report=? WHERE job_id=?", [try json(review), job.id.uuidString])
+        changeContinuation.yield(())
+    }
+
+    public func completeExternalCoaching(_ review: CoachingExternalReview) throws {
+        try Task.checkCancellation()
+        guard var job = try job(review.jobID), job.type == .coachingExternal, job.state == .running,
+              let plan = try externalCoachingPlan(job.id), plan.reviewIDs == review.reviewIDs else {
+            throw PlatformError.invalid("External coaching job is no longer running.")
+        }
+        job.state = .completed; job.progress = 1; job.completedAt = Date()
+        try transaction {
+            try write("UPDATE coaching_external SET report=? WHERE job_id=?", [try json(review), job.id.uuidString])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+    }
+
+    public func completeCoaching(_ review: CoachingReview, sample: CoachingVisualSample? = nil) throws {
+        try Task.checkCancellation()
+        guard var job = try job(review.jobID), job.type == .coachingReview, job.state == .running,
+              job.recordingID == review.recordingID, job.analysisSourceID == review.analysisID else {
+            throw PlatformError.invalid("Coaching job is no longer running.")
+        }
+        if let sample {
+            guard job.scanRange == sample.range, review.sampleRange == sample.range,
+                  job.recordingID == sample.recordingID, sample.frames.count == 3 else {
+                throw PlatformError.invalid("The saved clip evidence does not match the queued review.")
+            }
+        }
+        job.state = .completed; job.progress = 1; job.completedAt = Date()
+        try transaction {
+            try write("INSERT INTO coaching_reviews(job_id,json) VALUES(?,?)", [review.jobID.uuidString, try json(review)])
+            if let sample {
+                try write("INSERT INTO coaching_samples(job_id,json) VALUES(?,?)", [review.jobID.uuidString, try json(sample)])
+            }
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
     }
 
     public func visibleReel(_ jobID: UUID) throws -> ReelReport? {
@@ -1318,11 +1508,18 @@ public actor LibraryStore {
         return job
     }
     public func recover() throws {
-        for var job in try jobs() where job.state == .running { job.state = .queued; job.progress = 0; job.startedAt = nil; try save(job) }
+        for var job in try jobs() where job.state == .running {
+            if job.type == .coachingExternal {
+                job.state = .failed; job.completedAt = Date()
+                job.error = "External coaching was interrupted. Request a new estimate before spending usage again."
+            } else { job.state = .queued; job.progress = 0; job.startedAt = nil }
+            try save(job)
+        }
         for var recording in try recordings() where recording.state == .processing { recording.state = .queued; try save(recording) }
     }
     public func retry(_ id: UUID) throws {
         guard var job = try job(id), [.failed, .cancelled].contains(job.state) else { throw PlatformError.invalid("Only failed or cancelled jobs can be retried") }
+        guard job.type != .coachingExternal else { throw PlatformError.invalid("Request a new estimate before retrying external coaching.") }
         if job.type == .highlightReel, let recordingID = job.recordingID {
             guard try recording(recordingID)?.highlightProcessingSkipped != true else {
                 throw PlatformError.invalid("Resume highlight processing for this recording before retrying.")
@@ -1330,6 +1527,11 @@ public actor LibraryStore {
             guard try activeReel(for: recordingID) == nil else {
                 throw PlatformError.invalid("A highlight job is already queued for this recording.")
             }
+        }
+        if job.type == .coachingReview, let recordingID = job.recordingID {
+            guard try !jobs().contains(where: {
+                $0.type == .coachingReview && $0.recordingID == recordingID && ($0.state == .queued || $0.state == .running)
+            }) else { throw PlatformError.invalid("A coaching review is already queued for this recording.") }
         }
         job.state = .queued; job.progress = 0; job.error = nil; job.completedAt = nil; job.startedAt = nil; job.retryCount += 1
         try transaction {

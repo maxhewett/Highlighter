@@ -1,10 +1,11 @@
 import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, CalendarDays, Clock3, Ellipsis, Film, FolderOpen, History, House, LoaderCircle, Palette, RefreshCw, ScanLine, Scissors, Send, Settings, SunMoon } from 'lucide-react';
+import { Activity, BrainCircuit, CalendarDays, Clock3, Ellipsis, Film, FolderOpen, History, House, LoaderCircle, Palette, RefreshCw, ScanLine, Scissors, Send, Settings, SunMoon } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { featuredReels, request } from './api';
 import type { Job, Library, Recording, ServerStatus } from './api';
 import { Highlights } from './Highlights';
+import { Coach } from './Coach';
 import { DailyReels } from './DailyReels';
 import { Publishing } from './Publishing';
 import { WatchFolders } from './WatchFolders';
@@ -27,6 +28,7 @@ const primary = [
   {id: 'library', label: 'Library', icon: Film},
   {id: 'highlights', label: 'Highlights', icon: Scissors},
   {id: 'daily-reels', label: 'Reels', icon: CalendarDays},
+  {id: 'coach', label: 'Coach', icon: BrainCircuit},
 ] as const;
 const secondary = [
   {id: 'time-machine', label: 'Time Machine', icon: History},
@@ -211,6 +213,7 @@ function App() {
           {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} canManage={canManage} canEdit={canBuildReels}
             includeChildSources={status?.instanceRole === 'parent'} sourceDate={params.get('sourceDate') ?? undefined}
             linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
+          {page.id === 'coach' && <Coach recordings={library.recordings} jobs={library.jobs} canManage={canManage} refresh={refresh}/>}
           {page.id === 'activity' && <>
             {canManage && <nav className="activity-tabs" aria-label="Activity views">
               <a className="secondary-button" href="#activity" aria-current={!params.get('view') ? 'page' : undefined}>Jobs</a>

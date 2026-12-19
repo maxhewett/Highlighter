@@ -11,6 +11,16 @@ import MediaIngestion
 import JobEngine
 @testable import MediaEngine
 
+@Test func codexCoachingUsageUsesTheCompletedTurnReceipt() throws {
+    let synthetic = """
+    {"type":"thread.started","thread_id":"fixture"}
+    {"type":"turn.completed","usage":{"input_tokens":3210,"cached_input_tokens":512,"output_tokens":487}}
+    """
+    let usage = try #require(ExternalCoachingPipeline.usage(in: synthetic))
+    #expect(usage.input == 3210 && usage.output == 487 && usage.cached == 512)
+    #expect(ExternalCoachingPipeline.usage(in: #"{"type":"turn.failed"}"#) == nil)
+}
+
 @Test func deletingHighlightsCanReprocessOrPersistentlySkipTheRecording() async throws {
     let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
     let captures = root.appendingPathComponent("captures")
@@ -1041,6 +1051,11 @@ import JobEngine
         try await app.testing().test(.GET, "/api/v1/troubleshooting", headers: host, afterResponse: {
             #expect($0.status == .forbidden)
         })
+        try await app.testing().test(.GET, "/api/v1/coach", headers: host, afterResponse: {
+            #expect($0.status == .forbidden)
+        })
+        try await app.testing().test(.POST, "/api/v1/coach/estimate", headers: localWrite,
+            body: ByteBuffer(string: #"{"reviewIDs":[]}"#), afterResponse: { #expect($0.status == .forbidden) })
         try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: localWrite,
                                      body: ByteBuffer(string: #"{"role":"parent"}"#), afterResponse: {
             #expect($0.status == .forbidden)
@@ -1112,6 +1127,11 @@ import JobEngine
             #expect(monitor.scanIntervalSeconds == 60 && !monitor.automaticHighlights)
         })
         try await app.testing().test(.GET, "/api/v1/publishing/discord", headers: headers, afterResponse: { #expect($0.status == .ok) })
+        try await app.testing().test(.GET, "/api/v1/coach", headers: headers, afterResponse: {
+            #expect($0.status == .ok)
+            let status = try $0.content.decode(CoachingStatus.self)
+            #expect(status.reviews.isEmpty && status.analyzedRecordings.isEmpty)
+        })
         let reactionCheck = "/api/v1/publishing/discord/deliveries/unknown/reactions"
         try await app.testing().test(.POST, reactionCheck, headers: headers, afterResponse: { #expect($0.status == .notFound) })
         try await app.testing().test(.GET, "/api/v1/publishing/discord/swiftbot", headers: headers,
@@ -1237,6 +1257,17 @@ import JobEngine
         crossOrigin.add(name: .origin, value: "https://example.invalid")
         try await app.testing().test(.POST, scan, headers: crossOrigin, afterResponse: { #expect($0.status == .forbidden) })
         try await app.testing().test(.POST, scan, headers: peer, afterResponse: { #expect($0.status == .accepted) })
+        let task = "/api/v1/instance-share/library/task"
+        var taskHeaders = peer
+        taskHeaders.add(name: .contentType, value: "application/json")
+        let taskBody = ByteBuffer(string: #"{"action":"status"}"#)
+        try await app.testing().test(.POST, task, headers: ["Host": host], body: taskBody,
+            afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.POST, task, headers: taskHeaders, body: taskBody, afterResponse: {
+            #expect($0.status == .ok)
+            let status = try $0.content.decode(InstanceTaskResult.self)
+            #expect(status.message.contains("online"))
+        })
         try await app.testing().test(.PUT, "/api/v1/settings/instances", headers: peer, afterResponse: {
             #expect($0.status == .forbidden)
         })
@@ -1561,6 +1592,9 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
         let port = try #require(app.http.server.shared.localAddress?.port)
         let address = try #require(URL(string: "http://127.0.0.1:\(port)"))
         _ = try await parentHub.saveChild(name: "Bob’s Mac", address: address, key: key)
+        let childID = try #require(try await parentHub.status().children.first?.id)
+        let childStatus = try await parentHub.childTask(childID, command: .init(action: .status))
+        #expect(childStatus.message.contains("online"))
         let shared = try #require(await parentHub.childLibraries().first?.page?.recordings.first)
         #expect(shared.id == remote.id && shared.highlightOutcome == .exported)
         let payload = String(decoding: try JSONCoding.encoder().encode(shared), as: UTF8.self)
@@ -1997,6 +2031,11 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
         try await app.testing().test(.POST, control, headers: relayHeaders, body: command("status"), afterResponse: {
             #expect($0.status == .ok && $0.body.string.contains("is online"))
         })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("targets"), afterResponse: {
+            #expect($0.status == .ok)
+            let task = try $0.content.decode(InstanceTaskResult.self)
+            #expect(task.targets?.first?.id == nil && task.targets?.count == 1)
+        })
         try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan"), afterResponse: {
             #expect($0.status == .conflict)
         })
@@ -2006,6 +2045,17 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
                                      afterResponse: { #expect($0.status == .unauthorized) })
         try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan"), afterResponse: {
             #expect($0.status == .ok && $0.body.string.contains("watched folders"))
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("post"), afterResponse: {
+            #expect($0.status == .conflict)
+            #expect($0.body.string.contains("Confirm"))
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("coach"), afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: command("sample"), afterResponse: {
+            #expect($0.status == .conflict)
+            #expect($0.body.string.contains("clip range"))
         })
         try await app.testing().test(.GET, targets, headers: relayHeaders, afterResponse: {
             let result = try $0.content.decode(SwiftBotReplyTargets.self)

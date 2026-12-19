@@ -99,3 +99,7 @@ For bounded builds, use `python3 Scripts/xcode.py Server test`, `python3 Scripts
 Project maintenance: `python3 Scripts/generate-project.py` regenerates the deterministic native project and shared schemes when adding source targets/files. All project modules are native Xcode framework/tool/app/test targets. No root Package.swift is used. Token source: DesignSystem/tokens.json; generator produces Swift/CSS.
 
 See [architecture](Documentation/Architecture.md), [roadmap](Documentation/Roadmap.md), [API](Documentation/API.md), [deployment and backups](Documentation/Deployment.md), and [verification](Documentation/Verification.md). The font and Sparkle licences ship with the bundled assets. No proprietary game assets are redistributed.
+
+## Coach
+
+Choose **Coach** in the WebUI to queue a local review of one or more recordings with a completed full HUD scan. Visual reviews require macOS 27 and an available Apple Intelligence model. Every chapter links to the original footage, lists observed cues and actual sampled frame times, and includes a coaching suggestion with uncertainty. Download the timestamped Markdown report or review practice priorities in the WebUI. Optional extended text reviews use an explicit, locally calculated Codex CLI estimate and confirmation. Narrated video production is a later step.

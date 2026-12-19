@@ -112,7 +112,7 @@
 }
 @media (max-width: 760px) {
   [data-theme="afterimage"] .primary-nav {
-    grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px;
+    grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px;
     background: var(--colors-rail); border-top: 1px solid #ffffff32; padding-inline: 3px;
   }
   .afterimage-nav-history span, [data-theme="afterimage"] .more-menu a[href="#time-machine"] { display: none; }

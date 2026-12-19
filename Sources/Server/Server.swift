@@ -35,7 +35,7 @@ import ServerCore
             if error == EWOULDBLOCK { throw PlatformError.database("Another Highlighter server is using \(storage.path)") }
             throw PlatformError.database("Cannot lock \(storage.path): \(String(cString: strerror(error)))")
         }
-        for child in ["thumbnails", "reel-posters", "reel-scan-previews", "temporary", "exports", "proxies", "montages", "branding"] { try FileManager.default.createDirectory(at: storage.appendingPathComponent(child), withIntermediateDirectories: true) }
+        for child in ["thumbnails", "reel-posters", "reel-scan-previews", "temporary", "exports", "proxies", "montages", "branding", "coaching-previews"] { try FileManager.default.createDirectory(at: storage.appendingPathComponent(child), withIntermediateDirectories: true) }
         let store = try LibraryStore(path: storage.appendingPathComponent("library.sqlite").path)
         try await store.recover()
         try await store.backfillRecordingModes()
@@ -79,12 +79,18 @@ import ServerCore
         localOrigin.port = c.port
         let montages = DailyMontagePipeline(store: store, outputs: outputs, theme: theme, instances: instances,
                                             discord: discord, localOrigin: localOrigin.url, validateSource: validateSource)
+        let coachingPreviews = storage.appendingPathComponent("coaching-previews")
+        let coaching = CoachingPipeline(store: store, validateSource: validateSource,
+            roster: { try await discord.finalsRoster().lookupIDs }, previewRoot: coachingPreviews, theme: theme)
+        let externalCoaching = ExternalCoachingPipeline(store: store, previewRoot: coachingPreviews, theme: theme, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
             do {
                 switch job.type {
                 case .mediaImport: try await importer.process(job)
                 case .highlightReel: try await highlights.process(job)
                 case .dailyMontage: try await montages.process(job)
+                case .coachingReview: try await coaching.process(job)
+                case .coachingExternal: try await externalCoaching.process(job)
                 }
             } catch is CancellationError {
                 throw CancellationError()

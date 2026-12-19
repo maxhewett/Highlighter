@@ -2045,6 +2045,69 @@ enum ReelGraphics {
         return (parent, video)
     }
 
+    /// The comparison keeps the gameplay unobstructed and uses the Replay Desk rail and lower third for model output.
+    static func addCoachingPreview(_ card: CoachingPreviewCard, to parent: CALayer, canvas: CGSize, type: Typography) {
+        let unit = canvas.width / 1920
+        let yellow = CGColor(red: 1, green: 0.84, blue: 0.30, alpha: 1)
+        let panel = CALayer()
+        panel.frame = parent.bounds
+        parent.addSublayer(panel)
+        frameBox(CGRect(x: 35, y: 41, width: 342, height: 887), in: panel, unit: unit,
+                 fill: charcoal.copy(alpha: 0.95))
+        frameBox(CGRect(x: 437, y: 31, width: 1432, height: 147), in: panel, unit: unit,
+                 fill: charcoal.copy(alpha: 0.96))
+        arenaRule(in: panel, x: 45, y: 899, width: 320, unit: unit, tint: yellow)
+        addText("COACH  /  CLIP REVIEW", to: panel, x: 45, y: 866, width: 320, height: 33, size: 23,
+                unit: unit, color: yellow, typeface: type.upright)
+        addText(card.engine.uppercased(), to: panel, x: 45, y: 789, width: 320, height: 70, size: 49,
+                unit: unit, color: arenaInk, typeface: type.italic)
+        addText(card.player.uppercased(), to: panel, x: 45, y: 752, width: 320, height: 30, size: 25,
+                unit: unit, color: arenaMuted, typeface: type.upright)
+        addText("OBSERVATION", to: panel, x: 45, y: 704, width: 320, height: 35, size: 25,
+                unit: unit, color: yellow, typeface: type.upright)
+        coachingParagraph(card.assessment.observation, to: panel, rect: CGRect(x: 45, y: 423, width: 320, height: 275),
+                          unit: unit, size: 32, color: arenaInk)
+        arenaRule(in: panel, x: 45, y: 411, width: 320, unit: unit, tint: arenaMuted.copy(alpha: 0.36) ?? arenaMuted)
+        addText("UNCERTAINTY", to: panel, x: 45, y: 374, width: 320, height: 33, size: 24,
+                unit: unit, color: yellow, typeface: type.upright)
+        coachingParagraph(card.assessment.uncertainty, to: panel, rect: CGRect(x: 45, y: 123, width: 320, height: 244),
+                          unit: unit, size: 28, color: arenaMuted)
+        let timestamp = "\(Int(card.range.start))–\(Int(card.range.end))S  /  3 SOURCE STILLS"
+        addText(timestamp, to: panel, x: 45, y: 61, width: 320, height: 40, size: 22,
+                unit: unit, color: yellow, typeface: type.upright)
+        addText("PRACTICE", to: panel, x: 457, y: 133, width: 240, height: 33, size: 27,
+                unit: unit, color: yellow, typeface: type.upright)
+        coachingParagraph(card.assessment.recommendation, to: panel,
+                          rect: CGRect(x: 457, y: 42, width: 1385, height: 86), unit: unit, size: 32, color: arenaInk)
+    }
+
+    private static func coachingParagraph(_ text: String, to parent: CALayer, rect: CGRect,
+                                          unit: CGFloat, size: CGFloat, color: CGColor) {
+        let frame = CGRect(x: rect.minX * unit, y: rect.minY * unit, width: rect.width * unit, height: rect.height * unit)
+        let width = max(1, Int(ceil(frame.width))), height = max(1, Int(ceil(frame.height)))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        var point = size * unit
+        var setter: CTFramesetter
+        repeat {
+            let font = CTFontCreateWithName("HelveticaNeue" as CFString, point, nil)
+            let value = NSAttributedString(string: text, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
+            ])
+            setter = CTFramesetterCreateWithAttributedString(value)
+            let fitted = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil,
+                CGSize(width: frame.width, height: .greatestFiniteMagnitude), nil)
+            if fitted.height <= frame.height || point <= 18 * unit { break }
+            point -= unit
+        } while true
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: frame.width, height: frame.height), transform: nil)
+        CTFrameDraw(CTFramesetterCreateFrame(setter, CFRange(), path, nil), context)
+        let layer = CALayer()
+        layer.frame = frame; layer.contents = context.makeImage()
+        parent.addSublayer(layer)
+    }
+
     static func addCornerMark(_ glyph: CGImage, to parent: CALayer, canvas: CGSize) {
         let scale = min(canvas.width / 1920, canvas.height / 1080)
         let side = 56 * scale

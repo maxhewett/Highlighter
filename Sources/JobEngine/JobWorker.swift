@@ -30,7 +30,7 @@ public actor JobWorker {
             if !cancelled { job.error = error.localizedDescription }
         }
         if cancelled {
-            job.state = stopping && job.type != .mediaImport ? .queued : .cancelled
+            job.state = stopping && job.type != .mediaImport && job.type != .coachingExternal ? .queued : .cancelled
             job.progress = 0
         } else {
             switch result {

@@ -78,6 +78,13 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | PUT | /api/v1/settings/folder-processing | Save `stabilitySeconds`, `scanIntervalSeconds` (both 1–3,600), and `automaticHighlights` |
 | GET | /api/v1/settings/finals-roster | Saved handles, public links and extracted full Embark IDs, with owner access |
 | PUT | /api/v1/settings/finals-roster | Save `players` and optional `clubURL` for lookups and reel filters, with owner access |
+| GET | /api/v1/coach | Local model availability, full-scan recording IDs and saved coaching reviews. Full access. |
+| POST | /api/v1/coach/reviews | Queue up to 20 analyzed recordings with `recordingIDs` and optional `regenerate`. Full access. |
+| POST | /api/v1/coach/samples | Queue a 2–20 second clip review with `recordingID`, `range` and exactly three `frameTimes` inside the range. Renders an Apple preview. Full access. |
+| POST | /api/v1/coach/estimate | Prepare an offline token estimate for completed local `reviewIDs` and optional Codex `model`. `visual:true` requires one completed clip review and discloses the three saved stills. |
+| GET | /api/v1/coach/previews/:uuid/video | Stream a completed model comparison preview. Full access. |
+| POST | /api/v1/coach/estimate/:uuid/approve | Queue the immutable external review after `{"confirm":true}`. Requires installed CLI. |
+| DELETE | /api/v1/coach/estimate/:uuid | Decline an unapproved estimate. |
 | GET | /api/v1/settings/finals-id | Personal key source and player lookup availability through the configured personal, player or Team keys. All keys are write-only. |
 | PUT | /api/v1/settings/finals-id | Save a finals.id `ftk_` key with owner access |
 | DELETE | /api/v1/settings/finals-id | Remove the saved finals.id key with owner access |
@@ -149,3 +156,8 @@ Daily montage requests can also send `players`, a list of handles or public fina
 `GET /api/v1/settings/player-links` returns pairing status, saved full Embark IDs, profiles shared in the paired channel, and saved links. The optional `automatic` link is verified by the connected finals.id account. `PUT` accepts `{"embarkID":"Player#1234","discordUserID":"…"}`. A request that omits `discordUserID` removes the manual link. Both routes use full management access. Montage `playerCard.discord` may include `displayName`, `username`, and a bounded base64 `avatarPNG` for the profile captured at render time.
 
 `POST /api/v1/swiftbot/control` requires the scoped SwiftBot bearer key on loopback or HTTPS. Send `guildID`, `channelID`, and `action` (status, scan, or reel). It returns a short private `message` or a standard API error. `PUT /api/v1/publishing/discord/swiftbot/controls` accepts `{"enabled":true}` from a management session to allow scan and reel commands. Those commands check folders or queue an export for the latest completed session. The reply review response includes `controlsEnabled` when paired.
+
+
+### Paired task commands
+
+The existing `POST /api/v1/swiftbot/control` retains `action`, `guildID` and `channelID` with its channel-pairing bearer token. Optional `selection` accepts `targetID` (unset for the parent), `recordingIDs`, `day`, `throughDay`, `timeZone`, `cadence`, `jobID`, `deliveryID`, `reviewIDs`, `quoteID`, `model`, `range` (`start` and `end` seconds), `visual` and `confirm`. Actions include `targets`, `recordings`, `coach`, `sample`, `job`, `reel`, `post`, `delivery`, `estimate`, `approve`, `decline`, `status` and `scan`. `coach` and text-only `estimate` accept either explicit IDs or an inclusive recording date range. `sample` accepts one recording ID and a 2–20 second range, with three frames sampled automatically. A visual estimate requires an explicit completed sample review ID and discloses its frame count. `reel` without dates uses the configured completed schedule. `post` and `approve` require `confirm: true`. The response contains `message` and optional `targets`, `recordings`, `jobs`, `reviewSummary`, `estimate`, `deliveryID`, and `deliveryState`. The parent can relay processing commands via `POST /api/v1/instance-share/library/task` using its existing child key. Discord publishing takes place on the parent.

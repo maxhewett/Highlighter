@@ -1,0 +1,80 @@
+.coach-page { display:grid; gap:18px; }
+.coach-hero { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; padding:clamp(20px,4vw,38px); border:1px solid var(--colors-border); background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--colors-yellow) 15%,transparent),transparent 65%),var(--colors-secondary-background); border-radius:var(--radii-medium); }
+.coach-eyebrow { display:flex; align-items:center; gap:7px; color:var(--colors-secondary-text); text-transform:uppercase; letter-spacing:.09em; font-size:11px; font-weight:650; }
+.coach-hero .coach-eyebrow { color:var(--colors-yellow); }
+.coach-hero h2 { font:italic 800 clamp(36px,6vw,70px)/.95 var(--typography-display),sans-serif; text-transform:uppercase; margin:12px 0; }
+.coach-hero p { max-width:580px; margin:0; color:var(--colors-secondary-text); }
+.coach-status { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--colors-border); border-radius:100px; padding:7px 12px; white-space:nowrap; font-size:12px; }
+.coach-status.ready { color:var(--colors-success); }
+.coach-layout { display:grid; grid-template-columns:minmax(240px,320px) minmax(0,1fr); align-items:start; gap:18px; }
+.coach-sidebar,.coach-results { display:grid; gap:16px; min-width:0; }
+.coach-panel { border:1px solid var(--colors-border); border-radius:var(--radii-medium); padding:18px; background:var(--colors-secondary-background); }
+.coach-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.coach-heading h3,.coach-panel h3 { font:800 23px/1.06 var(--typography-display),sans-serif; text-transform:uppercase; margin:0; }
+.coach-heading>span,.coach-muted,.coach-recording small,.coach-history small,.coach-progress small { color:var(--colors-secondary-text); font-size:12px; }
+.coach-panel>p { margin:12px 0; }
+.coach-dates { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.coach-dates label { display:grid; gap:3px; color:var(--colors-secondary-text); min-width:0; font-size:12px; }
+.coach-dates input { color:var(--colors-text); background:var(--colors-surface); border:1px solid var(--colors-border); border-radius:4px; padding:6px; min-width:0; width:100%; }
+.coach-actions { display:flex; justify-content:space-between; margin:8px 0; }
+.coach-recordings { max-height:320px; display:grid; overflow:auto; gap:4px; scrollbar-width:thin; }
+.coach-recording { display:grid; grid-template-columns:16px 64px minmax(0,1fr); align-items:center; gap:8px; padding:6px 4px; cursor:pointer; border-radius:4px; }
+.coach-recording:hover,.coach-history:hover { background:var(--colors-surface); }
+.coach-recording img { width:64px; aspect-ratio:16/9; object-fit:cover; border-radius:3px; background:var(--colors-surface); }
+.coach-recording span,.coach-history span { min-width:0; display:grid; gap:3px; }
+.coach-recording strong,.coach-history strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
+.coach-full { width:100%; justify-content:center; margin:12px 0 6px; }
+.coach-history { text-align:left; display:flex; justify-content:space-between; width:100%; gap:8px; border:0; border-left:3px solid transparent; background:transparent; padding:10px 7px; }
+.coach-history.selected { border-left-color:var(--colors-yellow); background:var(--colors-surface); }
+.coach-progress { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; margin:10px 0; }
+.coach-progress strong { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.coach-progress progress { grid-column:1/-1; width:100%; accent-color:var(--colors-yellow); }
+.coach-sidebar a { display:inline-flex; align-items:center; gap:3px; font-size:12px; }
+.coach-summary .coach-heading { align-items:flex-start; }
+.coach-summary .coach-heading h3 { font-size:clamp(24px,4vw,36px); margin:9px 0 5px; overflow-wrap:anywhere; }
+.coach-summary .coach-heading p { color:var(--colors-secondary-text); margin:0; }
+.coach-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--colors-border); border-block:1px solid var(--colors-border); margin:16px 0; }
+.coach-metrics div { padding:14px 10px; background:var(--colors-secondary-background); display:grid; gap:4px; }
+.coach-metrics strong { font:800 30px/1 var(--typography-display),sans-serif; color:var(--colors-yellow); }
+.coach-metrics small { color:var(--colors-secondary-text); font-size:11px; }
+.coach-overview { font-size:15px; line-height:1.6; }
+.coach-practice-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.coach-practice h3 { display:flex; align-items:center; gap:7px; font-size:21px; }
+.coach-practice.positive h3 svg { color:var(--colors-success); }
+.coach-practice.priority h3 svg { color:var(--colors-accent); }
+.coach-practice.practice h3 svg { color:var(--colors-yellow); }
+.coach-practice ol { padding-left:17px; margin:14px 0 0; }
+.coach-practice li { margin:7px 0; font-size:13px; line-height:1.55; }
+.coach-chapters { display:grid; gap:0; margin:10px 0 18px; }
+.coach-chapter { display:grid; grid-template-columns:100px minmax(0,1fr); gap:14px; padding:17px 0; border-top:1px solid var(--colors-border); }
+.coach-chapter-time { display:grid; gap:3px; align-content:start; justify-items:start; text-decoration:none; color:var(--colors-yellow); }
+.coach-chapter-time strong { font:800 32px/1 var(--typography-display),sans-serif; }
+.coach-chapter-time span { font-size:11px; color:var(--colors-secondary-text); }
+.coach-chapter.death .coach-chapter-time { color:var(--colors-accent); }
+.coach-chapter.positive .coach-chapter-time { color:var(--colors-success); }
+.coach-chapter h4 { margin:6px 0 7px; font-size:14px; font-weight:650; }
+.coach-chapter p { color:var(--colors-secondary-text); margin:0 0 8px; }
+.coach-chapter details { font-size:12px; color:var(--colors-secondary-text); }
+.coach-chapter summary { color:var(--colors-text); margin-bottom:5px; }
+.coach-quote { border-left:3px solid var(--colors-yellow); padding:12px; background:var(--colors-surface); margin-top:10px; }
+.coach-quote p { margin:5px 0; }
+.coach-empty { min-height:300px; display:grid; place-content:center; justify-items:center; text-align:center; gap:10px; }
+.coach-empty svg { color:var(--colors-yellow); }
+.coach-empty p { max-width:360px; color:var(--colors-secondary-text); margin:0; }
+@media(max-width:1000px) { .coach-layout { grid-template-columns:minmax(230px,280px) minmax(0,1fr); } .coach-practice-grid { grid-template-columns:1fr; } }
+@media(max-width:760px) { .coach-layout { grid-template-columns:1fr; } .coach-hero { flex-direction:column; gap:13px; } .coach-metrics { grid-template-columns:repeat(2,1fr); } .coach-recordings{max-height:240px;} .coach-chapter{grid-template-columns:80px minmax(0,1fr);} }
+.coach-model { display:grid; gap:5px; color:var(--colors-secondary-text); max-width:360px; margin:10px 0; font-size:12px; }
+.coach-model input { background:var(--colors-surface); color:var(--colors-text); border:1px solid var(--colors-border); border-radius:var(--radii-small); padding:8px; }
+.coach-extended { border-top:1px solid var(--colors-border); padding:12px 0; margin-top:12px; }
+.coach-extended summary { color:var(--colors-yellow); font-weight:600; }
+.coach-extended div { white-space:pre-wrap; margin-top:12px; }
+.coach-quote .coach-actions { flex-wrap:wrap; justify-content:flex-start; gap:8px; }
+.coach-chapter .coach-uncertainty { display:flex; align-items:flex-start; gap:6px; font-size:12px; color:var(--colors-secondary-text); }
+.coach-uncertainty svg { flex-shrink:0; margin-top:2px; color:var(--colors-yellow); }
+.coach-clip-select { border-top:1px solid var(--colors-border); margin-top:14px; padding-top:12px; }
+.coach-clip-select summary { color:var(--colors-yellow); font-weight:600; }
+.coach-clip-select p { font-size:12px; color:var(--colors-secondary-text); margin:7px 0; }
+.coach-comparison { display:grid; gap:14px; }
+.coach-comparison.paired { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.coach-comparison h4 { font:800 20px/1.15 var(--typography-display),sans-serif; text-transform:uppercase; margin:0 0 7px; }
+@media(max-width:900px){ .coach-comparison.paired { grid-template-columns:1fr; } }

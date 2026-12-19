@@ -281,6 +281,12 @@ public actor InstanceHub {
         _ = try await requestLibrary(childLink(id), path: "scan", post: true)
     }
 
+    public func childTask(_ id: UUID, command: InstanceTaskCommand) async throws -> InstanceTaskResult {
+        let data = try await requestLibrary(childLink(id), path: "task", post: true,
+            body: JSONCoding.encoder().encode(command))
+        return try JSONCoding.decoder().decode(InstanceTaskResult.self, from: data)
+    }
+
     public func childRecordingThumbnail(_ id: UUID, recordingID: UUID) async throws -> Data {
         let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)/thumbnail")
         guard data.starts(with: [0xff, 0xd8, 0xff]) else { throw ConnectionIssue("The child returned an invalid recording thumbnail.") }
