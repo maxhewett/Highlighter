@@ -24,10 +24,10 @@ function download(review:Review) {
   const a=document.createElement('a'); a.href=url; a.download=`coaching-${day(review.recordedAt)}-${review.recordingID.slice(0,8)}.md`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-export function Coach({recordings,jobs,canManage,refresh}: {recordings:Recording[]; jobs:Job[]; canManage:boolean; refresh:()=>Promise<void>}) {
+export function Coach({recordings,jobs,canManage,refresh,linkedReviewID}: {recordings:Recording[]; jobs:Job[]; canManage:boolean; refresh:()=>Promise<void>; linkedReviewID?:string}) {
   const [status,setStatus]=useState<Status>();
   const [selected,setSelected]=useState<string[]>([]);
-  const [reviewID,setReviewID]=useState('');
+  const [reviewID,setReviewID]=useState(linkedReviewID??'');
   const [range,setRange]=useState({from:'',to:''});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -38,6 +38,7 @@ export function Coach({recordings,jobs,canManage,refresh}: {recordings:Recording
   const [clipEnd,setClipEnd]=useState('12');
   const [notice,setNotice]=useState('');
   const coachJobs=jobs.filter(j=>j.type==='coachingReview'||j.type==='coachingExternal');
+  useEffect(()=>{if(linkedReviewID)setReviewID(linkedReviewID)},[linkedReviewID]);
   const completedKey=coachJobs.filter(j=>j.state==='completed').map(j=>j.id).join(',');
   useEffect(()=>{
     if(!canManage)return;

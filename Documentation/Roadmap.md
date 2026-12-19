@@ -52,6 +52,7 @@
 - [x] H07b Estimate external text-review tokens locally, require explicit approval before Codex CLI invocation, and retain its usage receipt.
 - [x] H07e Compare one bounded clip using identical local and individually approved Codex stills and render both assessments in Replay Desk. Validated on a real 12.9-second recording window, with both 1080p60 previews decoding successfully.
 - [x] H07f Queue selected recording, date-range and clip coaching tasks from SwiftBot, select paired task servers, approve external estimates, and inspect reel and delivery jobs.
+- [x] H07g Provide paginated recording and task catalogs for Discord pickers and share saved coaching review summaries after explicit confirmation.
 - [ ] H07c Validate tactical observations and longitudinal coaching on annotated recordings and paired perspectives.
 - [ ] H07d Add local communication transcription, player training profiles and an approved narrated coaching-video production pipeline.
 - [x] H08 Group combat and objective cues into plays and choose endings using HUD gaps, death cards, perspective changes, and relative audio lulls.

@@ -545,20 +545,46 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
-    @Sendable func taskRecordings(_ selection: InstanceTaskSelection?) async throws -> [Recording] {
-        let ids = Set(try await store.coachingRecordingIDs())
+    @Sendable func taskWindow(_ selection: InstanceTaskSelection?) throws -> DateInterval? {
         let zone = selection?.timeZone ?? TimeZone.current.identifier
-        var window: DateInterval?
         if let day = selection?.day {
             let start = try RecordingRecheckDay(day: day, timeZone: zone).window().start
             let end = try RecordingRecheckDay(day: selection?.throughDay ?? day, timeZone: zone).window().end
             guard end > start, end.timeIntervalSince(start) <= 32 * 86_400 else {
                 throw PlatformError.invalid("Choose an inclusive date range of up to 31 days.")
             }
-            window = DateInterval(start: start, end: end)
+            return DateInterval(start: start, end: end)
         }
+        return nil
+    }
+    @Sendable func taskRecordings(_ selection: InstanceTaskSelection?) async throws -> [Recording] {
+        let ids = Set(try await store.coachingRecordingIDs())
+        let window = try taskWindow(selection)
         return try await store.recordings().filter { recording in
             ids.contains(recording.id) && (window.map { recording.recordedAt >= $0.start && recording.recordedAt < $0.end } ?? true)
+        }.sorted { $0.recordedAt > $1.recordedAt }
+    }
+    @Sendable func taskPage(_ selection: InstanceTaskSelection?, count: Int) throws -> (offset: Int, next: Int?) {
+        let page = selection?.page ?? 0
+        guard (0...100_000).contains(page) else { throw PlatformError.invalid("Choose a valid page.") }
+        return (page * 20, (page + 1) * 20 < count ? page + 1 : nil)
+    }
+    @Sendable func taskJobs(_ jobs: [PersistentJob], child: Bool) async throws -> [InstanceTaskJob] {
+        let recordings = Dictionary(uniqueKeysWithValues: try await store.recordings().map { ($0.id, $0) })
+        let reviews = Dictionary(uniqueKeysWithValues: try await store.coachingReviews().map { ($0.jobID, $0) })
+        let external = Dictionary(uniqueKeysWithValues: try await store.externalCoachingReviews().map { ($0.jobID, $0) })
+        return jobs.map { job in
+            let review = reviews[job.id]
+            let comparison = external[job.id]
+            let related = comparison?.reviewIDs.first.flatMap { reviews[$0] }
+            let recording = (job.recordingID ?? related?.recordingID).flatMap { recordings[$0] }
+            let title = job.reelTitle ?? job.montageRequest?.title ?? job.montageRequest?.defaultTitle ?? review?.title ?? related?.title ?? recording?.displayTitle
+            let reel = !child && job.reelRemovedAt == nil && (job.type == .dailyMontage || (job.type == .highlightReel && job.reelOutcome == .exported))
+            let publishable = job.state == .completed && (reel || review != nil || comparison != nil)
+            return InstanceTaskJob(job, title: title, player: review?.player ?? related?.player ?? recording?.player,
+                recordedAt: review?.recordedAt ?? related?.recordedAt ?? recording?.recordedAt,
+                publishable: publishable, visualReview: review?.sampleRange != nil && review?.previewAvailable == true,
+                recordingID: recording?.id, localReviewID: (review ?? related)?.jobID)
         }
     }
     @Sendable func localTask(_ command: InstanceTaskCommand, child: Bool = false,
@@ -574,15 +600,41 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             let active = try await store.jobs().filter { $0.state == .queued || $0.state == .running }
             let message = active.isEmpty ? "Highlighter v\(HighlighterVersion.current) is online and idle."
                                          : "Highlighter v\(HighlighterVersion.current) is online. Active or queued jobs: \(active.count)."
-            return InstanceTaskResult(message: message, jobs: active.prefix(20).map(InstanceTaskJob.init))
+            return InstanceTaskResult(message: message, jobs: try await taskJobs(Array(active.prefix(20)), child: child))
         case .scan:
             try await authorize()
             Task { await ingestor.scan() }
             return InstanceTaskResult(message: "Highlighter is checking its watched folders.")
         case .recordings:
             let recordings = try await taskRecordings(selection)
+            let page = try taskPage(selection, count: recordings.count)
             return InstanceTaskResult(message: "\(recordings.count) recordings have completed gameplay scans.",
-                recordings: recordings.prefix(20).map(InstanceTaskRecording.init))
+                recordings: recordings.dropFirst(page.offset).prefix(20).map(InstanceTaskRecording.init), nextPage: page.next)
+        case .catalog:
+            let jobs = try await store.jobs().filter { $0.type != .mediaImport }
+            let items = try await taskJobs(jobs, child: child)
+            let catalog = selection?.catalog ?? .activity
+            let window = try taskWindow(selection)
+            let recordings = Set(selection?.recordingIDs ?? [])
+            let filtered = items.filter { item in
+                if let window, let date = item.recordedAt, !window.contains(date) { return false }
+                if !recordings.isEmpty, item.recordingID.map(recordings.contains) != true { return false }
+                switch catalog {
+                case .activity: return true
+                case .posts: return item.publishable == true
+                case .reels: return item.publishable == true && (item.type == .dailyMontage || item.type == .highlightReel)
+                case .localReviews: return item.type == .coachingReview && item.publishable == true && (selection?.visual != true || item.visualReview == true)
+                }
+            }
+            let page = try taskPage(selection, count: filtered.count)
+            let noun = switch catalog {
+            case .activity: "tasks"
+            case .posts: "items ready to share"
+            case .reels: "finished reels"
+            case .localReviews: "completed local reviews"
+            }
+            return InstanceTaskResult(message: "\(filtered.count) \(noun).",
+                jobs: Array(filtered.dropFirst(page.offset).prefix(20)), nextPage: page.next)
         case .coach:
             let ids: [UUID]
             if let selected = selection?.recordingIDs, !selected.isEmpty { ids = selected }
@@ -590,7 +642,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             else { throw PlatformError.invalid("Choose recordings or a recording date first.") }
             try await authorize()
             let jobs = try await enqueueCoaching(CoachingQueueRequest(recordingIDs: ids, regenerate: false))
-            return InstanceTaskResult(message: "\(jobs.count) local coaching reviews requested.", jobs: jobs.map(InstanceTaskJob.init))
+            return InstanceTaskResult(message: "\(jobs.count) local coaching reviews requested.", jobs: try await taskJobs(jobs, child: child))
         case .sample:
             guard let ids = selection?.recordingIDs, ids.count == 1, let recordingID = ids.first,
                   let range = selection?.range, range.start.isFinite, range.end.isFinite,
@@ -600,7 +652,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             try await authorize()
             let frameTimes = [0.15, 0.5, 0.85].map { range.start + range.duration * $0 }
             let job = try await enqueueCoachingSample(CoachingSampleRequest(recordingID: recordingID, range: range, frameTimes: frameTimes))
-            return InstanceTaskResult(message: "Local clip preview queued. Open Coaching on the task server to watch it.", jobs: [InstanceTaskJob(job)])
+            return InstanceTaskResult(message: "Local clip preview queued. Open Coaching on the task server to watch it.", jobs: try await taskJobs([job], child: child))
         case .reel:
             guard let discord else { throw Abort(.serviceUnavailable) }
             let schedule = try await discord.status().schedule
@@ -625,7 +677,19 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             let review = job.type == .coachingReview && job.state == .completed ? try await store.coachingReviews().first { $0.jobID == id } : nil
             let external = job.type == .coachingExternal && job.state == .completed ? try await store.externalCoachingReviews().first { $0.jobID == id } : nil
             return InstanceTaskResult(message: "\(job.type.rawValue) is \(job.state.rawValue) (\(Int(job.progress * 100))%).",
-                jobs: [InstanceTaskJob(job)], reviewSummary: review.map { String($0.summary.prefix(500)) } ?? external.map { String($0.response.prefix(500)) })
+                jobs: try await taskJobs([job], child: child), reviewSummary: review.map { String($0.summary.prefix(1100)) } ?? external.map { String($0.response.prefix(1100)) },
+                reviewPost: review.map { InstanceTaskReviewPost(review: $0) } ?? external.map { InstanceTaskReviewPost(external: $0) })
+        case .shareReview:
+            guard selection?.confirm == true, let id = selection?.jobID else { throw PlatformError.invalid("Confirm the coaching review post first.") }
+            guard let job = try await store.job(id), job.state == .completed else { throw PlatformError.invalid("Choose a completed coaching review.") }
+            let post: InstanceTaskReviewPost
+            if job.type == .coachingReview, let review = try await store.coachingReviews().first(where: { $0.jobID == id }) {
+                post = InstanceTaskReviewPost(review: review)
+            } else if job.type == .coachingExternal, let review = try await store.externalCoachingReviews().first(where: { $0.jobID == id }) {
+                post = InstanceTaskReviewPost(external: review)
+            } else { throw PlatformError.invalid("Choose a completed coaching review.") }
+            try await authorize()
+            return InstanceTaskResult(message: "Coaching review ready to post.", reviewPost: post)
         case .post:
             guard !child, let discord else { throw PlatformError.invalid("Post from the parent instance.") }
             guard selection?.confirm == true else { throw PlatformError.invalid("Confirm the Discord post first.") }

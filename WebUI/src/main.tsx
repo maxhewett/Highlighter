@@ -213,7 +213,7 @@ function App() {
           {page.id === 'daily-reels' && <DailyReels recordings={library.recordings} jobs={library.jobs} canManage={canManage} canEdit={canBuildReels}
             includeChildSources={status?.instanceRole === 'parent'} sourceDate={params.get('sourceDate') ?? undefined}
             linkedReelID={params.get('reel') ?? undefined} creating={params.get('view') === 'new'} refresh={refresh}/>}
-          {page.id === 'coach' && <Coach recordings={library.recordings} jobs={library.jobs} canManage={canManage} refresh={refresh}/>}
+          {page.id === 'coach' && <Coach recordings={library.recordings} jobs={library.jobs} canManage={canManage} refresh={refresh} linkedReviewID={params.get('review') ?? undefined}/>}
           {page.id === 'activity' && <>
             {canManage && <nav className="activity-tabs" aria-label="Activity views">
               <a className="secondary-button" href="#activity" aria-current={!params.get('view') ? 'page' : undefined}>Jobs</a>

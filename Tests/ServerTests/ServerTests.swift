@@ -2017,6 +2017,24 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
         let paired = try await app.testing().sendRequest(.POST, swiftBot + "/pair", headers: headers)
         #expect(paired.status == .ok)
         let key = try paired.content.get(String.self, at: "key")
+        var source = Recording(path: root.appendingPathComponent("coaching-fixture.mp4").path,
+                               folder: WatchedFolder(id: "coaching-fixture", path: root.path, game: "the-finals", player: "Fixture Player"),
+                               fingerprint: "coaching-fixture", fileSize: 1, modified: Date().timeIntervalSince1970)
+        try await store.insert(source)
+        let imported = try #require(await store.claimNext())
+        source.state = .ready
+        source.metadata = MediaMetadata(duration: 90, width: 1280, height: 720, frameRate: 30, codec: "avc1")
+        try await store.finishImport(source, jobID: imported.id, automaticHighlights: false)
+        let scanJob = try await store.enqueueReel(recordingID: source.id, range: nil)
+        _ = try #require(await store.claimNext())
+        let analysis = ReelReport(jobID: scanJob.id, recordingID: source.id, sourceFingerprint: source.fingerprint,
+                                  detector: "synthetic-fixture", detectorVersion: 1, range: .init(start: 0, end: 90),
+                                  decodedFrames: 0, sampledFrames: 0, scanSeconds: 0, cues: [], segments: [], artifact: nil)
+        try await store.completeReel(analysis)
+        let coachJob = try await store.enqueueCoaching(recordingID: source.id)
+        _ = try #require(await store.claimNext())
+        try await store.completeCoaching(CoachingReview(jobID: coachJob.id, recording: source, analysis: analysis, chapters: [],
+            summary: "Synthetic coaching summary", strengths: [], priorities: ["Synthetic practice priority"], practice: [], previousReviews: 0))
         var relayHeaders = headers
         relayHeaders.bearerAuthorization = .init(token: key)
         let control = "/api/v1/swiftbot/control"
@@ -2025,6 +2043,25 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
                 {"action":"\(action)","guildID":"123456789012345680","channelID":"\(channelID)"}
                 """)
         }
+        func selectionCommand(_ action: String, _ selection: String) -> ByteBuffer {
+            ByteBuffer(string: """
+                {"action":"\(action)","guildID":"123456789012345680","channelID":"123456789012345681","selection":\(selection)}
+                """)
+        }
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: selectionCommand("catalog", #"{"catalog":"posts"}"#), afterResponse: {
+            #expect($0.status == .ok)
+            let result = try $0.content.decode(InstanceTaskResult.self)
+            #expect(result.jobs?.contains { $0.id == job.id && $0.publishable == true && $0.title != nil } == true)
+            #expect(result.jobs?.contains { $0.id == coachJob.id && $0.player == "Fixture Player" && $0.publishable == true } == true)
+            #expect(!($0.body.string.contains(source.sourcePath)))
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: selectionCommand("catalog", #"{"catalog":"posts","page":-1}"#), afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        let shareReview = selectionCommand("shareReview", "{\"jobID\":\"\(coachJob.id.uuidString)\",\"confirm\":true}")
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: shareReview, afterResponse: {
+            #expect($0.status == .conflict)
+        })
         try await app.testing().test(.POST, control, headers: headers, body: command("status"), afterResponse: {
             #expect($0.status == .unauthorized)
         })
@@ -2041,6 +2078,15 @@ private func writeScheduledVideoFixture(_ url: URL, seconds: Int = 2) async thro
         })
         try await app.testing().test(.PUT, swiftBot + "/controls", headers: headers,
                                      body: ByteBuffer(string: #"{"enabled":true}"#), afterResponse: { #expect($0.status == .noContent) })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: selectionCommand("shareReview", "{\"jobID\":\"\(coachJob.id.uuidString)\"}"), afterResponse: {
+            #expect($0.status == .conflict)
+        })
+        try await app.testing().test(.POST, control, headers: relayHeaders, body: shareReview, afterResponse: {
+            #expect($0.status == .ok)
+            let result = try $0.content.decode(InstanceTaskResult.self)
+            #expect(result.reviewPost?.title.contains("Fixture Player") == true)
+            #expect(result.reviewPost?.body.contains("Synthetic practice priority") == true)
+        })
         try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan", channelID: "123456789012345690"),
                                      afterResponse: { #expect($0.status == .unauthorized) })
         try await app.testing().test(.POST, control, headers: relayHeaders, body: command("scan"), afterResponse: {
