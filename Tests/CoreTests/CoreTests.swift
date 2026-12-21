@@ -1313,3 +1313,79 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     await #expect(throws: PlatformError.self) { try await restarted.retry(external.id) }
     #expect(try await restarted.coachingReviews().contains { $0.jobID == job.id })
 }
+
+@Test func directCoachingQuoteRetainsNotesAndQueuesVideoOnlyAfterApprovalAndReview() async throws {
+    let root = try temporary()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("coach.sqlite").path)
+    var source = recording(root)
+    source.player = "fixture#1234"
+    try await store.insert(source)
+    let imported = try #require(await store.claimNext())
+    source.state = .ready
+    source.metadata = MediaMetadata(duration: 90, width: 1280, height: 720, frameRate: 30, codec: "avc1")
+    try await store.finishImport(source, jobID: imported.id, automaticHighlights: false)
+    let scan = try await store.enqueueReel(recordingID: source.id, range: nil)
+    _ = try #require(await store.claimNext())
+    var elimination = HUDCue(kind: .elimination, timestamp: 30, evidence: "synthetic fixture", ocrConfidence: 0.95,
+                             perspective: .firstPerson, player: "fixture")
+    elimination.samples = 3
+    let analysis = ReelReport(jobID: scan.id, recordingID: source.id, sourceFingerprint: source.fingerprint,
+        detector: "synthetic-test", detectorVersion: 1, range: .init(start: 0, end: 90), decodedFrames: 40,
+        sampledFrames: 10, scanSeconds: 1, cues: [elimination], segments: [], artifact: nil)
+    try await store.completeReel(analysis)
+    _ = try await store.saveCoachingNote(recordingID: source.id, text: "Practice disengaging after fights.")
+    let quote = try await store.estimateRecordingCoaching(recordingID: source.id, model: "fixture-model",
+        renderVideo: true, roster: [], cliAvailable: true)
+    #expect(quote.recordingID == source.id && quote.notesIncluded == 1 && quote.renderVideo == true)
+    #expect(quote.visualFrameCount == nil && quote.reviewIDs.isEmpty)
+    #expect(try await store.claimNext() == nil)
+    let job = try await store.approveExternalCoaching(quote.quoteID)
+    #expect(try await store.approveExternalCoaching(quote.quoteID).id == job.id)
+    #expect(try await store.claimNext()?.id == job.id)
+    let plan = try #require(await store.externalCoachingPlan(job.id))
+    let evidence = try #require(plan.directEvidence)
+    #expect(plan.prompt.contains("Practice disengaging after fights."))
+    let fixture = #"{"summary":"Synthetic review","strengths":[],"priorities":["Check cover"],"practice":[],"chapters":[{"index":0,"observation":"No corroborated event.","recommendation":"Review cover usage.","uncertainty":"HUD evidence is limited."}]}"#
+    let decoder = JSONDecoder()
+    let response = try decoder.decode(CoachingDirectAssessment.self, from: Data(fixture.utf8))
+    let review = try response.review(jobID: job.id, recording: source, analysis: analysis, evidence: evidence, model: "fixture-model")
+    #expect(review.evidenceMode == .hudText && review.chapters.first?.reviewedFrames.isEmpty == true)
+    let invalid = try decoder.decode(CoachingDirectAssessment.self, from: Data(fixture.replacingOccurrences(of: "\"index\":0", with: "\"index\":999").utf8))
+    #expect(throws: PlatformError.self) { _ = try invalid.review(jobID: job.id, recording: source, analysis: analysis, evidence: evidence, model: "fixture-model") }
+    try await store.completeExternalCoaching(.init(jobID: job.id, plan: plan, inputTokens: 0, outputTokens: 0,
+        response: fixture, structuredReview: review))
+    let production = try #require(await store.claimNext())
+    #expect(production.type == .coachingVideo && production.coachingReviewID == job.id)
+    #expect(try await store.enqueueCoachingVideo(reviewID: job.id).id == production.id)
+    var nextMatch = source
+    nextMatch.id = UUID(); nextMatch.recordedAt = source.recordedAt.addingTimeInterval(3600)
+    let history = try await store.coachingHistory(for: nextMatch, embarkID: "fixture#1234")
+    #expect(history.count == 1 && history.notes == 1 && history.text.contains("Check cover"))
+    let unrelated = try await store.coachingHistory(for: nextMatch, embarkID: "other#1234")
+    #expect(unrelated.count == 0 && unrelated.notes == 0)
+}
+
+@Test func coachingRejectsSpectatorAndUnknownWindowsAndKeepsTheDeathLeadIn() throws {
+    let active = HUDReading(text: "250/250 TestPlayer", confidence: 0.95, lines: [
+        .init(text: "250/250", x: 0.05, y: 0.28, confidence: 0.96),
+        .init(text: "TestPlayer", x: 0.21, y: 0.58, confidence: 0.95),
+    ])
+    let spectator = HUDReading(text: "RESPAWN AVAILABLE IN 20", confidence: 0.95)
+    let death = HUDReading(text: "ELIMINATED BY", confidence: 0.95)
+    #expect(TheFinalsHUDTracker.coachingPerspective(active: active, footer: nil, death: nil, player: "TestPlayer#1234") == .firstPerson)
+    #expect(TheFinalsHUDTracker.coachingPerspective(active: active, footer: spectator, death: nil, player: "TestPlayer") == .spectator)
+    #expect(TheFinalsHUDTracker.coachingPerspective(active: active, footer: nil, death: death, player: "TestPlayer") == .spectator)
+    #expect(TheFinalsHUDTracker.coachingPerspective(active: active, footer: nil, death: nil, player: "OtherPlayer") == .unknown)
+    let samples: [(time: Double, perspective: HUDPerspective)] = [
+        (0, .firstPerson), (0.65, .firstPerson), (1.3, .firstPerson), (1.95, .firstPerson),
+        (2.6, .spectator), (3.25, .spectator), (3.9, .unknown), (4.55, .firstPerson), (5.2, .unknown), (5.85, .firstPerson),
+    ]
+    #expect(CoachingCandidate.firstPersonRun(samples, near: 2.6, kind: .death) == [0, 0.65, 1.3, 1.95])
+    #expect(CoachingCandidate.firstPersonRun(samples, near: 4, kind: .positive) == nil)
+    #expect(CoachingCandidate.firstPersonRun(samples.map { ($0.time, .spectator) }, near: 2.6, kind: .death) == nil)
+    var witnessed = HUDCue(kind: .elimination, timestamp: 4, evidence: "synthetic fixture", ocrConfidence: 0.95,
+                           perspective: .spectator, player: "OtherPlayer")
+    witnessed.samples = 3
+    #expect(CoachingCandidate.select(cues: [witnessed], duration: 19, player: "TestPlayer", requireFirstPersonEvidence: true).isEmpty)
+}

@@ -74,6 +74,7 @@
 		85A9047A213AD315F6B4B8A1 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
 		85C66F9BB3200E9431F726D9 /* Sources/MediaEngine/ArenyzeMatches.swift in Sources */ = {isa = PBXBuildFile; fileRef = A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */; };
 		285F27E260308796CC571191 /* Sources/MediaEngine/CoachingPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = E732CDF8C993FF429C3721E6 /* Sources/MediaEngine/CoachingPipeline.swift */; };
+		C0BC8868A02D8E4D0C25252B /* Sources/MediaEngine/CoachingVideoPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC1D95443F14B121D4C57A3 /* Sources/MediaEngine/CoachingVideoPipeline.swift */; };
 		6C0788308AA9059143B47F4A /* Sources/MediaEngine/PlayScopeMatches.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF998F124D490449F3327D2A /* Sources/MediaEngine/PlayScopeMatches.swift */; };
 		6483D1F50B8E3ADFCBEE31D1 /* Sources/MediaEngine/InstanceHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80A0AE62A5237C98CB205B1 /* Sources/MediaEngine/InstanceHub.swift */; };
 		86498F51CFFF37A15DD0B90F /* SharedModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF6DA73FEC2FFB52DC44022 /* SharedModels.framework */; };
@@ -525,6 +526,7 @@
 		A43349805DCC1E1CDEC6B0F9 /* Sources/ClipEngine/ClipBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ClipEngine/ClipBuilder.swift; sourceTree = SOURCE_ROOT; };
 		A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/ArenyzeMatches.swift; sourceTree = SOURCE_ROOT; };
 		E732CDF8C993FF429C3721E6 /* Sources/MediaEngine/CoachingPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/CoachingPipeline.swift; sourceTree = SOURCE_ROOT; };
+		BFC1D95443F14B121D4C57A3 /* Sources/MediaEngine/CoachingVideoPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/CoachingVideoPipeline.swift; sourceTree = SOURCE_ROOT; };
 		DF998F124D490449F3327D2A /* Sources/MediaEngine/PlayScopeMatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/PlayScopeMatches.swift; sourceTree = SOURCE_ROOT; };
 		A80A0AE62A5237C98CB205B1 /* Sources/MediaEngine/InstanceHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/InstanceHub.swift; sourceTree = SOURCE_ROOT; };
 		AD53BD0A1FE175572CAFE45E /* GamePluginKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = GamePluginKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -937,6 +939,7 @@
 			children = (
 				A758FA1E04B79402891EEC9D /* Sources/MediaEngine/ArenyzeMatches.swift */,
 				E732CDF8C993FF429C3721E6 /* Sources/MediaEngine/CoachingPipeline.swift */,
+				BFC1D95443F14B121D4C57A3 /* Sources/MediaEngine/CoachingVideoPipeline.swift */,
 				DF998F124D490449F3327D2A /* Sources/MediaEngine/PlayScopeMatches.swift */,
 				A80A0AE62A5237C98CB205B1 /* Sources/MediaEngine/InstanceHub.swift */,
 				BD2C340B56AEC380ABFA90C3 /* Sources/MediaEngine/DailyMontagePipeline.swift */,
@@ -1101,6 +1104,7 @@
 				1670D03149D357405412E6C7 /* Build WebUI for Archive */,
 				CBFD25C895325A23EA903750 /* Resources */,
 				3A044DD93814029CBCE9C648 /* Embed Server */,
+				E64F21D28355029F5B71BF84 /* Build and Embed Local Narrator */,
 			);
 			buildRules = (
 			);
@@ -1450,6 +1454,18 @@
 			shellPath = /bin/sh;
 			shellScript = "set -eu\nif [ \"$ACTION\" = install ]; then\n  /bin/bash \"$SRCROOT/Scripts/build-webui-for-archive.sh\"\nfi\n";
 		};
+
+		E64F21D28355029F5B71BF84 /* Build and Embed Local Narrator */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Build and Embed Local Narrator";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Contents/Helpers/CoachingNarrator/highlighter-narrator",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/Scripts/build-coaching-narrator.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -1459,6 +1475,7 @@
 			files = (
 				85C66F9BB3200E9431F726D9 /* Sources/MediaEngine/ArenyzeMatches.swift in Sources */,
 				285F27E260308796CC571191 /* Sources/MediaEngine/CoachingPipeline.swift in Sources */,
+				C0BC8868A02D8E4D0C25252B /* Sources/MediaEngine/CoachingVideoPipeline.swift in Sources */,
 				6C0788308AA9059143B47F4A /* Sources/MediaEngine/PlayScopeMatches.swift in Sources */,
 				6483D1F50B8E3ADFCBEE31D1 /* Sources/MediaEngine/InstanceHub.swift in Sources */,
 				1D9A5BEB83D3567D34115A7E /* Sources/MediaEngine/DailyMontagePipeline.swift in Sources */,
@@ -2139,6 +2156,7 @@
 		6FE35462246D9532FFE42A7B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = Highlighter;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_STYLE = Automatic;

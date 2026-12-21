@@ -74,6 +74,9 @@ fi
   phases.append(add('HighlighterResources',isa='PBXResourcesBuildPhase',buildActionMask='2147483647',files=[webui_resource,app_icon_resource],runOnlyForDeploymentPostprocessing='0'))
   server_copy=add('EmbeddedServer',isa='PBXBuildFile',fileRef=uid('ServerProduct'),settings={'ATTRIBUTES':['CodeSignOnCopy']})
   phases.append(add('EmbedServer',isa='PBXCopyFilesBuildPhase',name='Embed Server',buildActionMask='2147483647',dstPath='',dstSubfolderSpec='6',files=[server_copy],runOnlyForDeploymentPostprocessing='0'))
+  phases.append(add('EmbedNarrator',isa='PBXShellScriptBuildPhase',name='Build and Embed Local Narrator',buildActionMask='2147483647',
+                    alwaysOutOfDate='1',files=[],outputPaths=['$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Contents/Helpers/CoachingNarrator/highlighter-narrator'],
+                    runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='/bin/bash "$SRCROOT/Scripts/build-coaching-narrator.sh"\n'))
  dependencies=[]
  for dep in deps+(['Server'] if isapp else []):
   proxy=add(name+dep+'Proxy',isa='PBXContainerItemProxy',containerPortal=uid('Project'),proxyType='1',remoteGlobalIDString=uid(dep+'Target'),remoteInfo=dep)
@@ -89,6 +92,7 @@ fi
                    INFOPLIST_FILE='Apps/AppleClient/Info.plist', ENABLE_APP_SANDBOX='NO',
                    ASSETCATALOG_COMPILER_APPICON_NAME='Highlighter', PRODUCT_BUNDLE_IDENTIFIER='com.maxhewett.highlighter',
                    CODE_SIGNING_ALLOWED='YES', CODE_SIGN_STYLE='Automatic', DEVELOPMENT_TEAM='FHXMYC956U',
+                   ENABLE_USER_SCRIPT_SANDBOXING='NO',
                    LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks',
                    MARKETING_VERSION='1.0.27', CURRENT_PROJECT_VERSION='191220262237')
    if mode=='Release': settings.update(ENABLE_HARDENED_RUNTIME='YES',ENABLE_USER_SCRIPT_SANDBOXING='NO')

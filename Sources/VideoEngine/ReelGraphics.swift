@@ -2046,18 +2046,24 @@ enum ReelGraphics {
     }
 
     /// The comparison keeps the gameplay unobstructed and uses the Replay Desk rail and lower third for model output.
-    static func addCoachingPreview(_ card: CoachingPreviewCard, to parent: CALayer, canvas: CGSize, type: Typography) {
+    static func addCoachingPreview(_ card: CoachingPreviewCard, to parent: CALayer, canvas: CGSize, type: Typography,
+                                   onscreen: Range<Double>? = nil) {
         let unit = canvas.width / 1920
         let yellow = CGColor(red: 1, green: 0.84, blue: 0.30, alpha: 1)
         let panel = CALayer()
         panel.frame = parent.bounds
+        if let onscreen, onscreen.upperBound > onscreen.lowerBound {
+            panel.opacity = 0
+            panel.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: onscreen.lowerBound,
+                                duration: onscreen.upperBound - onscreen.lowerBound), forKey: "chapter")
+        }
         parent.addSublayer(panel)
         frameBox(CGRect(x: 35, y: 41, width: 342, height: 887), in: panel, unit: unit,
                  fill: charcoal.copy(alpha: 0.95))
         frameBox(CGRect(x: 437, y: 31, width: 1432, height: 147), in: panel, unit: unit,
                  fill: charcoal.copy(alpha: 0.96))
         arenaRule(in: panel, x: 45, y: 899, width: 320, unit: unit, tint: yellow)
-        addText("COACH  /  CLIP REVIEW", to: panel, x: 45, y: 866, width: 320, height: 33, size: 23,
+        addText("COACH  /  \(card.heading)", to: panel, x: 45, y: 866, width: 320, height: 33, size: 23,
                 unit: unit, color: yellow, typeface: type.upright)
         addText(card.engine.uppercased(), to: panel, x: 45, y: 789, width: 320, height: 70, size: 49,
                 unit: unit, color: arenaInk, typeface: type.italic)
@@ -2072,13 +2078,28 @@ enum ReelGraphics {
                 unit: unit, color: yellow, typeface: type.upright)
         coachingParagraph(card.assessment.uncertainty, to: panel, rect: CGRect(x: 45, y: 123, width: 320, height: 244),
                           unit: unit, size: 28, color: arenaMuted)
-        let timestamp = "\(Int(card.range.start))–\(Int(card.range.end))S  /  3 SOURCE STILLS"
+        let timestamp = "\(Int(card.range.start))–\(Int(card.range.end))S  /  \(card.evidenceLabel)"
         addText(timestamp, to: panel, x: 45, y: 61, width: 320, height: 40, size: 22,
                 unit: unit, color: yellow, typeface: type.upright)
         addText("PRACTICE", to: panel, x: 457, y: 133, width: 240, height: 33, size: 27,
                 unit: unit, color: yellow, typeface: type.upright)
         coachingParagraph(card.assessment.recommendation, to: panel,
                           rect: CGRect(x: 457, y: 42, width: 1385, height: 86), unit: unit, size: 32, color: arenaInk)
+    }
+
+    static func addCoachingPause(to parent: CALayer, canvas: CGSize, type: Typography, anchor: Double,
+                                 begin: Double, duration: Double) {
+        guard duration > 0 else { return }
+        let unit = canvas.width / 1920
+        let panel = CALayer()
+        panel.frame = parent.bounds; panel.opacity = 0
+        parent.addSublayer(panel)
+        let yellow = CGColor(red: 1, green: 0.84, blue: 0.30, alpha: 1)
+        frameBox(CGRect(x: 1460, y: 997, width: 410, height: 48), in: panel, unit: unit, fill: charcoal.copy(alpha: 0.94))
+        let stamp = "\(Int(anchor) / 60):\(String(format: "%02d", Int(anchor) % 60))"
+        addText("PAUSED  /  \(stamp) SOURCE", to: panel, x: 1480, y: 1000, width: 370, height: 42,
+                size: 28, unit: unit, color: yellow, typeface: type.upright)
+        panel.add(animation("opacity", values: [1, 1], keys: [0, 1], begin: begin, duration: duration), forKey: "pause")
     }
 
     private static func coachingParagraph(_ text: String, to parent: CALayer, rect: CGRect,

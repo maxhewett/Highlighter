@@ -9,9 +9,19 @@ public struct CoachingPreviewCard: Sendable {
     public let player: String
     public let range: ScanRange
     public let assessment: CoachingSampleAssessment
-    public init(engine: String, player: String, range: ScanRange, assessment: CoachingSampleAssessment) {
+    public let heading: String
+    public let evidenceLabel: String
+    public init(engine: String, player: String, range: ScanRange, assessment: CoachingSampleAssessment,
+                heading: String = "CLIP REVIEW", evidenceLabel: String = "3 SOURCE STILLS") {
         self.engine = engine; self.player = player; self.range = range; self.assessment = assessment
+        self.heading = heading; self.evidenceLabel = evidenceLabel
     }
+}
+
+public struct NarratedCoachingInput: Sendable {
+    public let chapter: CoachingVideoChapter
+    public let narration: URL
+    public init(chapter: CoachingVideoChapter, narration: URL) { self.chapter = chapter; self.narration = narration }
 }
 
 public struct MontageInput: Sendable {
@@ -196,6 +206,91 @@ public enum MontageExporter {
         try await render(inputs: [MontageInput(source: source, range: card.range)], transition: .cut,
             transitionSeconds: 0, title: nil, destination: destination, theme: theme,
             presentation: .framed, frameStyle: .replayDesk, frameRate: 60, coaching: card, progress: nil)
+    }
+
+    /// Original action, then a held decision frame when the local narration needs more time.
+    public static func renderNarratedCoaching(source url: URL, player: String, engine: String, evidenceLabel: String,
+                                               chapters: [NarratedCoachingInput], destination: URL, theme: ReelTheme,
+                                               progress: (@Sendable (Double) async -> Void)? = nil) async throws -> (artifact: ReelArtifact, starts: [Double]) {
+        guard !chapters.isEmpty, chapters.count <= 10 else { throw PlatformError.invalid("Choose one to ten coaching chapters.") }
+        let source = try await load(url)
+        let canvas = CGSize(width: 1920, height: 1080)
+        let frame = ReelGraphics.gameplayFrame(canvas, style: .replayDesk)
+        let viewport = CGRect(x: frame.minX, y: canvas.height - frame.maxY, width: frame.width, height: frame.height)
+        let transform = fit(source, in: viewport)
+        let composition = AVMutableComposition()
+        let videoTrack = try makeTrack(.video, in: composition)
+        let voiceTrack = try makeTrack(.audio, in: composition)
+        let gameTrack = source.audio == nil ? nil : try makeTrack(.audio, in: composition)
+        let gameMix = gameTrack.map { AVMutableAudioMixInputParameters(track: $0) }
+        let voiceMix = AVMutableAudioMixInputParameters(track: voiceTrack)
+        voiceMix.setVolume(0.92, at: .zero)
+        let (parent, videoLayer) = ReelGraphics.animationLayers(canvas: canvas)
+        let type = ReelGraphics.Typography(theme)
+        _ = ReelGraphics.addFrame(to: parent, canvas: canvas, theme: theme, type: type, style: .replayDesk)
+        var starts: [Double] = []
+        var timeline: [AVMutableVideoCompositionInstruction] = []
+        var cursor = CMTime.zero
+        for (index, input) in chapters.enumerated() {
+            try Task.checkCancellation()
+            let chapter = input.chapter
+            let range = CMTimeRange(start: time(chapter.sourceRange.start), end: time(chapter.sourceRange.end)).intersection(source.videoRange)
+            guard range.isValid, range.duration.seconds >= 0.1 else { throw PlatformError.media("A coaching chapter has no readable footage.") }
+            let voiceAsset = AVURLAsset(url: input.narration)
+            guard let voice = try await voiceAsset.loadTracks(withMediaType: .audio).first else { throw PlatformError.media("A narration chapter has no audio track.") }
+            let narrationRange = try await voice.load(.timeRange)
+            guard narrationRange.duration.seconds.isFinite, (0.2...240).contains(narrationRange.duration.seconds) else { throw PlatformError.media("The narration duration is invalid.") }
+            let lead = min(2, range.duration.seconds / 3)
+            let audioStart = cursor + time(lead)
+            let length = max(range.duration, time(lead + narrationRange.duration.seconds + 0.6))
+            starts.append(cursor.seconds)
+            try videoTrack.insertTimeRange(range, of: source.video, at: cursor)
+            let hold = length - range.duration
+            if hold > .zero {
+                let anchor = max(range.start.seconds, min(range.end.seconds - 0.04, chapter.anchor))
+                let still = CMTimeRange(start: time(anchor), duration: min(time(1.0 / 30), range.end - time(anchor)))
+                _ = try card(on: videoTrack, source: source, from: still, at: cursor + range.duration, length: hold, transform: transform)
+                ReelGraphics.addCoachingPause(to: parent, canvas: canvas, type: type, anchor: anchor,
+                                             begin: (cursor + range.duration).seconds, duration: hold.seconds)
+            }
+            try voiceTrack.insertTimeRange(narrationRange, of: voice, at: audioStart)
+            if let gameTrack, let sourceAudio = source.audio, let audioRange = source.audioRange, let gameMix {
+                let available = range.intersection(audioRange)
+                if available.isValid, !available.isEmpty {
+                    try gameTrack.insertTimeRange(available, of: sourceAudio, at: cursor + available.start - range.start)
+                    gameMix.setVolume(0.78, at: cursor)
+                    let rampStart = max(cursor, audioStart - time(0.25))
+                    gameMix.setVolumeRamp(fromStartVolume: 0.78, toEndVolume: 0.16,
+                        timeRange: CMTimeRange(start: rampStart, end: audioStart))
+                    let fade = time(min(0.12, range.duration.seconds / 3))
+                    gameMix.setVolumeRamp(fromStartVolume: 0.16, toEndVolume: 0,
+                        timeRange: CMTimeRange(start: cursor + range.duration - fade, duration: fade))
+                }
+            }
+            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+            layer.setTransform(transform, at: cursor)
+            timeline.append(instruction(CMTimeRange(start: cursor, duration: length), layers: [layer]))
+            let assessment = CoachingSampleAssessment(observation: chapter.observation, recommendation: chapter.recommendation, uncertainty: chapter.uncertainty)
+            ReelGraphics.addCoachingPreview(CoachingPreviewCard(engine: engine, player: player, range: chapter.sourceRange,
+                assessment: assessment, heading: "\(String(format: "%02d", index + 1)) / \(chapter.title.uppercased())", evidenceLabel: evidenceLabel),
+                to: parent, canvas: canvas, type: type, onscreen: cursor.seconds..<(cursor + length).seconds)
+            cursor = cursor + length
+        }
+        let compositionVideo = AVMutableVideoComposition()
+        compositionVideo.renderSize = canvas
+        compositionVideo.frameDuration = CMTime(value: 1, timescale: 60)
+        compositionVideo.instructions = timeline
+        compositionVideo.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parent)
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPreset1920x1080) else {
+            throw PlatformError.media("Could not configure the coaching video exporter.")
+        }
+        exporter.videoComposition = compositionVideo
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [voiceMix] + (gameMix.map { [$0] } ?? [])
+        exporter.audioMix = mix
+        let artifact = try await ReelExporter.finish(exporter, destination: destination, duration: cursor.seconds,
+            clipCount: chapters.count, hasAudio: true, progress: progress)
+        return (artifact, starts)
     }
 
     private static func render(inputs: [MontageInput], transition: MontageTransition, transitionSeconds: Double,

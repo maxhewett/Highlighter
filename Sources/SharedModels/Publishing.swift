@@ -302,7 +302,7 @@ public struct DiscordWebhookConnection: Codable, Sendable {
 }
 
 public enum DiscordReelKind: String, Codable, Sendable {
-    case individual, daily
+    case individual, daily, coaching
 }
 
 public enum DiscordDeliveryState: String, Codable, Sendable {

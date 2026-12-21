@@ -5,7 +5,7 @@ export interface DetectedLoadout { build: 'Light' | 'Medium' | 'Heavy'; weapon?:
 export interface LoadoutSighting { time:number; player:string; perspective:HUDCue['perspective']; loadout:DetectedLoadout }
 export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; detectedEliminations?:number; usesCustomTitle?:boolean; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean; loadoutSightings?:LoadoutSighting[] }
 export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
-export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'|'coachingReview'|'coachingExternal'; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
+export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'|'coachingReview'|'coachingExternal'|'coachingVideo'; coachingReviewID?:string; coachingVideoRequested?:boolean; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export type ReelFrameStyle = 'replayDesk' | 'sideline' | 'scorebar' | 'contactSheet';
@@ -228,7 +228,7 @@ export interface DiscordSchedule {
  rankedSeason?:RankedReelSeason;
 }
 export interface DiscordDelivery {
- kind?:'individual'|'daily'; title?:string; cadence?:ReelCadence;
+ kind?:'individual'|'daily'|'coaching'; title?:string; cadence?:ReelCadence;
  id:string; reelID:string; day:string; scheduled:boolean; requestedManually?:boolean; state:'queued'|'sending'|'posted'|'failed'|'uncertain';
  createdAt:string; detail?:string; retryAfter?:string; postedAt?:string; messageURL?:string; messageID?:string;
  feedback?:{checkedAt:string; reactions:{name:string; customID?:string; count:number}[]};

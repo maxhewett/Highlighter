@@ -29,6 +29,7 @@
 .coach-progress { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; margin:10px 0; }
 .coach-progress strong { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .coach-progress progress { grid-column:1/-1; width:100%; accent-color:var(--colors-yellow); }
+.coach-failure-message { grid-column:1/-1; font-size:12px; margin:0 0 4px; color:var(--colors-secondary-text); overflow-wrap:anywhere; }
 .coach-sidebar a { display:inline-flex; align-items:center; gap:3px; font-size:12px; }
 .coach-summary .coach-heading { align-items:flex-start; }
 .coach-summary .coach-heading h3 { font-size:clamp(24px,4vw,36px); margin:9px 0 5px; overflow-wrap:anywhere; }
@@ -78,3 +79,20 @@
 .coach-comparison.paired { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .coach-comparison h4 { font:800 20px/1.15 var(--typography-display),sans-serif; text-transform:uppercase; margin:0 0 7px; }
 @media(max-width:900px){ .coach-comparison.paired { grid-template-columns:1fr; } }
+.coach-choice-label { margin:13px 0 6px; color:var(--colors-secondary-text); font-size:12px; font-weight:650; }
+.coach-choices { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-bottom:12px; }
+.coach-choices button { display:flex; align-items:center; text-align:left; gap:7px; padding:10px 7px; border:1px solid var(--colors-border); border-radius:var(--radii-small); background:var(--colors-surface); color:var(--colors-text); cursor:pointer; min-width:0; transition:background .16s,border-color .16s; }
+.coach-choices button.selected { border-color:var(--colors-yellow); background:color-mix(in srgb,var(--colors-yellow) 11%,var(--colors-surface)); }
+.coach-choices button.selected svg { color:var(--colors-yellow); }
+.coach-choices button svg { flex-shrink:0; }
+.coach-choices button span { display:grid; gap:4px; font-size:12px; font-weight:650; }
+.coach-choices button small { color:var(--colors-secondary-text); font-size:10px; font-weight:400; line-height:1.3; }
+.coach-note { width:100%; min-height:100px; display:block; margin:8px 0 12px; padding:11px; color:var(--colors-text); background:var(--colors-surface); border:1px solid var(--colors-border); border-radius:var(--radii-small); resize:vertical; font:inherit; }
+.coach-video-panel { box-shadow:0 8px 26px color-mix(in srgb,var(--colors-yellow) 5%,transparent); }
+.coach-video-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.coach-video-panel progress { width:100%; }
+.coach-video-chapters { display:grid; gap:5px; }
+.coach-video-chapters button { background:var(--colors-surface); border:1px solid var(--colors-border); border-radius:var(--radii-small); text-align:left; color:var(--colors-text); padding:12px; display:grid; gap:5px; cursor:pointer; }
+.coach-video-chapters button:hover { border-color:var(--colors-yellow); }
+.coach-video-chapters small { font-size:12px; color:var(--colors-secondary-text); line-height:1.5; }
+@media(prefers-reduced-motion:reduce){ .coach-choices button { transition:none; } }

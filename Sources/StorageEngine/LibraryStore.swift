@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 22, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 23, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -225,6 +225,15 @@ public actor LibraryStore {
                 BEGIN IMMEDIATE;
                 CREATE TABLE coaching_samples(job_id TEXT PRIMARY KEY REFERENCES jobs(id), json BLOB NOT NULL);
                 PRAGMA user_version=22;
+                COMMIT;
+                """)
+            }
+            if version < 23 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE coaching_notes(recording_id TEXT PRIMARY KEY REFERENCES recordings(id), json BLOB NOT NULL);
+                CREATE TABLE coaching_videos(job_id TEXT PRIMARY KEY REFERENCES jobs(id), review_id TEXT NOT NULL REFERENCES jobs(id), json BLOB NOT NULL);
+                PRAGMA user_version=23;
                 COMMIT;
                 """)
             }
@@ -467,7 +476,11 @@ public actor LibraryStore {
         } catch { try Self.execute(db, "ROLLBACK"); throw error }
     }
     public func save(_ recording: Recording) throws { try write("UPDATE recordings SET json=? WHERE id=?", [try json(recording), recording.id.uuidString]); changeContinuation.yield(()) }
-    public func save(_ job: PersistentJob) throws {
+    public func save(_ input: PersistentJob) throws {
+        var job = input
+        // A review can be upgraded to a video while its worker is saving progress.
+        if job.type == .coachingReview, job.coachingVideoRequested != true,
+           try self.job(job.id)?.coachingVideoRequested == true { job.coachingVideoRequested = true }
         if job.state == .failed, let error = job.error {
             try transaction {
                 try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
@@ -753,18 +766,26 @@ public actor LibraryStore {
         }.map(\.id)
     }
 
-    public func enqueueCoaching(recordingID: UUID, regenerate: Bool = false) throws -> PersistentJob {
+    public func enqueueCoaching(recordingID: UUID, regenerate: Bool = false, renderVideo: Bool = false) throws -> PersistentJob {
         guard let recording = try recording(recordingID), recording.state == .ready,
               recording.game == "the-finals", let analysis = try latestRecordingAnalysis(recording, fullOnly: true) else {
             throw PlatformError.invalid("Complete a full gameplay scan before starting a coaching review.")
         }
         let existing = try jobs().filter { $0.type == .coachingReview && $0.recordingID == recordingID }
-        if let active = existing.first(where: { $0.state == .queued || $0.state == .running }) { return active }
-        if !regenerate, let completed = existing.first(where: { $0.state == .completed && $0.scanRange == nil && $0.analysisSourceID == analysis.jobID }) {
-            return completed
+        if var active = existing.first(where: { $0.state == .queued || $0.state == .running }) {
+            guard active.scanRange == nil else { throw PlatformError.invalid("A clip review is already running for this recording.") }
+            if renderVideo, active.coachingVideoRequested != true {
+                active.coachingVideoRequested = true; try save(active)
+            }
+            return active
+        }
+        if !regenerate, let completed = existing.first(where: { $0.state == .completed && $0.scanRange == nil && $0.analysisSourceID == analysis.jobID }),
+           try coachingReview(completed.id)?.chapters.contains(where: { $0.sourceRange != nil }) == true {
+            return renderVideo ? try enqueueCoachingVideo(reviewID: completed.id) : completed
         }
         var job = PersistentJob(recordingID: recordingID, priority: -2, type: .coachingReview)
         job.analysisSourceID = analysis.jobID
+        job.coachingVideoRequested = renderVideo
         try insertJob(job)
         changeContinuation.yield(())
         return job
@@ -805,6 +826,119 @@ public actor LibraryStore {
             .map { try decoder.decode(CoachingReview.self, from: $0) }
     }
 
+    public func coachingReview(_ id: UUID) throws -> CoachingReview? {
+        guard let job = try job(id), job.state == .completed else { return nil }
+        if let row = try query("SELECT json FROM coaching_reviews WHERE job_id=?", [id.uuidString]).first {
+            return try decoder.decode(CoachingReview.self, from: row)
+        }
+        if let row = try query("SELECT report FROM coaching_external WHERE job_id=? AND report IS NOT NULL", [id.uuidString]).first {
+            return try decoder.decode(CoachingExternalReview.self, from: row).structuredReview
+        }
+        return nil
+    }
+
+    public func allCoachingReviews() throws -> [CoachingReview] {
+        let external = try externalCoachingReviews().compactMap(\.structuredReview).filter { try job($0.jobID)?.state == .completed }
+        return (try coachingReviews() + external).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func coachingNotes() throws -> [CoachingMatchNote] {
+        try query("SELECT json FROM coaching_notes").map { try decoder.decode(CoachingMatchNote.self, from: $0) }
+    }
+
+    @discardableResult public func saveCoachingNote(recordingID: UUID, text: String) throws -> CoachingMatchNote {
+        guard try recording(recordingID) != nil else { throw PlatformError.missing("Recording not found.") }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.utf8.count <= 4_000 else { throw PlatformError.invalid("Keep match notes under 4,000 bytes.") }
+        let note = CoachingMatchNote(recordingID: recordingID, text: cleaned)
+        if cleaned.isEmpty { try write("DELETE FROM coaching_notes WHERE recording_id=?", [recordingID.uuidString]) }
+        else { try write("INSERT OR REPLACE INTO coaching_notes(recording_id,json) VALUES(?,?)", [recordingID.uuidString, try json(note)]) }
+        changeContinuation.yield(())
+        return note
+    }
+
+    public func coachingHistory(for recording: Recording, embarkID: String?) throws -> (count: Int, notes: Int, text: String) {
+        let notes = Dictionary(uniqueKeysWithValues: try coachingNotes().map { ($0.recordingID, $0.text) })
+        var seen = Set<UUID>()
+        var history: [CoachingReview] = []
+        if let embarkID {
+            let local = try query("""
+                SELECT coaching_reviews.json FROM coaching_reviews JOIN jobs ON jobs.id=coaching_reviews.job_id
+                WHERE json_extract(coaching_reviews.json, '$.embarkID') = ? COLLATE NOCASE
+                AND json_extract(jobs.json, '$.state') = 'completed'
+                """, [embarkID]).map { try decoder.decode(CoachingReview.self, from: $0) }
+            let external = try query("""
+                SELECT coaching_external.report FROM coaching_external JOIN jobs ON jobs.id=coaching_external.job_id
+                WHERE json_extract(coaching_external.report, '$.structuredReview.embarkID') = ? COLLATE NOCASE
+                AND json_extract(jobs.json, '$.state') = 'completed'
+                """, [embarkID]).compactMap { try decoder.decode(CoachingExternalReview.self, from: $0).structuredReview }
+            history = (local + external).sorted {
+                $0.recordedAt == $1.recordedAt ? $0.createdAt > $1.createdAt : $0.recordedAt > $1.recordedAt
+            }
+        }
+        let prior = history.filter { review in
+            review.sampleRange == nil && review.recordingID != recording.id && review.recordedAt < recording.recordedAt &&
+                seen.insert(review.recordingID).inserted
+        }.prefix(5)
+        var lines: [String] = []
+        var noteCount = 0
+        if let current = notes[recording.id], !current.isEmpty {
+            lines.append("Player's current match notes: \(String(current.prefix(800)))"); noteCount += 1
+        }
+        for review in prior {
+            let date = review.recordedAt.formatted(date: .abbreviated, time: .omitted)
+            lines.append("Prior review \(date). Priorities: \(review.priorities.prefix(2).map { String($0.prefix(200)) }.joined(separator: "; "))")
+            if let strength = review.strengths.first { lines.append("Observed strength: \(strength.prefix(200))") }
+            if let practice = review.practice.first { lines.append("Practice target: \(practice.prefix(180))") }
+            if let note = notes[review.recordingID], !note.isEmpty {
+                lines.append("Player's notes for \(date): \(String(note.prefix(500)))"); noteCount += 1
+            }
+        }
+        return (prior.count, noteCount, lines.joined(separator: "\n"))
+    }
+
+    public func estimateRecordingCoaching(recordingID: UUID, model: String?, renderVideo: Bool, roster: [String], cliAvailable: Bool,
+                                          now: Date = Date()) throws -> CoachingExternalEstimate {
+        guard let source = try recording(recordingID), source.state == .ready, source.game == "the-finals",
+              let analysis = try latestRecordingAnalysis(source, fullOnly: true) else {
+            throw PlatformError.invalid("Complete a full gameplay scan before estimating a Codex review.")
+        }
+        let candidates = CoachingCandidate.select(cues: analysis.cues, duration: analysis.range.end,
+            sightings: analysis.loadoutSightings ?? source.loadoutSightings ?? [], player: source.player, requireFirstPersonEvidence: true)
+        guard !candidates.isEmpty else {
+            throw PlatformError.invalid("This recording has no confirmed first-person HUD evidence for a Codex review. Choose a recording with the player's own gameplay.")
+        }
+        let matching = WatchRoster.lookupIDs(roster).filter { WatchRoster.handle($0) == WatchRoster.handle(source.player) }
+        let identity = WatchRoster.lookupIDs([source.player]).first ?? (matching.count == 1 ? matching.first : nil)
+        let history = try coachingHistory(for: source, embarkID: identity)
+        let evidence = CoachingDirectEvidence(recording: source, analysis: analysis, embarkID: identity, candidates: candidates,
+            previousReviews: history.count, notesIncluded: history.notes, renderVideo: renderVideo)
+        let plan = try CoachingExternalPlan(recording: source, analysis: analysis, evidence: evidence, prior: history.text,
+            model: model, now: now, overhead: try coachingOverhead(model: model))
+        return try saveCoachingEstimate(plan, cliAvailable: cliAvailable, now: now)
+    }
+
+    private func coachingOverhead(model: String?) throws -> Int {
+        let requested = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = requested.flatMap { $0.isEmpty ? nil : $0 }
+        var overhead = CoachingExternalPlan.initialCLIOverhead
+        for receipt in try externalCoachingReviews().filter({ $0.model == normalized }).prefix(5) {
+            if let previousPlan = try externalCoachingPlan(receipt.jobID) {
+                overhead = max(overhead, receipt.inputTokens - previousPlan.estimatedPayloadTokens + 1_000)
+            }
+        }
+        return overhead
+    }
+
+    private func saveCoachingEstimate(_ plan: CoachingExternalPlan, cliAvailable: Bool, now: Date) throws -> CoachingExternalEstimate {
+        try transaction {
+            try write("DELETE FROM coaching_external WHERE job_id IS NULL AND expires<?", [String(now.timeIntervalSince1970)])
+            try write("INSERT INTO coaching_external(id,expires,plan) VALUES(?,?,?)",
+                      [plan.id.uuidString, String(plan.expiresAt.timeIntervalSince1970), try json(plan)])
+        }
+        return CoachingExternalEstimate(plan: plan, cliAvailable: cliAvailable)
+    }
+
     public func estimateExternalCoaching(reviewIDs: [UUID], model: String?, cliAvailable: Bool, visual: Bool = false,
                                           now: Date = Date()) throws -> CoachingExternalEstimate {
         let ids = Set(reviewIDs)
@@ -812,15 +946,7 @@ public actor LibraryStore {
         guard !selected.isEmpty, selected.count <= 20, selected.count == ids.count else {
             throw PlatformError.invalid("Select up to 20 completed local coaching reviews.")
         }
-        let requestedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = requestedModel.flatMap { $0.isEmpty ? nil : $0 }
-        let previous = try externalCoachingReviews().filter { $0.model == normalized }.prefix(5)
-        var overhead = CoachingExternalPlan.initialCLIOverhead
-        for receipt in previous {
-            if let previousPlan = try externalCoachingPlan(receipt.jobID) {
-                overhead = max(overhead, receipt.inputTokens - previousPlan.estimatedPayloadTokens + 1_000)
-            }
-        }
+        let overhead = try coachingOverhead(model: model)
         let plan: CoachingExternalPlan
         if visual {
             guard selected.count == 1, let review = selected.first, let sample = try coachingSample(review.jobID) else {
@@ -828,12 +954,7 @@ public actor LibraryStore {
             }
             plan = try CoachingExternalPlan(review: review, sample: sample, model: model, now: now, overhead: overhead)
         } else { plan = try CoachingExternalPlan(reviews: selected, model: model, now: now, overhead: overhead) }
-        try transaction {
-            try write("DELETE FROM coaching_external WHERE job_id IS NULL AND expires<?", [String(now.timeIntervalSince1970)])
-            try write("INSERT INTO coaching_external(id,expires,plan) VALUES(?,?,?)",
-                      [plan.id.uuidString, String(plan.expiresAt.timeIntervalSince1970), try json(plan)])
-        }
-        return CoachingExternalEstimate(plan: plan, cliAvailable: cliAvailable)
+        return try saveCoachingEstimate(plan, cliAvailable: cliAvailable, now: now)
     }
 
     public func approveExternalCoaching(_ id: UUID, now: Date = Date()) throws -> PersistentJob {
@@ -844,7 +965,9 @@ public actor LibraryStore {
             throw PlatformError.invalid("This estimate expired or was declined. Create a new estimate.")
         }
         let plan = try decoder.decode(CoachingExternalPlan.self, from: data)
-        let job = PersistentJob(recordingID: nil, priority: -2, type: .coachingExternal)
+        var job = PersistentJob(recordingID: plan.directEvidence?.recordingID, priority: -2, type: .coachingExternal)
+        job.analysisSourceID = plan.directEvidence?.analysisID
+        job.coachingVideoRequested = plan.directEvidence?.renderVideo
         try transaction {
             try insertJob(job)
             try write("UPDATE coaching_external SET job_id=? WHERE id=?", [job.id.uuidString, plan.id.uuidString])
@@ -886,6 +1009,9 @@ public actor LibraryStore {
         try transaction {
             try write("UPDATE coaching_external SET report=? WHERE job_id=?", [try json(review), job.id.uuidString])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            if job.coachingVideoRequested == true, let structured = review.structuredReview {
+                try insertJob(makeCoachingVideoJob(structured))
+            }
         }
     }
 
@@ -907,6 +1033,50 @@ public actor LibraryStore {
             if let sample {
                 try write("INSERT INTO coaching_samples(job_id,json) VALUES(?,?)", [review.jobID.uuidString, try json(sample)])
             }
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+            if job.coachingVideoRequested == true { try insertJob(makeCoachingVideoJob(review)) }
+        }
+    }
+
+    private func makeCoachingVideoJob(_ review: CoachingReview) -> PersistentJob {
+        var job = PersistentJob(recordingID: review.recordingID, priority: -2, type: .coachingVideo)
+        job.coachingReviewID = review.jobID; job.analysisSourceID = review.analysisID
+        return job
+    }
+
+    public func enqueueCoachingVideo(reviewID: UUID, regenerate: Bool = false) throws -> PersistentJob {
+        guard let review = try coachingReview(reviewID), !review.chapters.isEmpty else {
+            throw PlatformError.invalid("Choose a completed coaching review with evidence chapters.")
+        }
+        let matching = try jobs().filter { $0.type == .coachingVideo && $0.coachingReviewID == reviewID }
+        if let active = matching.first(where: { $0.state == .queued || $0.state == .running }) { return active }
+        if !regenerate, let finished = matching.first(where: { $0.state == .completed }), try coachingVideo(finished.id) != nil { return finished }
+        let job = makeCoachingVideoJob(review)
+        try insertJob(job); changeContinuation.yield(())
+        return job
+    }
+
+    public func coachingVideo(_ id: UUID) throws -> CoachingVideoReport? {
+        try query("SELECT json FROM coaching_videos WHERE job_id=?", [id.uuidString]).first.map {
+            try decoder.decode(CoachingVideoReport.self, from: $0)
+        }
+    }
+
+    public func coachingVideos() throws -> [CoachingVideoReport] {
+        try query("SELECT coaching_videos.json FROM coaching_videos JOIN jobs ON jobs.id=coaching_videos.job_id ORDER BY jobs.rowid DESC LIMIT 100")
+            .map { try decoder.decode(CoachingVideoReport.self, from: $0) }
+    }
+
+    public func completeCoachingVideo(_ report: CoachingVideoReport) throws {
+        try Task.checkCancellation()
+        guard var job = try job(report.jobID), job.type == .coachingVideo, job.state == .running,
+              job.coachingReviewID == report.reviewID, job.recordingID == report.recordingID,
+              report.artifact.audioTracks > 0, !report.chapters.isEmpty, report.chapterStarts.count == report.chapters.count else {
+            throw PlatformError.invalid("The coaching video job is no longer running.")
+        }
+        job.state = .completed; job.progress = 1; job.completedAt = Date(); job.reelTitle = report.title
+        try transaction {
+            try write("INSERT INTO coaching_videos(job_id,review_id,json) VALUES(?,?,?)", [report.jobID.uuidString, report.reviewID.uuidString, try json(report)])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
         }
     }

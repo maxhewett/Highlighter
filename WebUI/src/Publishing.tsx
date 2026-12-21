@@ -335,7 +335,7 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
         {delivery.kind === 'daily' && (build?.state === 'completed' || delivery.state === 'posted') &&
           <a href={`#daily-reels?reel=${delivery.reelID}`}>View reel</a>}
         {(delivery.state === 'posted' || build?.state === 'completed') && !removedReels.has(delivery.reelID) &&
-          <a href={delivery.kind === 'individual' ? reelURL(delivery.reelID, true) : montageURL(delivery.reelID, true)}>Download reel</a>}
+          <a href={delivery.kind === 'coaching' ? `/api/v1/coach/videos/${delivery.reelID}/video` : delivery.kind === 'individual' ? reelURL(delivery.reelID, true) : montageURL(delivery.reelID, true)} download={delivery.kind === 'coaching' ? 'highlighter-coaching.mp4' : undefined}>{delivery.kind === 'coaching' ? 'Download coaching video' : 'Download reel'}</a>}
         {delivery.messageURL && <a href={delivery.messageURL} target="_blank" rel="noreferrer">Open in Discord <ArrowUpRight size={13}/></a>}
         {delivery.state === 'failed' && configured && <button className="secondary-button" disabled={working} type="button" onClick={() => void retry(delivery)}>
           <RotateCcw size={14}/>

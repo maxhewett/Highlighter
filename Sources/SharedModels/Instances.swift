@@ -302,8 +302,8 @@ public struct ChildMontageMedia: Codable, Sendable, Equatable {
 
 /// Versioned task commands used by the existing paired SwiftBot and instance transports.
 public enum InstanceTaskAction: String, Codable, Sendable {
-    case status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline, catalog, shareReview
-    public var requiresWrite: Bool { [.scan, .coach, .sample, .reel, .post, .estimate, .approve, .decline, .shareReview].contains(self) }
+    case status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline, catalog, shareReview, coachingVideo
+    public var requiresWrite: Bool { [.scan, .coach, .sample, .reel, .post, .estimate, .approve, .decline, .shareReview, .coachingVideo].contains(self) }
 }
 
 public enum InstanceTaskCatalog: String, Codable, Sendable {
@@ -327,6 +327,8 @@ public struct InstanceTaskSelection: Codable, Sendable {
     public let visual: Bool?
     public let catalog: InstanceTaskCatalog?
     public let page: Int?
+    public let engine: CoachingReviewEngine?
+    public let renderVideo: Bool?
 }
 
 public struct InstanceTaskCommand: Codable, Sendable {
@@ -364,13 +366,16 @@ public struct InstanceTaskJob: Codable, Sendable {
     public let visualReview: Bool?
     public let recordingID: UUID?
     public let localReviewID: UUID?
+    public let canRenderVideo: Bool?
     public init(_ job: PersistentJob, title: String? = nil, player: String? = nil, recordedAt: Date? = nil,
-                publishable: Bool? = nil, visualReview: Bool? = nil, recordingID: UUID? = nil, localReviewID: UUID? = nil) {
+                publishable: Bool? = nil, visualReview: Bool? = nil, recordingID: UUID? = nil, localReviewID: UUID? = nil,
+                canRenderVideo: Bool? = nil) {
         id = job.id; type = job.type; state = job.state; progress = job.progress; error = job.error.map { String($0.prefix(300)) }
         self.title = title ?? job.reelTitle ?? job.montageRequest?.title ?? job.montageRequest?.defaultTitle
         self.player = player; self.recordedAt = recordedAt ?? job.createdAt
         self.publishable = publishable; self.visualReview = visualReview
         self.recordingID = recordingID ?? job.recordingID; self.localReviewID = localReviewID
+        self.canRenderVideo = canRenderVideo
     }
 }
 

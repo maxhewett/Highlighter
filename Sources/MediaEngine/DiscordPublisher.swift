@@ -775,6 +775,13 @@ public actor DiscordPublisher {
     }
 
     private func reel(_ id: UUID) async throws -> DiscordReel? {
+        if let video = try await store.coachingVideo(id), let job = try await store.job(id), job.state == .completed,
+           let recording = try await store.recording(video.recordingID) {
+            let day = String(recording.recordedAt.ISO8601Format().prefix(10))
+            return DiscordReel(kind: .coaching, title: video.title, day: day,
+                caption: "Coaching review for \(video.player) · \(recording.recordedAt.formatted(date: .long, time: .omitted))",
+                filename: "highlighter-coaching-\(day).mp4", artifact: video.artifact, opening: 0)
+        }
         if let report = try await store.montage(id) {
             let request = report.plan.request
             return DiscordReel(kind: .daily, title: request.title ?? request.defaultTitle, day: request.dateLabel,

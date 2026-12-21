@@ -21,6 +21,30 @@ import JobEngine
     #expect(ExternalCoachingPipeline.usage(in: #"{"type":"turn.failed"}"#) == nil)
 }
 
+@Test func coachingNarrationExpandsTimingWithoutChangingWeaponNames() {
+    let spoken = CoachingNarrationText.spoken("At 0:05, wait 5s or 2–3s, then reset after 500ms. At 1m 5s, keep 1s of cover. M11 and XP-54. 2x HP and RS.")
+    #expect(spoken == "At 5 seconds, wait 5 seconds or 2 to 3 seconds, then reset after 500 milliseconds. At 1 minute and 5 seconds, keep 1 second of cover. M11 and XP-54. 2 times health points and rank score.")
+    #expect(CoachingNarrationText.spoken(spoken) == spoken)
+    #expect(CoachingNarrationText.spoken("At 29.00 seconds, health 17/250 from firstPerson. At 1:17.") == "At 29 seconds, health 17 out of 250 from first person. At 1 minute and 17 seconds.")
+}
+
+@Test func narratedCoachingUsesVerifiedLeadInAndDropsUnverifiedChapters() throws {
+    let source = Recording(path: "/tmp/fixture.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"), fingerprint: "synthetic", fileSize: 1, modified: 1)
+    let analysis = ReelReport(jobID: UUID(), recordingID: source.id, sourceFingerprint: source.fingerprint,
+        detector: "synthetic", detectorVersion: 1, range: .init(start: 0, end: 20), decodedFrames: 1, sampledFrames: 1,
+        scanSeconds: 1, cues: [], segments: [], artifact: nil)
+    let safe = CoachingChapter(candidate: .init(time: 5, kind: .death, evidence: [], frameTimes: [1, 2, 4]), reviewedFrames: [1, 2, 4],
+        observation: "At 4s the player is alive.", recommendation: "Reset for 2s.", uncertainty: "Cause unclear.")
+    let spectator = CoachingChapter(candidate: .init(time: 12, kind: .positive, evidence: [], frameTimes: [12]), reviewedFrames: [12],
+        observation: "Spectator fixture.", recommendation: "Review", uncertainty: "Unknown")
+    let review = CoachingReview(jobID: UUID(), recording: source, analysis: analysis, chapters: [safe, spectator],
+        summary: "Synthetic", strengths: [], priorities: [], practice: [], previousReviews: 0)
+    let video = try CoachingVideoPlanner.chapters(for: review, sourceDuration: 20, verifiedRanges: [5: .init(start: 1, end: 4.8)])
+    #expect(video.count == 1 && video[0].sourceRange.end == 4.8 && video[0].anchor == 4)
+    #expect(video[0].narration.contains("4 seconds") && video[0].narration.contains("2 seconds"))
+    #expect(throws: PlatformError.self) { _ = try CoachingVideoPlanner.chapters(for: review, sourceDuration: 20, verifiedRanges: [:]) }
+}
+
 @Test func deletingHighlightsCanReprocessOrPersistentlySkipTheRecording() async throws {
     let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
     let captures = root.appendingPathComponent("captures")

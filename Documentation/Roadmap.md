@@ -54,7 +54,10 @@
 - [x] H07f Queue selected recording, date-range and clip coaching tasks from SwiftBot, select paired task servers, approve external estimates, and inspect reel and delivery jobs.
 - [x] H07g Provide paginated recording and task catalogs for Discord pickers and share saved coaching review summaries after explicit confirmation.
 - [ ] H07c Validate tactical observations and longitudinal coaching on annotated recordings and paired perspectives.
-- [ ] H07d Add local communication transcription, player training profiles and an approved narrated coaching-video production pipeline.
+- [x] H07d Queue and render narrated coaching videos locally from saved reviews with Kokoro, a macOS voice fallback, decision pauses and chapter timestamps.
+- [x] H07h Select Apple or approved Codex analysis directly, choose report-only or narrated video, and retain match notes and prior priorities for identified players.
+- [x] H07j Verify first-person coaching windows using the existing HUD evidence, trim death chapters before spectator view, and expand spoken time abbreviations.
+- [ ] H07i Add local communication transcription, richer player training profiles and validated longitudinal metrics.
 - [x] H08 Group combat and objective cues into plays and choose endings using HUD gaps, death cards, perspective changes, and relative audio lulls.
 - [x] H09 Re-edit saved analyses, show play boundaries, and give downloaded highlights descriptive names.
 - [x] H10 Display linked match modes and Cashout-family HUD evidence. Support library titles independent of source paths.

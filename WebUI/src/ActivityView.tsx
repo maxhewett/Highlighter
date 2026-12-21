@@ -37,8 +37,8 @@ export function ActivityView({jobs, recordings, refresh, canManage}: {
     const recording = recordings.find(item => item.id === job.recordingID);
     const title = job.reelTitle ?? (job.type === 'dailyMontage'
       ? job.montageRequest?.title || `Daily reel · ${job.montageRequest?.day ?? ''}`
-      : job.type === 'coachingExternal' ? 'Approved extended review' : recording ? recordingTitle(recording) : 'Recording');
-    const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' : job.type === 'coachingReview' ? 'Coaching review' : job.type === 'coachingExternal' ? 'Extended coaching' :
+      : job.type === 'coachingExternal' ? 'Codex review' : recording ? recordingTitle(recording) : 'Recording');
+    const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' : job.type === 'coachingReview' ? 'Coaching review' : job.type === 'coachingExternal' ? 'Codex coaching' : job.type === 'coachingVideo' ? 'Narrated coaching video' :
       job.analysisSourceID ? 'Re-edit' : 'Highlight reel';
     const active = job.state === 'queued' || job.state === 'running';
     const Icon = job.state === 'running' ? LoaderCircle : job.state === 'completed' ? Check : Clock3;

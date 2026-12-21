@@ -345,6 +345,19 @@ public struct TheFinalsHUDTracker: Sendable {
         isSpectatorFooter(tokens(reading?.text ?? ""))
     }
 
+    /// Require visible living-player HUD evidence, and give spectator/death indicators priority.
+    public static func coachingPerspective(active: HUDReading?, footer: HUDReading?, death: HUDReading?, player: String) -> HUDPerspective {
+        if isSpectatorFooter(footer) || tokens(death?.text ?? "").joined().hasPrefix("ELIMINATEDBY") {
+            return .spectator
+        }
+        guard let active, let health = healthLine(active), health.confidence >= 0.75,
+              let observed = firstPersonPlayer(active).flatMap(WatchRoster.handle) else { return .unknown }
+        let hp = health.text.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard hp.count == 2, hp[0] > 0, hp[0] <= hp[1] else { return .unknown }
+        if let expected = WatchRoster.handle(player), expected != "local player", expected != observed { return .unknown }
+        return .firstPerson
+    }
+
     public static func loadoutReading(active: HUDReading, footer: HUDReading, death: HUDReading,
                                       equipment: HUDReading, player: String, perspective: HUDPerspective,
                                       alternatePlayer: String? = nil) -> DetectedLoadout? {

@@ -623,6 +623,54 @@ extension FrameAnalyzer {
         return context.makeImage()
     }
 
+    /// Probe only the proposed coaching window using the existing Finals HUD regions.
+    /// Unknown or spectator samples break the playable interval.
+    public static func coachingWindow(source: URL, anchor: Double, kind: CoachingCandidate.Kind,
+                                     bounds: ScanRange, player: String) async throws -> (range: ScanRange, frameTimes: [Double])? {
+        let start = max(bounds.start, anchor - (kind == .death ? 9 : 7))
+        let end = min(bounds.end - 0.05, anchor + (kind == .death ? -0.15 : 5))
+        guard start.isFinite, end.isFinite, end - start >= 1.25 else { return nil }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1920, height: 1080)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let regions = TheFinalsHUDTracker.profile.regions.filter {
+            [TheFinalsHUDTracker.activePlayer, TheFinalsHUDTracker.spectator, TheFinalsHUDTracker.death].contains($0.id)
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+        var samples: [(time: Double, perspective: HUDPerspective)] = []
+        var times = Array(stride(from: start, through: end, by: 0.65))
+        if let last = times.last, end - last > 0.25 { times.append(end) }
+        for time in times {
+            try Task.checkCancellation()
+            guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 60000)),
+                  frame.actualTime.seconds.isFinite, abs(frame.actualTime.seconds - time) <= 0.12 else {
+                samples.append((time, .unknown)); continue
+            }
+            var readings: [String: HUDReading] = [:]
+            for region in regions {
+                guard let crop = bannerCrop(frame.image, region: region) else { continue }
+                try VNImageRequestHandler(cgImage: crop).perform([request])
+                let lines = (request.results ?? []).compactMap { observation -> HUDTextLine? in
+                    guard let text = observation.topCandidates(1).first else { return nil }
+                    return .init(text: text.string, x: observation.boundingBox.minX, y: 1 - observation.boundingBox.midY,
+                                 confidence: Double(text.confidence))
+                }
+                readings[region.id] = HUDReading(text: lines.map(\.text).joined(separator: " "), confidence: lines.first?.confidence ?? 0, lines: lines)
+            }
+            let perspective = TheFinalsHUDTracker.coachingPerspective(active: readings[TheFinalsHUDTracker.activePlayer],
+                footer: readings[TheFinalsHUDTracker.spectator], death: readings[TheFinalsHUDTracker.death], player: player)
+            samples.append((frame.actualTime.seconds, perspective))
+        }
+        guard let run = CoachingCandidate.firstPersonRun(samples, near: anchor, kind: kind),
+              let first = run.first, let last = run.last else { return nil }
+        return (ScanRange(start: first, end: last), [first, run[run.count / 2], last])
+    }
+
     /// Experimental loadout labels from the 1080p first-person and spectator samples.
     public static func observedLoadouts(source: URL, within range: ScanRange, cues: [HUDCue],
                                         configuredPlayer: String) async throws -> [LoadoutSighting] {
