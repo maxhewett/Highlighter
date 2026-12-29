@@ -28,8 +28,10 @@ public enum FrustrationWording: String, Codable, Sendable, Equatable {
     }
 
     private static let swear = #"(?:(?:fuck|shit|damn)\w* )?"#
+    private static let adverb = #"(?:(?:probably|really|definitely|honestly|just|never|fucking) )*"#
     private static let regretPatterns = [
-        #"\bshould(?:n't| not)? ?(?:have|'ve) (?!to\b)"#,
+        // Regret is about what someone did, so "it should have been" does not count. The subject is often dropped.
+        #"(?:\b(?:i|we|you|he|she|they) |(?:^|[,.!?] ?|\bfuck |\bshit |\bdamn ))\#(adverb)should(?:n't| not)? ?(?:have|'ve) (?!to\b)"#,
         #"\bmy (?:bad|fault)\b"#,
         #"\bwhy (?:did|would|do) i\b"#,
         #"\bi (?:messed|fucked|screwed) (?:that |it |this )?up\b"#,

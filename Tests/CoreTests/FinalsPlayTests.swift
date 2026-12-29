@@ -644,7 +644,7 @@ private let laughing = HighlightSelection(events: HighlightSelection.defaultEven
 }
 
 @Test func frustrationNeedsAComplaintOrRegret() throws {
-    for text in ["I shouldn't have pushed that", "Fuck, I shouldn’t have pushed that", "We should have won that one",
+    for text in ["I shouldn't have pushed that", "Shouldn't have pushed that", "I probably should've waited", "Fuck, I shouldn’t have pushed that", "We should have won that one",
                  "Yeah, that's my bad.", "How did I miss that?"] {
         #expect(FrustrationWording(text) == .regret, "\(text)")
     }
@@ -653,7 +653,7 @@ private let laughing = HighlightSelection(events: HighlightSelection.defaultEven
     }
     // Swearing alone, praise and calm questions are not frustration.
     for text in ["Fuck off!", "What the fuck?", "Oh, for fuck's sake.", "Holy shit", "Good shit", "Why is it so dark in here?",
-                 "We should have to go left", "Three, two, one"] {
+                 "We should have to go left", "That should have been a door", "I think it should have opened", "Three, two, one"] {
         #expect(FrustrationWording(text) == nil, "\(text)")
     }
 }

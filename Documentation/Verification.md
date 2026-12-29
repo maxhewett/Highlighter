@@ -36,7 +36,7 @@ An earlier version asked AVAssetReader for 16 kHz audio. Buffer sizes varied bet
 
 ## Frustrated moments, 29 December 2026
 
-The same seven recordings were transcribed on the same Mac with macOS 27.2.1. The analyzer listed 14 moments, 8 complaints and 6 regrets, with none in one recording. The owner reviewed eight earlier samples and chose complaints and regret over bare swearing. The wording rules were then written against these transcripts, so this is not a measure of accuracy.
+The same seven recordings were transcribed on the same Mac with macOS 27.2.1. The owner first reviewed eight samples and chose complaints and regret over bare swearing. The wording rules were then written against these transcripts, and the analyzer listed 14 moments. The owner judged three more and rejected one, a “should have been” remark that was not about a person. The regret wording now needs a person or a dropped subject. Applied again to the saved transcripts, the rules list 13 moments, 8 complaints and 5 regrets, with none in one recording. This is not a measure of accuracy.
 
 Apple's on-device language model was also tried on 106 moments that contained swearing, complaints or regret. It labelled 98 of them frustrated, including plain praise, so it is not used.
 
