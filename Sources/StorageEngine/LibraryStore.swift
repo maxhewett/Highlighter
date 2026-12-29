@@ -614,6 +614,9 @@ public actor LibraryStore {
 
     private struct VoiceSighting: Codable { let voiceID: UUID; let recordingID: UUID; let voice: DetectedVoice }
 
+    /// The voices touched by the last name, merge or ignore, as they were before it. Only kept in memory.
+    private var voiceUndo: (profiles: [VoiceProfile], sightings: [VoiceSighting])?
+
     private func voiceSightings() throws -> [VoiceSighting] {
         try query("SELECT json FROM voice_sightings").map { try decoder.decode(VoiceSighting.self, from: $0) }
     }
@@ -644,7 +647,8 @@ public actor LibraryStore {
             }, samples: VoiceSample.pick(from: heard.map { ($0.recordingID, $0.voice.segments) }).count)
         }
         return try VoiceLibrary(enabled: voiceSettings().enabled, detail: problem, modelInstalled: modelInstalled, voices: voices,
-                                checkedRecordings: voiceScans(), uncheckedRecordings: recordingsWithoutVoiceScan().count)
+                                checkedRecordings: voiceScans(), uncheckedRecordings: recordingsWithoutVoiceScan().count,
+                                canUndo: voiceUndo != nil)
     }
 
     public func voiceSamples(_ id: UUID) throws -> [VoiceSample] {
@@ -716,6 +720,7 @@ public actor LibraryStore {
             try write("DELETE FROM voices WHERE json_extract(json,'$.name') IS NULL AND id NOT IN (SELECT voice_id FROM voice_sightings)", [])
             try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
         }
+        voiceUndo = nil
     }
 
     private func saveVoiceSighting(_ sighting: VoiceSighting) throws {
@@ -730,7 +735,8 @@ public actor LibraryStore {
 
     /// Changes only what is given. An empty name removes the name, and a Discord member replaces it.
     public func updateVoice(_ id: UUID, name input: String? = nil, discord: DiscordPlayerMember? = nil, ignored: Bool? = nil) throws {
-        var profile = try voiceProfile(id)
+        let before = try voiceProfile(id)
+        var profile = before
         if let input = discord?.displayName ?? input {
             let name = try VoiceProfile.validatedName(input)
             if let taken = try voiceProfiles().first(where: { other in
@@ -745,7 +751,9 @@ public actor LibraryStore {
             profile.discord = discord
         }
         if let ignored { profile.ignored = ignored ? true : nil }
+        let sightings = try voiceSightings().filter { $0.voiceID == id }
         try write("UPDATE voices SET json=? WHERE id=?", [try json(profile), id.uuidString])
+        voiceUndo = ([before], sightings)
         changeContinuation.yield(())
     }
 
@@ -753,7 +761,8 @@ public actor LibraryStore {
     public func combineVoice(_ id: UUID, into target: UUID) throws {
         guard id != target else { throw PlatformError.invalid("Choose a different voice.") }
         let source = try voiceProfile(id)
-        var kept = try voiceProfile(target)
+        let before = try voiceProfile(target)
+        var kept = before
         if kept.name == nil {
             kept.name = source.name
             kept.discord = source.discord
@@ -774,6 +783,22 @@ public actor LibraryStore {
             try write("DELETE FROM voices WHERE id=?", [id.uuidString])
             try write("UPDATE voices SET json=? WHERE id=?", [try json(kept), target.uuidString])
         }
+        voiceUndo = ([source, before], sightings.filter { [id, target].contains($0.voiceID) })
+    }
+
+    /// Puts back the voices from before the last name, merge or ignore. A new scan or a deletion ends that chance.
+    public func undoVoiceChange() throws {
+        guard let undo = voiceUndo else { throw PlatformError.invalid("There is nothing to undo any more.") }
+        let sightings = try undo.sightings.filter { try recording($0.recordingID) != nil }
+        try transaction {
+            for profile in undo.profiles {
+                try write("DELETE FROM voices WHERE id=?", [profile.id.uuidString])
+                try write("INSERT INTO voices VALUES(?,?)", [profile.id.uuidString, try json(profile)])
+            }
+            for sighting in sightings { try saveVoiceSighting(sighting) }
+        }
+        voiceUndo = nil
+        changeContinuation.yield(())
     }
 
     public func deleteVoice(_ id: UUID) throws {
@@ -792,6 +817,7 @@ public actor LibraryStore {
 
     /// Voiceprints identify people, so deleted ones are overwritten in the database file and its log.
     private func erasingVoices(_ body: () throws -> Void) throws {
+        voiceUndo = nil
         try Self.execute(db, "PRAGMA secure_delete=ON")
         defer { try? Self.execute(db, "PRAGMA secure_delete=OFF") }
         try transaction(body)

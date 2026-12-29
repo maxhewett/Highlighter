@@ -263,7 +263,7 @@ private struct VoiceFixture {
         let requests: [(HTTPMethod, String, String?)] = [
             (.GET, "voices", nil), (.GET, "voices/people", nil), (.GET, "voices/\(voiceID)/samples/0", nil), (.DELETE, "voices", nil), (.DELETE, "voices/\(voiceID)", nil),
             (.PATCH, "voices/\(voiceID)", #"{"name":"Ana"}"#), (.POST, "voices/\(voiceID)/combine", #"{"into":"\#(UUID())"}"#),
-            (.POST, "voices/scan", "{}"), (.PUT, "settings/voices", #"{"enabled":false}"#),
+            (.POST, "voices/undo", nil), (.POST, "voices/scan", "{}"), (.PUT, "settings/voices", #"{"enabled":false}"#),
         ]
         for (method, path, body) in requests {
             try await app.testing().test(method, "/api/v1/" + path, headers: headers, body: body.map { ByteBuffer(string: $0) },
@@ -348,6 +348,50 @@ private struct VoiceFixture {
     try await store.combineVoice(third, into: announcer)
     voices = try await fixture.library().voices
     #expect(voices.count == 1 && !voices[0].ignored && voices[0].name == "Announcer")
+}
+
+@Test func theLastVoiceChangeCanBeUndoneUntilVoicesChangeAgain() async throws {
+    let fixture = try await VoiceFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let store = fixture.store
+    func heard() async throws -> [String] {
+        try await fixture.library().voices.map { "\($0.number) \($0.name ?? "-") \($0.ignored) \($0.appearances.map(\.seconds)) \($0.samples)" }
+    }
+    try await store.updateVoiceSettings(.init(enabled: true))
+    await #expect(throws: PlatformError.self) { try await store.undoVoiceChange() }
+    // Both voices are in both recordings, so a merge has to join their speech in each one.
+    try await fixture.scan(0, hearing: [voice(ana), voice(ben, from: 100, seconds: 30)])
+    try await fixture.scan(1, hearing: [voice(ana, seconds: 20), voice(ben, from: 50, seconds: 25)])
+    let ids = try await fixture.library().voices.map(\.id)
+    #expect(try await fixture.library().canUndo == false)
+    try await store.updateVoice(ids[0], name: "Ana")
+    let before = try await heard()
+
+    try await store.combineVoice(ids[1], into: ids[0])
+    #expect(try await heard() != before)
+    #expect(try await fixture.library().canUndo)
+    try await store.undoVoiceChange()
+    #expect(try await heard() == before)
+    #expect(try await fixture.library().voices.map(\.id) == ids)
+    // One step only, and later recordings match the separated voices again.
+    #expect(try await fixture.library().canUndo == false)
+    await #expect(throws: PlatformError.self) { try await store.undoVoiceChange() }
+
+    try await store.updateVoice(ids[1], ignored: true)
+    try await store.undoVoiceChange()
+    #expect(try await heard() == before)
+    try await store.updateVoice(ids[0], name: "Someone else")
+    try await store.undoVoiceChange()
+    #expect(try await heard() == before)
+
+    // A scan or a deletion ends the chance to undo, so nothing deleted can come back.
+    try await store.combineVoice(ids[1], into: ids[0])
+    try await fixture.scan(1, hearing: [voice(ana)])
+    #expect(try await fixture.library().canUndo == false)
+    try await store.updateVoice(ids[0], name: "Ana B")
+    try await store.deleteVoice(ids[0])
+    await #expect(throws: PlatformError.self) { try await store.undoVoiceChange() }
+    #expect(try await fixture.library().voices.isEmpty)
 }
 
 @Test func swiftBotSendsDiscordMembersOnlyWhenVoicesNeedThem() async throws {

@@ -114,6 +114,7 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | PATCH | /api/v1/voices/:uuid | Change only what is sent: `name` (up to 40 characters, empty removes it), `discordUserID` from the people list, which also sets the name, or `ignored` |
 | GET | /api/v1/voices/people | Discord members for tagging voices. `source` is `swiftBot`, `parent`, or missing when nothing supplies them. |
 | POST | /api/v1/voices/:uuid/combine | Move everything from this voice to the voice in `into` and remove this one |
+| POST | /api/v1/voices/undo | Take back the last name, merge or ignore. `canUndo` in the voice list says whether there is one. |
 | GET | /api/v1/voices/:uuid/samples/:index | A WAV of up to six seconds, cut from the recording on request |
 | DELETE | /api/v1/voices/:uuid | Delete one voice and its voiceprint |
 | DELETE | /api/v1/voices | Delete every voice and forget which recordings were checked |

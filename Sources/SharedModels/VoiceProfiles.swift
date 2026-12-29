@@ -78,9 +78,11 @@ public struct VoiceLibrary: Codable, Sendable {
     public let voices: [VoiceSummary]
     public let checkedRecordings: [UUID]
     public let uncheckedRecordings: Int
+    /// Whether the last name, merge or ignore can still be undone.
+    public let canUndo: Bool
 
     public init(enabled: Bool, detail: String?, modelInstalled: Bool, voices: [VoiceSummary], checkedRecordings: [UUID],
-                uncheckedRecordings: Int) {
+                uncheckedRecordings: Int, canUndo: Bool) {
         self.enabled = enabled
         available = detail == nil
         self.detail = detail
@@ -88,6 +90,7 @@ public struct VoiceLibrary: Codable, Sendable {
         self.voices = voices
         self.checkedRecordings = checkedRecordings
         self.uncheckedRecordings = uncheckedRecordings
+        self.canUndo = canUndo
     }
 }
 

@@ -658,6 +658,10 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let voiceID = try id(req), input = try req.content.decode(VoiceCombineRequest.self)
         return try await voiceChange { try await store.combineVoice(voiceID, into: input.into) }
     }
+    voices.post("undo") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await voiceChange { try await store.undoVoiceChange() }
+    }
     voices.delete(":id") { req async throws -> Response in
         try requireManagementAccess(req)
         let voiceID = try id(req)
