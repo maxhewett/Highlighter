@@ -527,8 +527,8 @@ private func steal(at time: Double) -> HUDCue {
 
 /// Synthetic classifier windows. They exercise the edit rules and say nothing about recognition accuracy.
 private func laugh(_ start: Double, seconds: Double = 3) throws -> HUDCue {
-    let windows = stride(from: start, to: start + seconds - 0.75, by: 0.75).map {
-        LaughterWindow(start: $0, end: $0 + 1.5, confidence: 0.9)
+    let windows = stride(from: start, through: start + seconds - LaughterWindow.duration, by: LaughterWindow.spacing).map {
+        LaughterWindow(start: $0, end: $0 + LaughterWindow.duration, confidence: 0.9)
     }
     return try #require(HUDCue.laughter(in: windows).first)
 }
@@ -537,16 +537,39 @@ private let laughing = HighlightSelection(events: HighlightSelection.defaultEven
 
 @Test func laughterNeedsSustainedConfidentWindows() throws {
     func windows(_ values: [Double], from start: Double = 10) -> [LaughterWindow] {
-        values.enumerated().map { .init(start: start + Double($0.offset) * 0.75, end: start + Double($0.offset) * 0.75 + 1.5, confidence: $0.element) }
+        values.enumerated().map {
+            let start = start + Double($0.offset) * LaughterWindow.spacing
+            return .init(start: start, end: start + LaughterWindow.duration, confidence: $0.element)
+        }
     }
     #expect(HUDCue.laughter(in: windows([0.1, 0.95, 0.1])).isEmpty)
-    #expect(HUDCue.laughter(in: windows([0.5, 0.5, 0.5, 0.5])).isEmpty)
+    #expect(HUDCue.laughter(in: windows([0.5, 0.5, 0.5])).isEmpty)
+    #expect(HUDCue.laughter(in: windows(Array(repeating: 0.3, count: 40))).isEmpty)
     #expect(HUDCue.laughter(in: windows([.nan, .infinity])).isEmpty)
-    // A softer moment inside a laugh does not split it.
-    let laugh = try #require(HUDCue.laughter(in: windows([0.4, 0.8, 0.4, 0.7, 0.4])).first)
-    #expect(laugh.firstSeen == 10.75 && laugh.lastSeen == 13.75 && laugh.samples == 2)
+    // A softer laugh counts when it lasts.
+    #expect(HUDCue.laughter(in: windows(Array(repeating: 0.5, count: 6))).count == 1)
+    // A quieter moment inside a laugh does not split it, and quiet windows at the edges are left out.
+    let laugh = try #require(HUDCue.laughter(in: windows([0.1, 0.4, 0.8, 0.2, 0.2, 0.7, 0.6, 0.1])).first)
+    #expect(laugh.firstSeen == 10.1875 && laugh.lastSeen == 12.625 && laugh.samples == 4)
     #expect(laugh.kind == .laughter && laugh.suitableForReel && laugh.player == nil && laugh.perspective == .unknown)
-    #expect(HUDCue.laughter(in: windows([0.8, 0.8]) + windows([0.8, 0.8], from: 30)).count == 2)
+    let burst = Array(repeating: 0.8, count: 4)
+    #expect(HUDCue.laughter(in: windows(burst) + windows(burst, from: 30)).count == 2)
+}
+
+@Test func laughterDoesNotDependOnWhereWindowsFall() {
+    // Synthetic confidence that is strong for windows starting within `length` seconds of 10.
+    func laughs(strongFor length: Double, offset: Double) -> [HUDCue] {
+        HUDCue.laughter(in: (0..<80).map {
+            let start = offset + Double($0) * LaughterWindow.spacing
+            return LaughterWindow(start: start, end: start + LaughterWindow.duration,
+                                  confidence: (10...(10 + length)).contains(start) ? 0.8 : 0.1)
+        })
+    }
+    for step in 0..<16 {
+        let offset = Double(step) * LaughterWindow.spacing / 16
+        #expect(laughs(strongFor: 0.75, offset: offset).count == 1)
+        #expect(laughs(strongFor: 0.3, offset: offset).isEmpty)
+    }
 }
 
 @Test func laughterIsOffUntilSelected() throws {
@@ -564,7 +587,7 @@ private let laughing = HighlightSelection(events: HighlightSelection.defaultEven
     let laugh = try laugh(32)
     let death = cue(.death, 29)
     let play = try #require(FinalsPlayPlanner.plan(cues: [death, laugh], in: .init(start: 0, end: 60), selection: laughing).first)
-    #expect(play.segment.start == 20 && play.segment.end == laugh.lastSeen + 1.5)
+    #expect(play.segment.start == 2 && play.segment.end == laugh.lastSeen + 1.5)
     #expect(play.segment.cues == [laugh.id])
     #expect(play.segment.caption?.story?.title == "A good laugh")
     #expect(play.segment.caption?.player == nil)

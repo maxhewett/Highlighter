@@ -84,7 +84,7 @@
 - [x] H31 Write action-led play titles with a named actor when the retained cues support it.
 - [x] H32 Recover a highlight build from native decode failures with the configured FFmpeg and record the last readable scan position.
 - [x] H33 Keep longer same-life streaks together with protected 2× gaps and base play titles on the eliminations shown.
-- [ ] H35 Validate laughter highlights on recordings with voice chat. The optional setting, on-device classifier and edit rules are in place. Recognition accuracy has not been measured.
+- [ ] H35 Validate laughter highlights on recordings with voice chat. The optional setting, on-device classifier and edit rules are in place. The limits were set on six confirmed laughs from four recordings. Other matches still need review, and missed laughs and false matches have not been measured.
 - [ ] H34 Calibrate hit marker detection for protecting active combat between confirmed cues.
 
 ## M4 — Exports and montages

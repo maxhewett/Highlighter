@@ -8,8 +8,6 @@ import SoundAnalysis
 /// reports that laughter was heard. It cannot tell who laughed or how many people did.
 public enum LaughterDetector {
     static let labels: Set<String> = ["laughter", "giggling", "snicker", "belly_laugh", "chuckle_chortle"]
-    private static let sampleRate = 16_000.0
-    private static let windowSeconds = 1.5
 
     public static func laughs(source: URL, within range: ScanRange) async throws -> [HUDCue] {
         HUDCue.laughter(in: try await windows(source: source, within: range))
@@ -20,14 +18,20 @@ public enum LaughterDetector {
     public static func windows(source: URL, within range: ScanRange) async throws -> [LaughterWindow] {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
-        let task = Task.detached(priority: .utility) { try classify(asset: asset, track: track, range: range) }
+        // Read at the recorded rate and let the classifier convert it. AVAssetReader converts each buffer separately,
+        // and buffer sizes vary between runs, so asking it for another rate gives different scores every time.
+        let recordedRate = try await track.load(.formatDescriptions).first?.audioStreamBasicDescription?.mSampleRate ?? 0
+        let sampleRate = recordedRate > 0 ? recordedRate : 48_000
+        let task = Task.detached(priority: .utility) {
+            try classify(asset: asset, track: track, sampleRate: sampleRate, range: range)
+        }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private static func classify(asset: AVAsset, track: AVAssetTrack, range: ScanRange) throws -> [LaughterWindow] {
+    private static func classify(asset: AVAsset, track: AVAssetTrack, sampleRate: Double, range: ScanRange) throws -> [LaughterWindow] {
         let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-        request.windowDuration = CMTime(seconds: windowSeconds, preferredTimescale: 60_000)
-        request.overlapFactor = 0.5
+        request.windowDuration = CMTime(seconds: LaughterWindow.duration, preferredTimescale: 60_000)
+        request.overlapFactor = 1 - LaughterWindow.spacing / LaughterWindow.duration
         let known = labels.intersection(request.knownClassifications)
         guard !known.isEmpty, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
                                                          channels: 1, interleaved: false) else {

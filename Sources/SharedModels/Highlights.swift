@@ -244,20 +244,21 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
         cues.filter { $0.kind == .elimination && $0.suitableForReel && $0.perspective == .firstPerson && !$0.deathOverlay }.count
     }
 
-    /// Join consecutive classifier windows into laughs. The thresholds are editing heuristics and have not been
-    /// calibrated against annotated recordings.
+    /// Join nearby classifier windows into laughs. A laugh counts when its confidence, added up over the time it is
+    /// heard, reaches 0.4. That way a softer laugh counts if it lasts, and the result does not hinge on where the
+    /// windows fall. The limits come from six laughs the owner confirmed. False matches have not been measured.
     public static func laughter(in windows: [LaughterWindow]) -> [HUDCue] {
         var laughs: [HUDCue] = []
         var run: [LaughterWindow] = []
         func finish() {
             defer { run.removeAll(keepingCapacity: true) }
-            let strong = run.filter { $0.confidence >= 0.6 }
-            guard strong.count >= 2, let first = strong.first, let last = strong.last else { return }
-            let peak = strong.map(\.confidence).max() ?? 0
+            let strength = run.reduce(0) { $0 + $1.confidence } * LaughterWindow.spacing
+            guard strength >= 0.4, let first = run.first, let last = run.last else { return }
+            let peak = run.map(\.confidence).max() ?? 0
             var cue = HUDCue(kind: .laughter, timestamp: first.start,
                              evidence: "Laughter heard in the recording audio (experimental)", ocrConfidence: min(1, peak))
             cue.lastSeen = last.end
-            cue.samples = strong.count
+            cue.samples = run.count
             laughs.append(cue)
         }
         for window in windows.sorted(by: { $0.start < $1.start })
@@ -281,6 +282,10 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
 
 /// One classifier window, in seconds from the start of the recording.
 public struct LaughterWindow: Codable, Sendable, Equatable {
+    public static let duration = 1.5
+    /// Time between window starts. Windows overlap heavily so that a short laugh cannot fall between them.
+    public static let spacing = 0.1875
+
     public let start: Double
     public let end: Double
     public let confidence: Double

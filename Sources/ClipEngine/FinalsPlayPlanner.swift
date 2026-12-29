@@ -34,7 +34,7 @@ public enum FinalsPlayPlanner {
     private static let maximumPlayDuration = 52.0
     private static let maximumStreakActionSpan = 82.0
     private static let maximumStreakPlayDuration = 96.0
-    private static let laughLead = 12.0
+    private static let laughLead = 30.0
     private static let laughReactionGap = 4.0
     private static let maximumLaughDuration = 10.0
     private static let maximumLaughPlays = 4

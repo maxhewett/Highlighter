@@ -20,6 +20,20 @@ The full-match HUD scans took 142.3 s and 272.9 s respectively in separate debug
 - The HTTP checks passed for MP4 download headers, video byte ranges and missing artifacts. A partial scan from 10 to 22 seconds returned an MP4 using source ranges inside that interval. Duplicate active requests returned the same job.
 - The updated project built the server, standalone analyzer, WebUI and menu bar app. Sixteen tests passed. The optional FFmpeg compatibility test was skipped. The sample corpus includes seven visually checked positive points and the reviewed spectator and revive-marker cases. Frame sampling may shift a cue timestamp or miss brief text. Player attribution stays unknown unless spectator evidence is present.
 
+## Laughter detection, 29 December 2026
+
+Seven 15-minute recordings with voice chat mixed into their single audio track were checked on an 8-core Apple silicon Mac with macOS 27.2.1. The owner listened to six matches from four of them and confirmed all six as laughs. The rule was then set on those same laughs, so this is not a measure of accuracy.
+
+| Rule | Confirmed laughs found every time | Unconfirmed matches in all seven recordings |
+| --- | ---: | ---: |
+| 2 windows at 0.6 confidence covering 2.25 s | 4 of 6 | 1 |
+| 2 windows at 0.5 confidence covering 1.69 s | 6 of 6 | 8 |
+| Confidence of 0.35 or more, added up over time to 0.4 | 6 of 6 | 6 |
+
+All three rows use 1.5-second windows starting every 0.1875 seconds. "Every time" means at eight start offsets within one window step and in scans of the whole recording. With the last rule, the weakest confirmed laugh scored 0.53 against the limit of 0.4. The unconfirmed matches may be real laughs or false matches. No recording has been annotated from start to end, so the number of missed laughs is unknown.
+
+An earlier version asked AVAssetReader for 16 kHz audio. Buffer sizes varied between runs, each buffer was converted separately, and identical scans gave confidences that differed by up to 0.18. Reading at the recorded rate gave identical scores in three repeated scans of a two-minute section.
+
 ## Receiving Mac baseline and menu bar app
 
 MacBook Pro with Apple M2, 24 GB RAM, macOS 27.2.1, Xcode 27.2 and Swift 6.4.2. Xcode was selected for the build commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. The source and original library-state archives both matched their transferred checksums.

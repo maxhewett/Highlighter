@@ -1411,10 +1411,11 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let range = ScanRange(start: 4, end: 10)
     let windows = try await LaughterDetector.windows(source: tone, within: range)
     let first = try #require(windows.first), last = try #require(windows.last)
-    #expect(windows.count >= 6)
+    #expect(zip(windows, windows.dropFirst()).allSatisfy { $1.start - $0.start < 0.2 })
     #expect(abs(first.start - 4) < 0.1 && abs(first.end - first.start - 1.5) < 0.1)
     #expect(last.end > 9 && last.end <= 10.1)
     #expect(windows.allSatisfy { (0...1).contains($0.confidence) })
+    #expect(try await LaughterDetector.windows(source: tone, within: range) == windows)
     #expect(try await LaughterDetector.laughs(source: tone, within: range).isEmpty)
 
     let silent = directory.appendingPathComponent("synthetic-no-audio.mp4")
