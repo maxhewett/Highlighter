@@ -117,6 +117,9 @@
   border: 1px solid var(--colors-border); border-radius: var(--radii-small);
 }
 .voice-list form input { flex: 1; }
+.voice-actions select { width: 132px; }
+.voice-ignored { margin: 0 0 14px; }
+.voice-ignored summary { padding: 10px 0; cursor: pointer; }
 .voice-recordings label { display: flex; align-items: center; gap: 7px; }
 .voice-recordings form { flex: none; }
 .settings-voices .voice-recordings input { width: 74px; }

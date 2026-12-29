@@ -120,9 +120,9 @@ private struct VoiceFixture {
     var library = try await fixture.library()
     #expect(library.voices.map(\.number) == [1, 2] && library.voices.allSatisfy { $0.name == nil && $0.samples == 1 })
     #expect(library.checkedRecordings == [fixture.recordings[0].id] && library.uncheckedRecordings == 1)
-    try await store.renameVoice(library.voices[0].id, name: "  Ana ")
-    await #expect(throws: PlatformError.self) { try await store.renameVoice(library.voices[1].id, name: "ana") }
-    await #expect(throws: PlatformError.self) { try await store.renameVoice(library.voices[1].id, name: String(repeating: "a", count: 41)) }
+    try await store.updateVoice(library.voices[0].id, name: "  Ana ")
+    await #expect(throws: PlatformError.self) { try await store.updateVoice(library.voices[1].id, name: "ana") }
+    await #expect(throws: PlatformError.self) { try await store.updateVoice(library.voices[1].id, name: String(repeating: "a", count: 41)) }
 
     // A later recording recognizes the named voice and adds the new one.
     try await fixture.scan(1, hearing: [voice([0.95, 0.05, 0.1]), voice(caz)])
@@ -261,7 +261,7 @@ private struct VoiceFixture {
 
     try await run(trusted: false) { app in
         let requests: [(HTTPMethod, String, String?)] = [
-            (.GET, "voices", nil), (.GET, "voices/\(voiceID)/samples/0", nil), (.DELETE, "voices", nil), (.DELETE, "voices/\(voiceID)", nil),
+            (.GET, "voices", nil), (.GET, "voices/people", nil), (.GET, "voices/\(voiceID)/samples/0", nil), (.DELETE, "voices", nil), (.DELETE, "voices/\(voiceID)", nil),
             (.PATCH, "voices/\(voiceID)", #"{"name":"Ana"}"#), (.POST, "voices/\(voiceID)/combine", #"{"into":"\#(UUID())"}"#),
             (.POST, "voices/scan", "{}"), (.PUT, "settings/voices", #"{"enabled":false}"#),
         ]
@@ -303,5 +303,186 @@ private struct VoiceFixture {
         try await app.testing().test(.PUT, "/api/v1/settings/voices", headers: headers, body: ByteBuffer(string: #"{"enabled":false}"#),
                                      afterResponse: { #expect($0.status == .ok) })
         #expect(try await store.claimNext() == nil)
+    }
+}
+
+@Test func ignoredVoicesStayRecognizedAndMergesKeepWhatTheOwnerSet() async throws {
+    let fixture = try await VoiceFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let store = fixture.store
+    try await store.updateVoiceSettings(.init(enabled: true))
+    try await fixture.scan(0, hearing: [voice(ana), voice(ben), voice(caz)])
+    var voices = try await fixture.library().voices
+    let first = voices[0].id, announcer = voices[1].id, third = voices[2].id
+
+    // Ignoring keeps the name, and naming keeps the voice ignored.
+    try await store.updateVoice(announcer, ignored: true)
+    try await store.updateVoice(announcer, name: "Announcer")
+    try await store.updateVoice(announcer, ignored: true)
+    voices = try await fixture.library().voices
+    #expect(voices.map(\.ignored) == [false, true, false] && voices[1].name == "Announcer")
+
+    // A later recording matches the ignored voice instead of finding a new one.
+    try await fixture.scan(1, hearing: [voice([0.05, 0.95, 0.1])])
+    voices = try await fixture.library().voices
+    #expect(voices.count == 3 && voices[1].ignored && voices[1].appearances.count == 2)
+
+    // Two members can share a display name, but one member is one voice.
+    let quill = DiscordPlayerMember(id: "123456789012345601", displayName: "Quill", username: "quill.one")
+    let otherQuill = DiscordPlayerMember(id: "123456789012345602", displayName: "Quill", username: "quill.two")
+    try await store.updateVoice(first, discord: quill)
+    await #expect(throws: PlatformError.self) { try await store.updateVoice(third, discord: quill) }
+    await #expect(throws: PlatformError.self) { try await store.updateVoice(third, name: "quill") }
+    try await store.updateVoice(third, discord: otherQuill)
+    #expect(try await fixture.library().voices.map(\.name) == ["Quill", "Announcer", "Quill"])
+    // Typing another name removes the tag.
+    try await store.updateVoice(third, name: "Third")
+    #expect(try await fixture.library().voices[2].discord == nil)
+    try await store.updateVoice(third, name: "")
+    #expect(try await fixture.library().voices[2].name == nil)
+
+    // The tag moves to an unnamed voice, and merging a visible voice into an ignored one never hides it.
+    try await store.combineVoice(first, into: third)
+    voices = try await fixture.library().voices
+    #expect(voices.map(\.id) == [announcer, third] && voices[1].name == "Quill" && voices[1].discord == quill)
+    try await store.combineVoice(third, into: announcer)
+    voices = try await fixture.library().voices
+    #expect(voices.count == 1 && !voices[0].ignored && voices[0].name == "Announcer")
+}
+
+@Test func swiftBotSendsDiscordMembersOnlyWhenVoicesNeedThem() async throws {
+    let fixture = try await VoiceFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let store = fixture.store, config = fixture.config
+    // Synthetic webhook details. Nothing is sent to Discord.
+    let transport = DiscordTransport { request, _ in
+        let url = try #require(request.url)
+        let connection = #"{"id":"123456789012345678","type":1,"name":"Fixture","guild_id":"123456789012345680","channel_id":"123456789012345681"}"#
+        return (Data(connection.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+    }
+    let publisher = DiscordPublisher(store: store, storage: fixture.root, webRoot: URL(fileURLWithPath: config.webRoot), transport: transport)
+    _ = try await publisher.update(JSONCoding.decoder().decode(DiscordSettingsUpdate.self, from: Data("""
+        {"webhook":"https://discord.com/api/webhooks/123456789012345678/SYNTHETIC_TOKEN_FOR_TESTS",
+         "schedule":{"enabled":false,"time":"08:00","timeZone":"UTC","dateBasis":"recorded","maxSeconds":30,"players":[]}}
+        """.utf8)))
+    let key = try await publisher.rotateSwiftBotKey()
+    let app = try await Application.make(.testing)
+    do {
+        try configure(app, configuration: config, store: store, ingestor: FolderIngestor(store: store, configuration: config),
+                      worker: JobWorker(store: store) { _ in }, discord: publisher)
+        let page: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json"]
+        var bot = page
+        bot.bearerAuthorization = .init(token: key)
+        let targets = "/api/v1/swiftbot/replies?guildID=123456789012345680&channelID=123456789012345681"
+        func wanted() async throws -> Bool? {
+            try await app.testing().sendRequest(.GET, targets, headers: bot).content.decode(SwiftBotReplyTargets.self).membersWanted
+        }
+        func send(_ headers: HTTPHeaders, channel: String = "123456789012345681") async throws -> HTTPStatus {
+            let members = #"""
+                [{"id":"123456789012345602","displayName":" Ben\n B ","username":"ben"},{"id":"123456789012345601","displayName":"Ana","username":"Not A Username"},
+                 {"id":"123456789012345601","displayName":"Ana again"},{"id":"../../jobs","displayName":"Bad ID"},{"id":"123456789012345603","displayName":"  "}]
+                """#
+            return try await app.testing().sendRequest(.PUT, "/api/v1/swiftbot/members", headers: headers, body: ByteBuffer(string:
+                #"{"guildID":"123456789012345680","channelID":"\#(channel)","members":\#(members)}"#)).status
+        }
+        func people() async throws -> VoicePeopleStatus {
+            try await app.testing().sendRequest(.GET, "/api/v1/voices/people", headers: page).content.decode(VoicePeopleStatus.self)
+        }
+
+        // Nothing is asked for or accepted while voice recognition is off.
+        #expect(try await wanted() == nil)
+        #expect(try await send(bot) == .conflict)
+        try await store.updateVoiceSettings(.init(enabled: true))
+        #expect(try await wanted() == true)
+        #expect(try await send(page) == .unauthorized)
+        #expect(try await send(bot, channel: "123456789012345699") == .unauthorized)
+        #expect(try await people() == VoicePeopleStatus(source: .swiftBot))
+
+        #expect(try await send(bot) == .noContent)
+        #expect(try await wanted() == nil)
+        let ana = DiscordPlayerMember(id: "123456789012345601", displayName: "Ana", username: nil)
+        let ben = DiscordPlayerMember(id: "123456789012345602", displayName: "Ben B", username: "ben")
+        #expect(try await people() == VoicePeopleStatus(source: .swiftBot, members: [ana, ben]))
+        // The list is refreshed after an hour.
+        #expect(try await publisher.swiftBotReplyTargets(key: key, guildID: "123456789012345680", channelID: "123456789012345681",
+                                                         now: Date().addingTimeInterval(3_700)).membersWanted == true)
+
+        try await fixture.scan(0, hearing: [voice([1, 0, 0])])
+        let voiceID = try #require(await fixture.library().voices.first).id
+        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: page,
+            body: ByteBuffer(string: #"{"discordUserID":"123456789012345602"}"#), afterResponse: {
+                let saved = try #require(try $0.content.decode(VoiceLibrary.self).voices.first)
+                #expect(saved.name == "Ben B" && saved.discord == ben)
+            })
+        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: page,
+            body: ByteBuffer(string: #"{"discordUserID":"123456789012345699"}"#), afterResponse: { #expect($0.status == .badRequest) })
+        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: page,
+            body: ByteBuffer(string: #"{"ignored":true}"#), afterResponse: {
+                let saved = try #require(try $0.content.decode(VoiceLibrary.self).voices.first)
+                #expect(saved.ignored && saved.name == "Ben B" && saved.discord == ben)
+            })
+
+        // Unpairing removes the list. The tag the owner chose stays.
+        try await publisher.revokeSwiftBotKey()
+        #expect(try await people() == VoicePeopleStatus(source: nil))
+        #expect(try await send(bot) == .unauthorized)
+        #expect(try await fixture.library().voices.first?.discord == ben)
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
+    }
+}
+
+@Test func aParentPassesDiscordMembersToChildrenThatRecognizeVoices() async throws {
+    let parent = try await VoiceFixture(), child = try await VoiceFixture()
+    defer { for fixture in [parent, child] { try? FileManager.default.removeItem(at: fixture.root) } }
+    let web = URL(fileURLWithPath: child.config.webRoot)
+    let childHub = InstanceHub(store: child.store, storage: child.root, webRoot: web)
+    _ = try await childHub.setRole(.child)
+    let shareKey = try await childHub.rotateShareKey()
+    let app = try await Application.make(.testing)
+    do {
+        try configure(app, configuration: child.config, store: child.store, ingestor: FolderIngestor(store: child.store, configuration: child.config),
+                      worker: JobWorker(store: child.store) { _ in }, sharedInstances: childHub)
+        // The parent reaches the child's real routes.
+        let parentHub = InstanceHub(store: parent.store, storage: parent.root, webRoot: web, fetch: { request in
+            let url = try #require(request.url)
+            let headers: HTTPHeaders = ["Host": "127.0.0.1:8797", "Content-Type": "application/json",
+                                        "Authorization": request.value(forHTTPHeaderField: "Authorization") ?? ""]
+            let answer = try await app.testing().sendRequest(HTTPMethod(rawValue: request.httpMethod ?? "GET"), url.path, headers: headers,
+                                                             body: request.httpBody.map { ByteBuffer(data: $0) } ?? ByteBuffer())
+            return (Data(buffer: answer.body), try #require(HTTPURLResponse(url: url, statusCode: Int(answer.status.code), httpVersion: nil, headerFields: nil)))
+        })
+        _ = try await parentHub.setRole(.parent)
+        let address = try #require(URL(string: "http://127.0.0.1:8797"))
+        _ = try await parentHub.saveChild(name: "Child", address: address, key: shareKey)
+        let childPublisher = DiscordPublisher(store: child.store, storage: child.root, webRoot: web, instances: childHub)
+        let ana = DiscordPlayerMember(id: "123456789012345601", displayName: "Ana", username: "ana")
+        let list = VoicePeople(checkedAt: Date(timeIntervalSince1970: 1_790_000_000), members: [ana])
+
+        #expect(await !parentHub.sharePeople(list))
+        #expect(try await childPublisher.voicePeople() == VoicePeopleStatus(source: .parent))
+        try await child.store.updateVoiceSettings(.init(enabled: true))
+        // A child that wants the list is reported even before the parent has one to send.
+        #expect(await parentHub.sharePeople(nil))
+        #expect(try await childPublisher.voicePeople().members.isEmpty)
+        #expect(await parentHub.sharePeople(list))
+        #expect(try await childPublisher.voicePeople() == VoicePeopleStatus(source: .parent, members: [ana]))
+        #expect(try await childHub.peopleRequest().checkedAt == list.checkedAt)
+        // Turning the feature off on the child removes the list there.
+        try await child.store.updateVoiceSettings(.init(enabled: false))
+        #expect(try await childPublisher.voicePeople().members.isEmpty)
+        #expect(await !parentHub.sharePeople(list))
+        // The routes need the child's share key, and older children that do not have them are skipped quietly.
+        try await app.testing().test(.GET, "/api/v1/instance-share/library/people", headers: ["Host": "127.0.0.1:8797"],
+                                     afterResponse: { #expect($0.status == .unauthorized) })
+        try await app.testing().test(.POST, "/api/v1/instance-share/library/people", headers: ["Host": "127.0.0.1:8797"],
+                                     afterResponse: { #expect($0.status == .unauthorized) })
+        #expect(try await parent.store.diagnostics(area: .instances, reference: nil).isEmpty)
+        try await app.asyncShutdown()
+    } catch {
+        try await app.asyncShutdown()
+        throw error
     }
 }

@@ -287,6 +287,36 @@ public actor InstanceHub {
         return try JSONCoding.decoder().decode(InstanceTaskResult.self, from: data)
     }
 
+    static let peopleScope = "parent"
+
+    /// Sends Discord members to children that recognize voices and do not have this list yet. Returns whether any child
+    /// wants them. Children on an older version do not answer, which is not a problem worth reporting.
+    func sharePeople(_ people: VoicePeople?) async -> Bool {
+        let wanted = try? await readChildren { link -> Bool in
+            guard let data = try? await self.fetch(link.request("library/people")).0,
+                  let child = try? JSONCoding.decoder().decode(VoicePeopleRequest.self, from: data), child.wanted else { return false }
+            if let people, people.checkedAt != child.checkedAt, var request = try? link.request("library/people"),
+               let body = try? JSONCoding.encoder().encode(people) {
+                request.httpMethod = "POST"
+                request.httpBody = body
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                _ = try? await self.fetch(request)
+            }
+            return true
+        }
+        return wanted?.contains(true) == true
+    }
+
+    /// The child's side of `sharePeople`.
+    public func peopleRequest() async throws -> VoicePeopleRequest {
+        try await .init(wanted: store.voiceSettings().enabled, checkedAt: store.voicePeople(scope: Self.peopleScope)?.checkedAt)
+    }
+
+    public func acceptPeople(_ people: VoicePeople) async throws {
+        guard try await store.voiceSettings().enabled else { throw PlatformError.invalid("Voice recognition is off on this instance.") }
+        try await store.saveVoicePeople(VoicePeople(checkedAt: people.checkedAt, cleaning: people.members), scope: Self.peopleScope)
+    }
+
     public func childRecordingThumbnail(_ id: UUID, recordingID: UUID) async throws -> Data {
         let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)/thumbnail")
         guard data.starts(with: [0xff, 0xd8, 0xff]) else { throw ConnectionIssue("The child returned an invalid recording thumbnail.") }

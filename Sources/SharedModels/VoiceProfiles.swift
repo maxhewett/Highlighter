@@ -17,6 +17,10 @@ public struct VoiceProfile: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
     public let number: Int
     public var name: String?
+    /// The Discord member this voice was tagged with, if it was not named by hand.
+    public var discord: DiscordPlayerMember?
+    /// An ignored voice is still recognized, so it does not come back as a new one.
+    public var ignored: Bool?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil) {
         self.id = id
@@ -49,6 +53,8 @@ public struct VoiceSummary: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
     public let number: Int
     public let name: String?
+    public let discord: DiscordPlayerMember?
+    public let ignored: Bool
     public let appearances: [VoiceAppearance]
     public let samples: Int
 
@@ -56,6 +62,8 @@ public struct VoiceSummary: Codable, Sendable, Identifiable, Equatable {
         id = profile.id
         number = profile.number
         name = profile.name
+        discord = profile.discord
+        ignored = profile.ignored == true
         self.appearances = appearances
         self.samples = samples
     }
@@ -81,6 +89,64 @@ public struct VoiceLibrary: Codable, Sendable {
         self.checkedRecordings = checkedRecordings
         self.uncheckedRecordings = uncheckedRecordings
     }
+}
+
+/// Discord members the owner can tag voices with. SwiftBot sends them to the instance it is paired with, and a parent
+/// passes them on to its children.
+public struct VoicePeople: Codable, Sendable, Equatable {
+    public static let limit = 1_000
+
+    public let checkedAt: Date
+    public let members: [DiscordPlayerMember]
+
+    public init(checkedAt: Date, members: [DiscordPlayerMember]) {
+        self.checkedAt = checkedAt
+        self.members = members
+    }
+
+    /// Leaves out members without a usable ID or name, and cleans up names for use as voice names.
+    public init(checkedAt: Date, cleaning members: [DiscordPlayerMember]) {
+        var seen = Set<String>()
+        self.init(checkedAt: checkedAt, members: members.prefix(Self.limit).compactMap { member in
+            let name = String(member.displayName.split {
+                $0.isWhitespace || $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            }.joined(separator: " ").prefix(40))
+            guard member.id.range(of: #"^[0-9]{16,22}$"#, options: .regularExpression) != nil, !name.isEmpty,
+                  seen.insert(member.id).inserted else { return nil }
+            let username = member.username.flatMap { $0.range(of: #"^[a-z0-9_.]{2,32}$"#, options: .regularExpression) == nil ? nil : $0 }
+            return DiscordPlayerMember(id: member.id, displayName: name, username: username)
+        }.sorted { ($0.displayName.lowercased(), $0.id) < ($1.displayName.lowercased(), $1.id) })
+    }
+}
+
+/// What the WebUI needs to offer Discord members, or to say why there are none yet.
+public struct VoicePeopleStatus: Codable, Sendable, Equatable {
+    public enum Source: String, Codable, Sendable { case swiftBot, parent }
+    /// Nil until this instance is paired with SwiftBot or is a child.
+    public let source: Source?
+    public let members: [DiscordPlayerMember]
+
+    public init(source: Source?, members: [DiscordPlayerMember] = []) {
+        self.source = source
+        self.members = members
+    }
+}
+
+/// A child's answer when its parent asks whether to send Discord members.
+public struct VoicePeopleRequest: Codable, Sendable {
+    public let wanted: Bool
+    public let checkedAt: Date?
+
+    public init(wanted: Bool, checkedAt: Date?) {
+        self.wanted = wanted
+        self.checkedAt = checkedAt
+    }
+}
+
+public struct SwiftBotMembers: Codable, Sendable {
+    public let guildID: String
+    public let channelID: String
+    public let members: [DiscordPlayerMember]
 }
 
 public struct VoiceSample: Sendable, Equatable {

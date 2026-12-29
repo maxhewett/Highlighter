@@ -32,6 +32,10 @@ extension DiscordSettingsUpdate: @retroactive Content {}
 extension DiscordStatus: @retroactive Content {}
 extension DiscordDelivery: @retroactive Content {}
 extension SwiftBotReplyTargets: @retroactive Content {}
+extension SwiftBotMembers: @retroactive Content {}
+extension VoicePeople: @retroactive Content {}
+extension VoicePeopleRequest: @retroactive Content {}
+extension VoicePeopleStatus: @retroactive Content {}
 extension SwiftBotReplyScan: @retroactive Content {}
 extension SwiftBotReplyReview: @retroactive Content {}
 extension DiscordWebhookConnection: @retroactive Content {}
@@ -103,7 +107,7 @@ private struct CoachingVideoRequest: Content { let reviewID: UUID; let confirm: 
 private struct CoachingNoteRequest: Content { let text: String }
 private struct VoiceScanRequest: Content { let recordingID: UUID?; let expectedVoices: Int? }
 private struct VoiceScanResult: Content { let queued: Int }
-private struct VoiceNameRequest: Content { let name: String? }
+private struct VoiceChangeRequest: Content { let name: String?; let discordUserID: String?; let ignored: Bool? }
 private struct VoiceCombineRequest: Content { let into: UUID }
 private struct CoachingSampleRequest: Content { let recordingID: UUID; let range: ScanRange; let frameTimes: [Double] }
 private struct CoachingApprovalRequest: Content { let confirm: Bool }
@@ -169,6 +173,7 @@ private struct AccessMiddleware: AsyncMiddleware {
         let origin = request.headers.first(name: .origin)
         let isRead = [.GET, .HEAD].contains(request.method)
         let swiftBot = request.url.path == "/api/v1/swiftbot/replies" && [.GET, .PUT].contains(request.method)
+            || request.url.path == "/api/v1/swiftbot/members" && request.method == .PUT
             || request.url.path == "/api/v1/swiftbot/control" && request.method == .POST
         let librarySharing = request.url.path.hasPrefix("/api/v1/instance-share/library/")
         let sharing = isRead && request.url.path.hasPrefix("/api/v1/instance-share/") || request.method == .POST && librarySharing
@@ -634,8 +639,19 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     voices.patch(":id") { req async throws -> Response in
         try requireManagementAccess(req)
-        let voiceID = try id(req), input = try req.content.decode(VoiceNameRequest.self)
-        return try await voiceChange { try await store.renameVoice(voiceID, name: input.name) }
+        let voiceID = try id(req), input = try req.content.decode(VoiceChangeRequest.self)
+        return try await voiceChange {
+            var member: DiscordPlayerMember?
+            if let userID = input.discordUserID {
+                member = try await discord?.voicePeople().members.first { $0.id == userID }
+                guard member != nil else { throw PlatformError.invalid("That Discord member is no longer on the list. Choose again or type a name.") }
+            }
+            try await store.updateVoice(voiceID, name: input.name, discord: member, ignored: input.ignored)
+        }
+    }
+    voices.get("people") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await privateJSON(discord?.voicePeople() ?? VoicePeopleStatus(source: nil))
     }
     voices.post(":id", "combine") { req async throws -> Response in
         try requireManagementAccess(req)
@@ -1342,6 +1358,17 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         do { return try await privateJSON(localTask(command, child: true)) }
         catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
     }
+    sharedLibrary.get("people") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await privateJSON(instances.peopleRequest())
+    }
+    sharedLibrary.on(.POST, "people", body: .collect(maxSize: "512kb")) { req async throws -> HTTPStatus in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        let people = try req.content.decode(VoicePeople.self)
+        do { try await instances.acceptPeople(people) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        return .noContent
+    }
     sharedLibrary.get("games") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
         let roster = (try? await discord?.finalsRoster())?.lookupIDs ?? []
@@ -1806,6 +1833,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
                 throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
             } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+            return .noContent
+        }
+        bridge.on(.PUT, "members", body: .collect(maxSize: "512kb")) { req async throws -> HTTPStatus in
+            let input = try req.content.decode(SwiftBotMembers.self)
+            do { try await discord.acceptSwiftBotMembers(input, key: req.headers.bearerAuthorization?.token) }
+            catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
+                throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
+            } catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
             return .noContent
         }
         publishing.get { req async throws -> Response in

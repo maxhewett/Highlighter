@@ -54,7 +54,8 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/publishing/discord/deliveries/:deliveryID/reactions | With full access, refresh a confirmed post through its saved webhook. The returned delivery can include aggregate `feedback`. |
 | GET | /api/v1/publishing/discord/swiftbot | With full access, read the paired channel and reply inbox. Pass `?reelID=` to review messages for the reel's period and receive optional play suggestions. |
 | POST, DELETE | /api/v1/publishing/discord/swiftbot/pair | With full access, rotate or revoke the channel-bound SwiftBot key. The POST response shows the new key once. |
-| GET, PUT | /api/v1/swiftbot/replies | SwiftBot bearer-key route over loopback or HTTPS. GET takes `guildID` and `channelID` and returns bounded `postIDs`. PUT saves a scan for that same channel. |
+| GET, PUT | /api/v1/swiftbot/replies | SwiftBot bearer-key route over loopback or HTTPS. GET takes `guildID` and `channelID` and returns bounded `postIDs`, plus `membersWanted: true` when voice recognition needs a current member list. PUT saves a scan for that same channel. |
+| PUT | /api/v1/swiftbot/members | Same key and address rules. Send `guildID`, `channelID` and up to 1,000 `members` with `id`, `displayName` and optional `username`. Refused while nobody uses voice recognition. |
 | GET | /api/v1/jobs | PersistentJob[] |
 | GET | /api/v1/jobs/:uuid/preview | Latest JPEG for a running highlight scan, or 404 when unavailable |
 | POST | /api/v1/jobs/:uuid/retry | Status; only failed/cancelled jobs |
@@ -70,6 +71,7 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/settings/instances/children | Save or replace a child connection with full access |
 | DELETE | /api/v1/settings/instances/children/:uuid | Remove a saved child connection with full access |
 | POST | /api/v1/settings/instances/children/:uuid/check | Verify the saved child address and key with full access |
+| GET, POST | /api/v1/instance-share/library/people | Child share key only. GET says whether the child recognizes voices and which member list it has. POST replaces that list. |
 | GET | /api/v1/instance-share/session | Child share key only. Accepts UTC epoch-second `start` and `end` plus `dateBasis`. |
 | GET | /api/v1/instance-share/reels/:uuid | Registered, completed individual highlight bytes with a child share key |
 | GET | /api/v1/logs | Up to 150 recent diagnostic events with full access. Optional `area` and `reference` filters. |
@@ -109,7 +111,8 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | GET | /api/v1/voices | Voice setting, availability, profiles and checked recordings. Never includes voiceprints. All voice routes need full access. |
 | PUT | /api/v1/settings/voices | Turn voice recognition on or off with `enabled`. Off cancels waiting and running voice checks. |
 | POST | /api/v1/voices/scan | Queue up to 50 of the newest unchecked recordings, or one `recordingID` with optional `expectedVoices` (1–12) |
-| PATCH | /api/v1/voices/:uuid | Set `name` (up to 40 characters). An empty name removes it. |
+| PATCH | /api/v1/voices/:uuid | Change only what is sent: `name` (up to 40 characters, empty removes it), `discordUserID` from the people list, which also sets the name, or `ignored` |
+| GET | /api/v1/voices/people | Discord members for tagging voices. `source` is `swiftBot`, `parent`, or missing when nothing supplies them. |
 | POST | /api/v1/voices/:uuid/combine | Move everything from this voice to the voice in `into` and remove this one |
 | GET | /api/v1/voices/:uuid/samples/:index | A WAV of up to six seconds, cut from the recording on request |
 | DELETE | /api/v1/voices/:uuid | Delete one voice and its voiceprint |

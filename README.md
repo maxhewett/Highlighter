@@ -46,9 +46,12 @@ Use **Build another version** in **Highlights** to use the saved scan with the c
 
 1. Turn on **Recognize voices in recordings**. The first check downloads an 11 MB voice model.
 2. Choose **Check earlier recordings**, or wait for the next import.
-3. Play the samples for each voice and add a name. Later recordings use the same name.
+3. Play the samples for each voice and add a name, or choose someone from Discord. Later recordings use the same name.
+4. Use **Merge with…** if one person has two voices, and **Ignore** for voices you don’t want to see, such as the game’s announcers.
 
-If two people ended up as one voice, choose **Check again** on that recording with the number of voices you expect. If one person has two voices, use **Same person as…**. The game's announcers also appear as voices.
+If two people ended up as one voice, choose **Check again** on that recording with the number of voices you expect. An ignored voice is still recognized, so it does not come back as a new one.
+
+To choose people from Discord, pair SwiftBot in **Publishing** and turn on reply sync and **Include Discord names and avatars** in SwiftBot’s Highlighter settings. SwiftBot pairs with the parent when you use several Macs, and the parent passes the names on to children that recognize voices. This needs a SwiftBot version that can send members. You can always type a name instead.
 
 Audio and voiceprints stay on the Mac that scans the recording. A voiceprint can identify a person, so let your group know before you turn this on. You can delete one voice or all of them at any time.
 

@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Square, Trash2 } from 'lucide-react';
 import { recordingTitle, request } from './api';
-import type { Job, Recording, VoiceLibrary, VoiceSummary } from './api';
+import type { DiscordPlayerMember, Job, Recording, VoiceLibrary, VoicePeople, VoiceSummary } from './api';
+
+interface PersonOption { label: string; member: DiscordPlayerMember }
 
 const voiceName = (voice: VoiceSummary) => voice.name ?? `Voice ${voice.number}`;
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const talkTime = (seconds: number) => seconds < 90 ? `${Math.round(seconds)} sec` : `${Math.round(seconds / 60)} min`;
 
 export function VoiceSettings({recordings, jobs, refresh}: {recordings: Recording[]; jobs: Job[]; refresh: () => Promise<void>}) {
   const [library, setLibrary] = useState<VoiceLibrary>();
+  const [people, setPeople] = useState<VoicePeople>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
   const [playing, setPlaying] = useState<string>();
@@ -26,6 +30,24 @@ export function VoiceSettings({recordings, jobs, refresh}: {recordings: Recordin
       .catch(reason => { if (!abort.signal.aborted) setFeedback({message: String(reason), error: true}); });
     return () => abort.abort();
   }, [active, finished]);
+  const enabled = library?.enabled;
+  useEffect(() => {
+    if (!enabled) { setPeople(undefined); return; }
+    const abort = new AbortController();
+    // Names can still be typed by hand, so a problem here is not worth an error.
+    const load = () => void request<VoicePeople>('voices/people', 'GET', undefined, abort.signal).then(setPeople).catch(() => undefined);
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => { abort.abort(); clearInterval(timer); };
+  }, [enabled]);
+  const options = useMemo(() => {
+    const members = people?.members ?? [];
+    const count = new Map<string, number>();
+    for (const member of members) count.set(member.displayName.toLowerCase(), (count.get(member.displayName.toLowerCase()) ?? 0) + 1);
+    // Two members can use the same display name.
+    return members.map((member): PersonOption => ({member,
+      label: (count.get(member.displayName.toLowerCase()) ?? 0) > 1 ? `${member.displayName} (@${member.username ?? member.id})` : member.displayName}));
+  }, [people]);
   useEffect(() => stop, []);
 
   function stop() {
@@ -83,6 +105,17 @@ export function VoiceSettings({recordings, jobs, refresh}: {recordings: Recordin
 
   if (!library) return <section className="settings-panel"><h2>Voices</h2>
     {feedback ? <p className="media-error" role="alert">{feedback.message}</p> : <p role="status">Loading voices…</p>}</section>;
+  const shown = library.voices.filter(voice => !voice.ignored), ignored = library.voices.filter(voice => voice.ignored);
+  const merge = (voice: VoiceSummary, other: VoiceSummary) => change(`Merged into ${other.name ?? voice.name ?? voiceName(other)}.`,
+    () => request<VoiceLibrary>(`voices/${voice.id}/combine`, 'POST', {into: other.id}));
+  const row = (voice: VoiceSummary) => <VoiceRow key={voice.id + (voice.name ?? '')} voice={voice} busy={busy} playing={playing}
+    others={library.voices.filter(other => other.id !== voice.id)} options={options} play={index => void play(voice, index)}
+    save={(name, member) => change(name ? `Saved as ${name}.` : 'Name removed.',
+      () => request<VoiceLibrary>(`voices/${voice.id}`, 'PATCH', member ? {discordUserID: member.id} : {name}))}
+    ignore={value => change(value ? `${voiceName(voice)} is ignored. You can find it under Ignored.` : `${voiceName(voice)} is back in the list.`,
+      () => request<VoiceLibrary>(`voices/${voice.id}`, 'PATCH', {ignored: value}))}
+    merge={other => merge(voice, other)}
+    remove={() => change(`${voiceName(voice)} was deleted.`, () => request<VoiceLibrary>(`voices/${voice.id}`, 'DELETE'))}/>;
   const checked = recordings.filter(recording => library.checkedRecordings.includes(recording.id))
     .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt));
   return <>
@@ -106,15 +139,18 @@ export function VoiceSettings({recordings, jobs, refresh}: {recordings: Recordin
       <p><small>Voice models by pyannote, WeSpeaker and BUT Speech@FIT, converted by Argmax. <a href="/licenses/SpeakerKit.txt">Credits and licenses</a></small></p>
     </section>
     <section className="settings-panel" aria-labelledby="people-heading">
-      <h2 id="people-heading">Voices found{library.voices.length > 0 && ` · ${library.voices.length}`}</h2>
+      <h2 id="people-heading">Voices found{shown.length > 0 && ` · ${shown.length}`}</h2>
       {library.voices.length === 0 ? <p>No voices yet.</p> : <>
-        <p>Play a few samples, then add a name. The game’s announcers get their own voices, and you can name those too.</p>
-        <ul className="voice-list">{library.voices.map(voice => <VoiceRow key={voice.id + (voice.name ?? '')} voice={voice} busy={busy} playing={playing}
-          others={library.voices.filter(other => other.id !== voice.id)} play={index => void play(voice, index)}
-          rename={name => change(name ? `Saved as ${name}.` : 'Name removed.', () => request<VoiceLibrary>(`voices/${voice.id}`, 'PATCH', {name}))}
-          combine={other => change(`Combined with ${voiceName(other)}.`,
-            () => request<VoiceLibrary>(`voices/${voice.id}/combine`, 'POST', {into: other.id}))}
-          remove={() => change(`${voiceName(voice)} was deleted.`, () => request<VoiceLibrary>(`voices/${voice.id}`, 'DELETE'))}/>)}</ul>
+        <p>Play a few samples, then add a name. If one person shows up as two voices, merge them. Ignore voices you don’t want to see, such as the game’s announcers. Highlighter still recognizes an ignored voice, so it won’t come back as a new one.</p>
+        {library.enabled && people && <p>{people.members.length > 0 ? 'Start typing to choose someone from Discord, or enter any name.' :
+          people.source === 'swiftBot' ? 'Waiting for SwiftBot to send the people in your Discord server. In SwiftBot’s Highlighter settings, turn on reply sync and Include Discord names. Nobody appears until SwiftBot is up to date.' :
+          people.source === 'parent' ? 'People from Discord come from the parent Highlighter, once it is up to date and paired with SwiftBot.' :
+          <>To choose people from Discord, pair SwiftBot in <a href="#publishing">Publishing</a>.</>}</p>}
+        <datalist id="voice-people">{options.map(option => <option key={option.member.id} value={option.label}>
+          {option.member.username && `@${option.member.username}`}</option>)}</datalist>
+        {shown.length > 0 ? <ul className="voice-list">{shown.map(row)}</ul> : <p>Every voice is ignored.</p>}
+        {ignored.length > 0 && <details className="voice-ignored"><summary>Ignored · {ignored.length}</summary>
+          <ul className="voice-list">{ignored.map(row)}</ul></details>}
         <button type="button" className="secondary-button" disabled={busy} onClick={() => {
           if (confirm('Delete every voice, name and voiceprint? This cannot be undone. Your recordings are not changed.'))
             void change('All voices were deleted.', () => request<VoiceLibrary>('voices', 'DELETE'));
@@ -125,36 +161,54 @@ export function VoiceSettings({recordings, jobs, refresh}: {recordings: Recordin
       <h2 id="checked-heading">Checked recordings</h2>
       <p>If two people ended up as one voice, check that recording again with the number of voices you expect. Count the game’s announcers too.</p>
       <ul className="skipped-recordings">{checked.map(recording => <CheckedRecording key={recording.id} recording={recording}
-        voices={library.voices.filter(voice => voice.appearances.some(item => item.recordingID === recording.id))}
+        voices={shown.filter(voice => voice.appearances.some(item => item.recordingID === recording.id))}
         disabled={busy || !library.enabled || active > 0} check={expectedVoices => void check({recordingID: recording.id, expectedVoices})}/>)}</ul>
     </section>}
   </>;
 }
 
-function VoiceRow({voice, others, busy, playing, play, rename, combine, remove}: {
-  voice: VoiceSummary; others: VoiceSummary[]; busy: boolean; playing?: string; play: (index: number) => void;
-  rename: (name: string) => Promise<boolean>; combine: (other: VoiceSummary) => Promise<boolean>; remove: () => Promise<boolean>;
+function VoiceRow({voice, others, options, busy, playing, play, save, ignore, merge, remove}: {
+  voice: VoiceSummary; others: VoiceSummary[]; options: PersonOption[]; busy: boolean; playing?: string; play: (index: number) => void;
+  save: (name: string, member?: DiscordPlayerMember) => Promise<boolean>; ignore: (value: boolean) => Promise<boolean>;
+  merge: (other: VoiceSummary) => Promise<boolean>; remove: () => Promise<boolean>;
 }) {
-  const [name, setName] = useState(voice.name ?? '');
+  const [input, setInput] = useState(voice.name ?? '');
   const label = voiceName(voice);
+  const typed = input.trim();
+  const member = options.find(option => same(option.label, typed))?.member ?? (typed === voice.name ? voice.discord : undefined);
+  const mergeable = others.filter(other => !other.ignored);
+
+  function submit() {
+    const name = member?.displayName ?? typed;
+    // Two Discord members can use the same display name.
+    const taken = others.find(other => member && other.discord ? other.discord.id === member.id : other.name && same(other.name, name));
+    if (!taken) void save(name, member);
+    else if (confirm(`Voice ${taken.number} is already ${taken.name ?? name}. Merge ${label} into it? This cannot be undone.`)) void merge(taken);
+  }
+
   const seconds = voice.appearances.reduce((total, item) => total + item.seconds, 0);
   return <li>
     <div><strong>{label}</strong>
-      <small>{voice.appearances.length ? `${plural(voice.appearances.length, 'recording')} · ${talkTime(seconds)} of speech` : 'Not in any checked recording'}</small></div>
+      <small>{voice.appearances.length ? `${plural(voice.appearances.length, 'recording')} · ${talkTime(seconds)} of speech` : 'Not in any checked recording'}{
+        voice.discord && ` · ${voice.discord.username ? `@${voice.discord.username}` : 'from'} on Discord`}</small></div>
     <div className="voice-samples">{Array.from({length: voice.samples}, (_, index) => {
       const active = playing === `${voice.id}-${index}`;
       return <button type="button" key={index} className="secondary-button" aria-label={`${active ? 'Stop' : 'Play'} sample ${index + 1} of ${label}`}
         onClick={() => play(index)}>{active ? <Square size={14} aria-hidden="true"/> : <Play size={14} aria-hidden="true"/>} {index + 1}</button>;
     })}</div>
-    <form onSubmit={event => { event.preventDefault(); void rename(name.trim()); }}>
-      <input aria-label={`Name for ${label}`} placeholder="Name" maxLength={40} value={name} onChange={event => setName(event.target.value)}/>
-      <button className="secondary-button" disabled={busy || name.trim() === (voice.name ?? '')}>Save</button>
-    </form>
+    {!voice.ignored && <form onSubmit={event => { event.preventDefault(); submit(); }}>
+      <input aria-label={`Name for ${label}`} placeholder="Name" list="voice-people" autoComplete="off" maxLength={80} value={input}
+        onChange={event => setInput(event.target.value)}/>
+      <button className="secondary-button" disabled={busy || typed === (voice.name ?? '') && member?.id === voice.discord?.id}>Save</button>
+    </form>}
     <div className="voice-actions">
-      {others.length > 0 && <select aria-label={`Combine ${label} with another voice`} value="" disabled={busy} onChange={event => {
-        const other = others.find(item => item.id === event.target.value);
-        if (other && confirm(`Combine ${label} with ${voiceName(other)}? They become one voice, and this cannot be undone.`)) void combine(other);
-      }}><option value="">Same person as…</option>{others.map(other => <option key={other.id} value={other.id}>{voiceName(other)}</option>)}</select>}
+      {!voice.ignored && mergeable.length > 0 && <select aria-label={`Merge ${label} with another voice`} value="" disabled={busy} onChange={event => {
+        const other = mergeable.find(item => item.id === event.target.value);
+        if (other && confirm(`Merge ${label} with ${voiceName(other)}? They become one voice, and this cannot be undone.`)) void merge(other);
+      }}><option value="">Merge with…</option>{mergeable.map(other => <option key={other.id} value={other.id}>
+        {other.name ? `${other.name} · Voice ${other.number}` : voiceName(other)}</option>)}</select>}
+      <button type="button" className="secondary-button" disabled={busy} aria-label={`${voice.ignored ? 'Stop ignoring' : 'Ignore'} ${label}`}
+        onClick={() => void ignore(!voice.ignored)}>{voice.ignored ? 'Stop ignoring' : 'Ignore'}</button>
       <button type="button" className="secondary-button" disabled={busy} aria-label={`Delete ${label}`} onClick={() => {
         if (confirm(`Delete ${label} and its voiceprint? This cannot be undone. A later recording can find the voice again as a new one.`)) void remove();
       }}><Trash2 size={15} aria-hidden="true"/></button>

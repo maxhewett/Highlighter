@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 24, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 25, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -247,6 +247,14 @@ public actor LibraryStore {
                     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE, json BLOB NOT NULL,
                     PRIMARY KEY(voice_id, recording_id));
                 PRAGMA user_version=24;
+                COMMIT;
+                """)
+            }
+            if version < 25 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE voice_people(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, json BLOB NOT NULL);
+                PRAGMA user_version=25;
                 COMMIT;
                 """)
             }
@@ -572,9 +580,25 @@ public actor LibraryStore {
     public func updateVoiceSettings(_ settings: VoiceSettings) throws {
         try transaction {
             try write("INSERT OR REPLACE INTO voice_settings(id,json) VALUES(1,?)", [try json(settings)])
-            if !settings.enabled { try cancelQueuedVoiceScans() }
+            if !settings.enabled {
+                try cancelQueuedVoiceScans()
+                try write("DELETE FROM voice_people", [])
+            }
         }
     }
+
+    /// The scope says who sent the list, so one from an earlier pairing is never shown.
+    public func voicePeople(scope: String) throws -> VoicePeople? {
+        try query("SELECT json FROM voice_people WHERE id=1 AND scope=?", [scope]).first.map {
+            try decoder.decode(VoicePeople.self, from: $0)
+        }
+    }
+
+    public func saveVoicePeople(_ people: VoicePeople, scope: String) throws {
+        try write("INSERT OR REPLACE INTO voice_people VALUES(1,?,?)", [scope, try json(people)])
+    }
+
+    public func deleteVoicePeople() throws { try write("DELETE FROM voice_people", []) }
 
     private func cancelQueuedVoiceScans() throws {
         for var job in try jobs() where job.type == .voiceScan && job.state == .queued {
@@ -704,13 +728,23 @@ public actor LibraryStore {
         return profile
     }
 
-    public func renameVoice(_ id: UUID, name input: String?) throws {
+    /// Changes only what is given. An empty name removes the name, and a Discord member replaces it.
+    public func updateVoice(_ id: UUID, name input: String? = nil, discord: DiscordPlayerMember? = nil, ignored: Bool? = nil) throws {
         var profile = try voiceProfile(id)
-        let name = try VoiceProfile.validatedName(input)
-        if let name, try voiceProfiles().contains(where: { $0.id != id && $0.name?.caseInsensitiveCompare(name) == .orderedSame }) {
-            throw PlatformError.invalid("Another voice is already called \(name). Combine them if they are the same person.")
+        if let input = discord?.displayName ?? input {
+            let name = try VoiceProfile.validatedName(input)
+            if let taken = try voiceProfiles().first(where: { other in
+                guard other.id != id else { return false }
+                // Two Discord members can use the same display name.
+                if let discord, let tagged = other.discord { return tagged.id == discord.id }
+                return name.map { other.name?.caseInsensitiveCompare($0) == .orderedSame } == true
+            }) {
+                throw PlatformError.invalid("Voice \(taken.number) is already \(taken.name ?? input). Merge them if they are the same person.")
+            }
+            profile.name = name
+            profile.discord = discord
         }
-        profile.name = name
+        if let ignored { profile.ignored = ignored ? true : nil }
         try write("UPDATE voices SET json=? WHERE id=?", [try json(profile), id.uuidString])
         changeContinuation.yield(())
     }
@@ -720,7 +754,11 @@ public actor LibraryStore {
         guard id != target else { throw PlatformError.invalid("Choose a different voice.") }
         let source = try voiceProfile(id)
         var kept = try voiceProfile(target)
-        if kept.name == nil { kept.name = source.name }
+        if kept.name == nil {
+            kept.name = source.name
+            kept.discord = source.discord
+        }
+        if source.ignored != true { kept.ignored = nil }
         let sightings = try voiceSightings()
         let moved = sightings.filter { $0.voiceID == id }
         try transaction {
