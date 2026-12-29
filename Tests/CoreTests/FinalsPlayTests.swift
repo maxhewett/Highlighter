@@ -524,3 +524,98 @@ private func steal(at time: Double) -> HUDCue {
     #expect(complete.caption?.play?.eliminations == 2)
     #expect(complete.caption?.play?.teamWipes == 1)
 }
+
+/// Synthetic classifier windows. They exercise the edit rules and say nothing about recognition accuracy.
+private func laugh(_ start: Double, seconds: Double = 3) throws -> HUDCue {
+    let windows = stride(from: start, to: start + seconds - 0.75, by: 0.75).map {
+        LaughterWindow(start: $0, end: $0 + 1.5, confidence: 0.9)
+    }
+    return try #require(HUDCue.laughter(in: windows).first)
+}
+
+private let laughing = HighlightSelection(events: HighlightSelection.defaultEvents + [.laughter])
+
+@Test func laughterNeedsSustainedConfidentWindows() throws {
+    func windows(_ values: [Double], from start: Double = 10) -> [LaughterWindow] {
+        values.enumerated().map { .init(start: start + Double($0.offset) * 0.75, end: start + Double($0.offset) * 0.75 + 1.5, confidence: $0.element) }
+    }
+    #expect(HUDCue.laughter(in: windows([0.1, 0.95, 0.1])).isEmpty)
+    #expect(HUDCue.laughter(in: windows([0.5, 0.5, 0.5, 0.5])).isEmpty)
+    #expect(HUDCue.laughter(in: windows([.nan, .infinity])).isEmpty)
+    // A softer moment inside a laugh does not split it.
+    let laugh = try #require(HUDCue.laughter(in: windows([0.4, 0.8, 0.4, 0.7, 0.4])).first)
+    #expect(laugh.firstSeen == 10.75 && laugh.lastSeen == 13.75 && laugh.samples == 2)
+    #expect(laugh.kind == .laughter && laugh.suitableForReel && laugh.player == nil && laugh.perspective == .unknown)
+    #expect(HUDCue.laughter(in: windows([0.8, 0.8]) + windows([0.8, 0.8], from: 30)).count == 2)
+}
+
+@Test func laughterIsOffUntilSelected() throws {
+    let range = ScanRange(start: 0, end: 60)
+    #expect(!HighlightSelection().events.contains(.laughter))
+    #expect(FinalsPlayPlanner.plan(cues: [try laugh(30)], in: range).isEmpty)
+    #expect(try laughing.validated().events.contains(.laughter))
+    let kills = [cue(.elimination, 20, player: "FixturePlayer"), cue(.elimination, 23, player: "FixturePlayer")]
+    let before = FinalsPlayPlanner.plan(cues: kills, in: range).map(\.segment)
+    #expect(FinalsPlayPlanner.plan(cues: kills + [try laugh(26)], in: range).map(\.segment) == before)
+}
+
+@Test func laughAfterADeathKeepsWhatCausedIt() throws {
+    let early = try laugh(1)
+    let laugh = try laugh(32)
+    let death = cue(.death, 29)
+    let play = try #require(FinalsPlayPlanner.plan(cues: [death, laugh], in: .init(start: 0, end: 60), selection: laughing).first)
+    #expect(play.segment.start == 20 && play.segment.end == laugh.lastSeen + 1.5)
+    #expect(play.segment.cues == [laugh.id])
+    #expect(play.segment.caption?.story?.title == "A good laugh")
+    #expect(play.segment.caption?.player == nil)
+    // Nothing useful can be shown before a laugh at the very start.
+    #expect(FinalsPlayPlanner.plan(cues: [early], in: .init(start: 0, end: 60), selection: laughing).isEmpty)
+}
+
+@Test func laughExtendsThePlayItFollowsWithoutTakingItsTitle() throws {
+    let range = ScanRange(start: 0, end: 90)
+    let kills = [cue(.elimination, 20, player: "FixturePlayer"), cue(.elimination, 23, player: "FixturePlayer")]
+    let original = try #require(FinalsPlayPlanner.plan(cues: kills, in: range).first)
+    let laugh = try laugh(original.segment.end + 2, seconds: 4.5)
+    let plays = FinalsPlayPlanner.plan(cues: kills + [laugh], in: range, selection: laughing)
+    let play = try #require(plays.first)
+    #expect(plays.count == 1)
+    #expect(play.segment.start == original.segment.start && play.segment.end == laugh.lastSeen + 1.5)
+    #expect(play.audioCutWindow == nil)
+    #expect(play.segment.caption?.story?.title == original.segment.caption?.story?.title)
+    let activity = kills + [laugh]
+    let moment = try #require(HighlightScoring.moment(in: activity, selection: laughing))
+    #expect(moment.primary.kind == .elimination)
+}
+
+@Test func laughBetweenPlaysNeverOverlapsThem() throws {
+    let range = ScanRange(start: 0, end: 120)
+    func pair(_ time: Double) -> [HUDCue] {
+        [cue(.elimination, time, player: "FixturePlayer"), cue(.elimination, time + 3, player: "FixturePlayer")]
+    }
+    for time in stride(from: 24.0, through: 70, by: 1) {
+        let plays = FinalsPlayPlanner.plan(cues: pair(20) + [try laugh(time, seconds: 6)] + pair(70), in: range, selection: laughing)
+        for (left, right) in zip(plays, plays.dropFirst()) { #expect(left.segment.end <= right.segment.start) }
+        #expect(plays.filter { $0.segment.activity?.contains { $0.kind == .laughter } == true }.count <= 1)
+    }
+    let many = try stride(from: 20.0, to: 400, by: 30).map { try laugh($0) }
+    #expect(FinalsPlayPlanner.plan(cues: many, in: .init(start: 0, end: 420), selection: laughing).count == 4)
+}
+
+@Test func laughReachesTheDailyReelWithItsLeadUp() throws {
+    let laugh = try laugh(32)
+    let range = ScanRange(start: 0, end: 60)
+    let play = try #require(FinalsPlayPlanner.plan(cues: [laugh], in: range, selection: laughing).first)
+    let recording = Recording(path: "/tmp/synthetic.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0, scanSeconds: 0,
+        cues: [laugh], segments: [play.segment], artifact: nil, laughterReviewed: true)
+    #expect(!report.needsLaughterReview(for: laughing))
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 15)
+    let source = MontageSource(recording: recording, report: report)
+    let clip = try #require(DailyMontagePlanner.plan(request: request, sources: [source], selection: laughing).clips.first)
+    #expect(clip.start <= laugh.firstSeen - 9 && clip.end >= laugh.lastSeen)
+    #expect(DailyMontagePlanner.plan(request: request, sources: [source]).clips.isEmpty)
+}

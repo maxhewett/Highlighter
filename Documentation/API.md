@@ -105,7 +105,7 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | GET | /api/v1/settings/clip-exports | Current clip destination and optional `presentation`. Only owner sessions receive a custom path. |
 | PUT | /api/v1/settings/clip-exports | Save `destination` as `subfolder`, `alongside`, or `custom`. The custom option requires an absolute `customPath` to an existing writable directory. Optional `presentation` is `framed` (default for new builds) or `fullFrame`. Omit it to keep the saved layout. |
 | GET | /api/v1/settings/highlights | Current highlight selection rules |
-| PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), enabled `events`, and optional `includeRoutineCashouts` (false by default) |
+| PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), enabled `events` (including the experimental `laughter`, off by default), and optional `includeRoutineCashouts` (false by default) |
 | POST | /api/v1/scan | Status after reconciliation |
 | GET | /api/v1/capabilities | VideoToolbox availability report |
 | WS | /api/v1/changes | `{type:"library.updated",timestamp:ISO8601}` invalidations |

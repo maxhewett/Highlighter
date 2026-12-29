@@ -1389,3 +1389,35 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     witnessed.samples = 3
     #expect(CoachingCandidate.select(cues: [witnessed], duration: 19, player: "TestPlayer", requireFirstPersonEvidence: true).isEmpty)
 }
+
+@Test func laughterDetectorReadsTheSelectedAudioOnTheRecordingClock() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // A synthetic stereo tone checks decoding, timing and rejection. It is not evidence that real laughter is recognized.
+    let tone = directory.appendingPathComponent("synthetic-tone.wav")
+    try {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000 * 12))
+        buffer.frameLength = buffer.frameCapacity
+        let channels = try #require(buffer.floatChannelData)
+        for frame in 0..<Int(buffer.frameLength) {
+            let value = Float(sin(2 * Double.pi * 440 * Double(frame) / 48_000) * 0.4)
+            channels[0][frame] = value
+            channels[1][frame] = value
+        }
+        try AVAudioFile(forWriting: tone, settings: format.settings).write(from: buffer)
+    }()
+    let range = ScanRange(start: 4, end: 10)
+    let windows = try await LaughterDetector.windows(source: tone, within: range)
+    let first = try #require(windows.first), last = try #require(windows.last)
+    #expect(windows.count >= 6)
+    #expect(abs(first.start - 4) < 0.1 && abs(first.end - first.start - 1.5) < 0.1)
+    #expect(last.end > 9 && last.end <= 10.1)
+    #expect(windows.allSatisfy { (0...1).contains($0.confidence) })
+    #expect(try await LaughterDetector.laughs(source: tone, within: range).isEmpty)
+
+    let silent = directory.appendingPathComponent("synthetic-no-audio.mp4")
+    try await writeSolidVideo(to: silent, width: 320, height: 180, pixel: 0xFF20_2020)
+    #expect(try await LaughterDetector.windows(source: silent, within: .init(start: 0, end: 0.5)).isEmpty)
+}

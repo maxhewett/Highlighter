@@ -34,6 +34,7 @@
 		0657720ED300ED9001BD3D02 /* Tests/ServerTests/PlayScopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4C09DFE87512FFBBDB9533B /* Tests/ServerTests/PlayScopeTests.swift */; };
 		35C6CAA9A4F095B5F6780658 /* EventEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD01AEFEF70D63EF505C52DC /* EventEngine.framework */; };
 		362DA79DDF44BFF93C438D9F /* Sources/VideoEngine/QuietCutAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */; };
+		4C61756768746572000000B1 /* Sources/VideoEngine/LaughterDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C61756768746572000000F1 /* Sources/VideoEngine/LaughterDetector.swift */; };
 		380DF33687CFA4639EB2B05D /* Sources/DesignTokens/DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24FCA41119925563C268C740 /* Sources/DesignTokens/DesignTokens.swift */; };
 		389EA20DAC87DEF746222482 /* Sources/SharedModels/HUDProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4395631EBC0DC3A41F16E1F5 /* Sources/SharedModels/HUDProfile.swift */; };
 		3DF56F64D09865AB9A66B004 /* VideoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA110994C88FE472FE165D47 /* VideoEngine.framework */; };
@@ -538,6 +539,7 @@
 		BD2C340B56AEC380ABFA90C3 /* Sources/MediaEngine/DailyMontagePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/DailyMontagePipeline.swift; sourceTree = SOURCE_ROOT; };
 		C32E39D5729E4AAEDCC1211D /* Sources/SharedModels/Publishing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SharedModels/Publishing.swift; sourceTree = SOURCE_ROOT; };
 		C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/QuietCutAudio.swift; sourceTree = SOURCE_ROOT; };
+		4C61756768746572000000F1 /* Sources/VideoEngine/LaughterDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/VideoEngine/LaughterDetector.swift; sourceTree = SOURCE_ROOT; };
 		D210835ABF6C7335B176D35F /* Sources/MediaEngine/HighlightPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaEngine/HighlightPipeline.swift; sourceTree = SOURCE_ROOT; };
 		E26B50E6FBFBB112B7D2F2D3 /* Sources/ClipEngine/FinalsPlayPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ClipEngine/FinalsPlayPlanner.swift; sourceTree = SOURCE_ROOT; };
 		E8526504DFB5B405BC464634 /* Sources/MediaIngestion/Ingestion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/MediaIngestion/Ingestion.swift; sourceTree = SOURCE_ROOT; };
@@ -985,6 +987,7 @@
 			isa = PBXGroup;
 			children = (
 				4743D9455FCAE090A8B99F87 /* Sources/VideoEngine/DiscordAttachment.swift */,
+				4C61756768746572000000F1 /* Sources/VideoEngine/LaughterDetector.swift */,
 				6F776F136306DCE44B22A40D /* Sources/VideoEngine/MontageExporter.swift */,
 				C6A415F85CAB4C97E0929CE1 /* Sources/VideoEngine/QuietCutAudio.swift */,
 				2CD4581FE599D4C600EE0B49 /* Sources/VideoEngine/ReelExporter.swift */,
@@ -1509,6 +1512,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B5BC238A98ED5FE4A2B45007 /* Sources/VideoEngine/DiscordAttachment.swift in Sources */,
+				4C61756768746572000000B1 /* Sources/VideoEngine/LaughterDetector.swift in Sources */,
 				E995D0C72AB3D066E7E5AE44 /* Sources/VideoEngine/MontageExporter.swift in Sources */,
 				362DA79DDF44BFF93C438D9F /* Sources/VideoEngine/QuietCutAudio.swift in Sources */,
 				182035A8B75CF59D2B3C801E /* Sources/VideoEngine/ReelExporter.swift in Sources */,

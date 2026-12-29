@@ -32,6 +32,8 @@ public struct ScanRange: Codable, Sendable, Equatable {
 
 public enum HUDCueKind: String, Codable, Sendable, Equatable {
     case elimination, assist, death, teamWipe, cashoutComplete, cashoutSteal, stealStopped, revive, revivePrompt
+    /// Heard in the recording's audio. Every other kind is read from the HUD.
+    case laughter
 
     public var caption: String {
         switch self {
@@ -44,6 +46,7 @@ public enum HUDCueKind: String, Codable, Sendable, Equatable {
         case .stealStopped: "Steal stopped"
         case .revive: "Revive"
         case .revivePrompt: "Revive prompt"
+        case .laughter: "Laughter"
         }
     }
 
@@ -57,14 +60,15 @@ public enum HUDPerspective: String, Codable, Sendable, Equatable {
 }
 
 public struct HighlightSelection: Codable, Sendable, Equatable {
-    public static let eventTypes: [HUDCueKind] = [.elimination, .assist, .teamWipe, .cashoutComplete, .cashoutSteal, .stealStopped, .revive]
+    public static let eventTypes: [HUDCueKind] = [.elimination, .assist, .teamWipe, .cashoutComplete, .cashoutSteal, .stealStopped, .revive, .laughter]
+    public static let defaultEvents = eventTypes.filter { $0 != .revive && $0 != .laughter }
     public let minimumEvents: Int
     public let windowSeconds: Double
     public let events: [HUDCueKind]
     public let includeRoutineCashouts: Bool?
 
     public init(minimumEvents: Int = 2, windowSeconds: Double = 8,
-                events: [HUDCueKind] = Array(HighlightSelection.eventTypes.dropLast()), includeRoutineCashouts: Bool? = nil) {
+                events: [HUDCueKind] = HighlightSelection.defaultEvents, includeRoutineCashouts: Bool? = nil) {
         self.minimumEvents = minimumEvents
         self.windowSeconds = windowSeconds
         self.events = events
@@ -240,6 +244,31 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
         cues.filter { $0.kind == .elimination && $0.suitableForReel && $0.perspective == .firstPerson && !$0.deathOverlay }.count
     }
 
+    /// Join consecutive classifier windows into laughs. The thresholds are editing heuristics and have not been
+    /// calibrated against annotated recordings.
+    public static func laughter(in windows: [LaughterWindow]) -> [HUDCue] {
+        var laughs: [HUDCue] = []
+        var run: [LaughterWindow] = []
+        func finish() {
+            defer { run.removeAll(keepingCapacity: true) }
+            let strong = run.filter { $0.confidence >= 0.6 }
+            guard strong.count >= 2, let first = strong.first, let last = strong.last else { return }
+            let peak = strong.map(\.confidence).max() ?? 0
+            var cue = HUDCue(kind: .laughter, timestamp: first.start,
+                             evidence: "Laughter heard in the recording audio (experimental)", ocrConfidence: min(1, peak))
+            cue.lastSeen = last.end
+            cue.samples = strong.count
+            laughs.append(cue)
+        }
+        for window in windows.sorted(by: { $0.start < $1.start })
+            where window.confidence.isFinite && window.confidence >= 0.35 && window.end > window.start {
+            if let last = run.last, window.start - last.end > 1.5 { finish() }
+            run.append(window)
+        }
+        finish()
+        return laughs
+    }
+
     public var isWeakCashoutAction: Bool {
         (kind == .elimination || kind == .stealStopped) && samples == 1 && ocrConfidence >= 0.55 && player != nil
             && (perspective == .spectator || (perspective == .firstPerson && !deathOverlay))
@@ -247,6 +276,17 @@ public struct HUDCue: Codable, Sendable, Identifiable, Equatable {
 
     public static func inferredFinalsMode(from cues: [HUDCue]) -> String? {
         cues.contains { $0.kind.isObjective && $0.suitableForReel } ? "Cashout" : nil
+    }
+}
+
+/// One classifier window, in seconds from the start of the recording.
+public struct LaughterWindow: Codable, Sendable, Equatable {
+    public let start: Double
+    public let end: Double
+    public let confidence: Double
+
+    public init(start: Double, end: Double, confidence: Double) {
+        self.start = start; self.end = end; self.confidence = confidence
     }
 }
 
@@ -656,7 +696,7 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
         let counts = Dictionary(grouping: included, by: \.kind).mapValues(\.count)
         let legacy = segments.allSatisfy { $0.caption == nil }
         let kinds: [HUDCueKind] = legacy ? [.cashoutSteal, .cashoutComplete, .stealStopped, .teamWipe, .elimination, .assist, .revive]
-            : [.teamWipe, .elimination, .assist, .cashoutSteal, .stealStopped, .cashoutComplete, .revive]
+            : [.teamWipe, .elimination, .assist, .cashoutSteal, .stealStopped, .cashoutComplete, .revive, .laughter]
         let streaks = segments.compactMap(\.streak)
         let lives = Dictionary(grouping: streaks.filter { $0.lifeStart != nil }, by: \.lifeStart)
         let visibleStreaks = lives.values.map { Set($0.flatMap(\.eliminations)).count } +
@@ -717,6 +757,11 @@ public struct ReelReport: Codable, Sendable {
     public let finalsContext: FinalsContextState?
     public let presentation: ReelPresentation?
     public let loadoutSightings: [LoadoutSighting]?
+    public let laughterReviewed: Bool?
+
+    public func needsLaughterReview(for selection: HighlightSelection) -> Bool {
+        laughterReviewed != true && selection.events.contains(.laughter)
+    }
 
     public var needsCashoutSequenceReview: Bool {
         cashoutSequenceReviewed != true && cues.contains {
@@ -739,7 +784,8 @@ public struct ReelReport: Codable, Sendable {
         identity: ReelIdentity? = nil, graphicsVersion: Int? = nil, cashoutContextReviewed: Bool? = nil,
         cashoutSequenceReviewed: Bool? = nil, pointBreakHUD: Bool? = nil,
         editorVersion: Int? = ReelReport.currentEditorVersion, finalsContext: FinalsContextState? = nil,
-        presentation: ReelPresentation? = nil, loadoutSightings: [LoadoutSighting]? = nil
+        presentation: ReelPresentation? = nil, loadoutSightings: [LoadoutSighting]? = nil,
+        laughterReviewed: Bool? = nil
     ) {
         self.jobID = jobID
         self.recordingID = recordingID
@@ -763,6 +809,7 @@ public struct ReelReport: Codable, Sendable {
         self.finalsContext = finalsContext
         self.presentation = presentation
         self.loadoutSightings = loadoutSightings
+        self.laughterReviewed = laughterReviewed
     }
 
     public static func filename(jobID: UUID) -> String { jobID.uuidString + ".mp4" }

@@ -503,7 +503,7 @@ function ReelResult({ recording, report, canManage, busy, tools, onDelete }: {
       <PlayContext report={report}/>
       {report.cues.some(cue => cue.kind === 'death' && cue.samples >= 2) && <DeathReview report={report} seekOriginal={seekOriginal}/>}
       {report.cues.length > 0 && <details className="reel-evidence">
-      <summary>Detected HUD events ({report.cues.length})</summary>
+      <summary>Detected events ({report.cues.length})</summary>
       <p>Analyzed {duration(report.range.start)}–{duration(report.range.end)} in {report.scanSeconds.toFixed(1)} s with detector v{report.detectorVersion}.
         The detector uses repeated readings for player tags and team cash changes.</p>
       <ul>{report.cues.map(cue => <li key={cue.id}>

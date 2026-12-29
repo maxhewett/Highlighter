@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import VideoEngine
 import VisionEngine
@@ -13,8 +14,10 @@ import SharedModels
                 print("""
                 Usage: media-analyzer <video-path> [--fps rate] [--profile profile.json] [--output timeline.json]
                        media-analyzer <video-path> --reel [--fps rate] [--range start:end] [--output cues.json]
+                       media-analyzer <video-path> --laughter [--range start:end] [--output laughter.json]
                        media-analyzer --capabilities
                 --reel emits the experimental HUD cues used by the server. Times are source-relative seconds.
+                --laughter emits classifier windows for the first audio track and the laughs built from them.
                 """); return
             }
             let source = arguments[0]
@@ -23,9 +26,11 @@ import SharedModels
             var range: ScanRange?
             var destination: String?
             var reel = false
+            var laughter = false
             var index = 1
             while index < arguments.count {
                 if arguments[index] == "--reel" { reel = true; index += 1; continue }
+                if arguments[index] == "--laughter" { laughter = true; index += 1; continue }
                 guard index + 1 < arguments.count else { throw PlatformError.invalid("Missing value for \(arguments[index])") }
                 let value = arguments[index + 1]
                 switch arguments[index] {
@@ -45,7 +50,14 @@ import SharedModels
             let encoder = JSONCoding.encoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let sourceURL = URL(fileURLWithPath: source)
             let data: Data
-            if reel {
+            if laughter {
+                guard !reel, profile == nil, rate == nil else { throw PlatformError.invalid("--laughter accepts only --range and --output.") }
+                let duration = try await AVURLAsset(url: sourceURL).load(.duration).seconds
+                let checked = try (range ?? ScanRange(start: 0, end: duration)).validated(for: duration)
+                let windows = try await LaughterDetector.windows(source: sourceURL, within: checked)
+                data = try encoder.encode(LaughterReport(range: checked, laughs: HUDCue.laughter(in: windows),
+                                                         windows: windows.filter { $0.confidence >= 0.1 }))
+            } else if reel {
                 guard profile == nil else { throw PlatformError.invalid("--reel uses the built-in HUD preset.") }
                 let result = try await FrameAnalyzer.analyzeFinals(url: sourceURL, range: range, rate: rate ?? 2.5, maxObservations: 20_000)
                 data = try encoder.encode(ScoutReport(
@@ -60,6 +72,12 @@ import SharedModels
         } catch { FileHandle.standardError.write(Data(("media-analyzer: \(error.localizedDescription)\n").utf8)); exit(1) }
     }
     static func emit<T: Encodable>(_ value: T) throws { let e = JSONCoding.encoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; FileHandle.standardOutput.write(try e.encode(value)); print("") }
+}
+
+private struct LaughterReport: Codable {
+    let range: ScanRange
+    let laughs: [HUDCue]
+    let windows: [LaughterWindow]
 }
 
 private struct ScoutReport: Codable {

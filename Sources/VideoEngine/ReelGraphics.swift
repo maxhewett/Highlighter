@@ -284,7 +284,7 @@ enum ReelGraphics {
     }
 
     private enum MetricIcon: CaseIterable {
-        case target, assist, squad, cash, revive, clock
+        case target, assist, squad, cash, revive, laugh, clock
 
         init?(cue: HUDCueKind) {
             switch cue {
@@ -293,6 +293,7 @@ enum ReelGraphics {
             case .teamWipe: self = .squad
             case .cashoutComplete, .cashoutSteal, .stealStopped: self = .cash
             case .revive: self = .revive
+            case .laughter: self = .laugh
             case .death, .revivePrompt: return nil
             }
         }
@@ -301,7 +302,7 @@ enum ReelGraphics {
             switch self {
             case .target, .clock: NSColor(DesignTokens.text).cgColor
             case .assist, .revive: NSColor(DesignTokens.success).cgColor
-            case .squad: NSColor(DesignTokens.accent).cgColor
+            case .squad, .laugh: NSColor(DesignTokens.accent).cgColor
             case .cash: NSColor(DesignTokens.eventsCashoutSteal).cgColor
             }
         }
@@ -740,6 +741,15 @@ enum ReelGraphics {
         case .revive:
             trace([CGPoint(x: size * 0.11, y: size * 0.50), CGPoint(x: size * 0.89, y: size * 0.50)])
             trace([CGPoint(x: size * 0.50, y: size * 0.11), CGPoint(x: size * 0.50, y: size * 0.89)])
+        case .laugh:
+            path.addEllipse(in: CGRect(x: size * 0.08, y: size * 0.08, width: size * 0.84, height: size * 0.84))
+            for x in [CGFloat(0.34), 0.66] {
+                trace([CGPoint(x: size * (x - 0.09), y: size * 0.58), CGPoint(x: size * x, y: size * 0.68),
+                       CGPoint(x: size * (x + 0.09), y: size * 0.58)])
+            }
+            trace([CGPoint(x: size * 0.28, y: size * 0.44), CGPoint(x: size * 0.72, y: size * 0.44)])
+            path.move(to: CGPoint(x: size * 0.28, y: size * 0.44))
+            path.addQuadCurve(to: CGPoint(x: size * 0.72, y: size * 0.44), control: CGPoint(x: size * 0.50, y: size * 0.04))
         }
         return path
     }

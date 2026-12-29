@@ -3,7 +3,7 @@ import { cueNames, request } from './api';
 import type { HighlightEvent, HighlightSelection } from './api';
 
 const eventTypes: HighlightEvent[] = [
-  'elimination', 'assist', 'teamWipe', 'cashoutComplete', 'cashoutSteal', 'stealStopped', 'revive',
+  'elimination', 'assist', 'teamWipe', 'cashoutComplete', 'cashoutSteal', 'stealStopped', 'revive', 'laughter',
 ];
 
 export function HighlightSelectionSettings() {
@@ -55,6 +55,7 @@ export function HighlightSelectionSettings() {
             setDraft({...draft, events: event.target.checked ? [...draft.events, kind] : draft.events.filter(item => item !== kind)});
           }}/>{cueNames[kind]}</label>)}
       </fieldset>
+      {draft.events.includes('laughter') && <p>Laughter is experimental. It listens to the first audio track, so voice chat has to be recorded there. A laugh extends the play before it, or makes its own clip with the lead-up. The game or a stream can also set it off.</p>}
       {draft.events.includes('cashoutComplete') && <label className="highlight-event-option">
         <input type="checkbox" checked={draft.includeRoutineCashouts} onChange={event => {
           setFeedback(undefined);

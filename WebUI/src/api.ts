@@ -71,7 +71,7 @@ export interface FolderMonitor {
 export interface Library { recordings:Recording[]; jobs:Job[]; folders:Folder[]; scanErrors:string[] }
 export interface ScanRange { start:number; end:number }
 export interface HUDCue {
- id:string; kind:'elimination'|'assist'|'death'|'teamWipe'|'cashoutComplete'|'cashoutSteal'|'stealStopped'|'revive'|'revivePrompt';
+ id:string; kind:'elimination'|'assist'|'death'|'teamWipe'|'cashoutComplete'|'cashoutSteal'|'stealStopped'|'revive'|'revivePrompt'|'laughter';
  firstSeen:number; lastSeen:number; evidence:string; ocrConfidence:number; samples:number;
  perspective:'firstPerson'|'spectator'|'unknown'; deathOverlay:boolean; player?:string; cashGain?:number;
  cashGainObservedAt?:number; roundSecondsRemaining?:number;
@@ -102,7 +102,7 @@ export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cash
 export const cueNames: Record<HUDCue['kind'], string> = {
  elimination:'Elimination', assist:'Assist', death:'Death card', teamWipe:'Team wipe',
  cashoutComplete:'Cashout complete', cashoutSteal:'Cashout stolen', stealStopped:'Steal stopped',
- revive:'Revive', revivePrompt:'Revive prompt',
+ revive:'Revive', revivePrompt:'Revive prompt', laughter:'Laughter',
 };
 export type ReelEndReason = 'activityGap'|'deathCard'|'perspectiveChange'|'editorLimit'|'scanEnd'|'quietAudio';
 export interface ReelStreak { eliminations:number[]; fastForwards:ScanRange[]; killNumbers?:number[]; lifeStart?:number }

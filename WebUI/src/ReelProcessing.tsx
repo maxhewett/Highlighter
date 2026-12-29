@@ -1,4 +1,4 @@
-import { Crosshair, DollarSign, HeartPulse, Shield, Skull, Swords, Target, Users } from 'lucide-react';
+import { Crosshair, DollarSign, HeartPulse, Laugh, Shield, Skull, Swords, Target, Users } from 'lucide-react';
 import { cueNames, duration, jobPreviewURL } from './api';
 import type { HUDCue, Job, ReelProgressMarker, ReelProcessingProgress } from './api';
 import './processing.css';
@@ -9,7 +9,7 @@ const phaseTitles: Record<ReelProcessingProgress['phase'], string> = {
 const symbols: Record<HUDCue['kind'], typeof Target> = {
   elimination: Crosshair, assist: Users, death: Skull, teamWipe: Skull,
   cashoutComplete: DollarSign, cashoutSteal: Swords, stealStopped: Shield,
-  revive: HeartPulse, revivePrompt: HeartPulse,
+  revive: HeartPulse, revivePrompt: HeartPulse, laughter: Laugh,
 };
 
 export function processingTitle(job: Job) {

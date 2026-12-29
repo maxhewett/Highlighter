@@ -107,6 +107,19 @@ public struct HighlightPipeline: Sendable {
         let selection: HighlightSelection
         if let saved = job.highlightSelection { selection = saved }
         else { selection = try await store.highlightSelection() }
+        var laughterReviewed = scan.laughterReviewed
+        if scan.needsLaughterReview(for: selection) {
+            do {
+                reviewedCues += try await LaughterDetector.laughs(source: source, within: scan.range)
+                reviewedCues.sort { $0.firstSeen < $1.firstSeen }
+                laughterReviewed = true
+            } catch {
+                try Task.checkCancellation()
+                // The HUD highlights still stand. The next build tries the audio again.
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Couldn’t check the recording for laughter. \(error.localizedDescription)"), repeatAfter: 60)
+            }
+        }
         let plays = FinalsPlayPlanner.plan(cues: reviewedCues, in: scan.range, selection: selection)
         let quietCuts = try await QuietCutAudio.cuts(source: source, windows: plays.map(\.audioCutWindow),
                                                    preferred: plays.map { $0.segment.end })
@@ -202,7 +215,7 @@ public struct HighlightPipeline: Sendable {
             rendered = nil
         }
         var posterTime: Double?
-        if rendered != nil, let poster, let (cue, segment) = Self.posterCue(scan.cues, within: segments) {
+        if rendered != nil, let poster, let (cue, segment) = Self.posterCue(cues, within: segments) {
             posterTime = try? await VideoProcessor().highlightPoster(url: source,
                 within: ScanRange(start: segment.start, end: segment.end), near: cue.firstSeen, destination: poster)
         }
@@ -214,7 +227,8 @@ public struct HighlightPipeline: Sendable {
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
             posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.graphicsVersion(for: frameStyle),
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
-            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings
+            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings,
+            laughterReviewed: laughterReviewed
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

@@ -631,7 +631,8 @@ public actor LibraryStore {
            let report = try reel(previous.id), report.sourceFingerprint == recording.fingerprint,
            report.editorVersion == ReelReport.currentEditorVersion,
            !automaticFinals || report.finalsContext == .matched,
-           !report.needsCashoutContextReview, !report.needsCashoutSequenceReview {
+           !report.needsCashoutContextReview, !report.needsCashoutSequenceReview,
+           !report.needsLaughterReview(for: selection) {
             return previous
         }
         let queued = try insertReel(for: recordingID, range: checkedRange, analysisSourceID: savedScan, selection: selection)
