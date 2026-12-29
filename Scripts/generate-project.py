@@ -77,6 +77,9 @@ fi
   phases.append(add('EmbedNarrator',isa='PBXShellScriptBuildPhase',name='Build and Embed Local Narrator',buildActionMask='2147483647',
                     alwaysOutOfDate='1',files=[],outputPaths=['$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Contents/Helpers/CoachingNarrator/highlighter-narrator'],
                     runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='/bin/bash "$SRCROOT/Scripts/build-coaching-narrator.sh"\n'))
+  phases.append(add('EmbedVoiceFinder',isa='PBXShellScriptBuildPhase',name='Build and Embed Voice Finder',buildActionMask='2147483647',
+                    alwaysOutOfDate='1',files=[],outputPaths=['$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Contents/Helpers/VoiceFinder/highlighter-voices'],
+                    runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='/bin/bash "$SRCROOT/Scripts/build-voice-finder.sh"\n'))
  dependencies=[]
  for dep in deps+(['Server'] if isapp else []):
   proxy=add(name+dep+'Proxy',isa='PBXContainerItemProxy',containerPortal=uid('Project'),proxyType='1',remoteGlobalIDString=uid(dep+'Target'),remoteInfo=dep)

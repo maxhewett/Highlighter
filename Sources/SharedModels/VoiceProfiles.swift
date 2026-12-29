@@ -1,0 +1,175 @@
+import Foundation
+
+/// A voice found in one recording. The voiceprint is a list of numbers that is close for the same person.
+/// It stays in the database of the Mac that scanned the recording.
+public struct DetectedVoice: Codable, Sendable, Equatable {
+    public let print: [Float]
+    public let segments: [ScanRange]
+    public var seconds: Double { segments.reduce(0) { $0 + $1.duration } }
+
+    public init(print: [Float], segments: [ScanRange]) {
+        self.print = print
+        self.segments = segments
+    }
+}
+
+public struct VoiceProfile: Codable, Sendable, Identifiable, Equatable {
+    public let id: UUID
+    public let number: Int
+    public var name: String?
+
+    public init(id: UUID = UUID(), number: Int, name: String? = nil) {
+        self.id = id
+        self.number = number
+        self.name = name
+    }
+
+    /// Nil removes the name, so the voice goes back to its number.
+    public static func validatedName(_ input: String?) throws -> String? {
+        let name = input?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard name.count <= 40, name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw PlatformError.invalid("Use a name of up to 40 characters.")
+        }
+        return name.isEmpty ? nil : name
+    }
+}
+
+public struct VoiceSettings: Codable, Sendable, Equatable {
+    public var enabled: Bool
+    public init(enabled: Bool = false) { self.enabled = enabled }
+}
+
+public struct VoiceAppearance: Codable, Sendable, Equatable {
+    public let recordingID: UUID
+    public let seconds: Double
+    public init(recordingID: UUID, seconds: Double) { self.recordingID = recordingID; self.seconds = seconds }
+}
+
+public struct VoiceSummary: Codable, Sendable, Identifiable, Equatable {
+    public let id: UUID
+    public let number: Int
+    public let name: String?
+    public let appearances: [VoiceAppearance]
+    public let samples: Int
+
+    public init(profile: VoiceProfile, appearances: [VoiceAppearance], samples: Int) {
+        id = profile.id
+        number = profile.number
+        name = profile.name
+        self.appearances = appearances
+        self.samples = samples
+    }
+}
+
+/// Everything the WebUI shows about voices. Voiceprints are never part of it.
+public struct VoiceLibrary: Codable, Sendable {
+    public let enabled: Bool
+    public let available: Bool
+    public let detail: String?
+    public let modelInstalled: Bool
+    public let voices: [VoiceSummary]
+    public let checkedRecordings: [UUID]
+    public let uncheckedRecordings: Int
+
+    public init(enabled: Bool, detail: String?, modelInstalled: Bool, voices: [VoiceSummary], checkedRecordings: [UUID],
+                uncheckedRecordings: Int) {
+        self.enabled = enabled
+        available = detail == nil
+        self.detail = detail
+        self.modelInstalled = modelInstalled
+        self.voices = voices
+        self.checkedRecordings = checkedRecordings
+        self.uncheckedRecordings = uncheckedRecordings
+    }
+}
+
+public struct VoiceSample: Sendable, Equatable {
+    public let recordingID: UUID
+    public let range: ScanRange
+
+    public init(recordingID: UUID, range: ScanRange) { self.recordingID = recordingID; self.range = range }
+
+    /// Up to three of the longest stretches of speech, from different recordings where possible.
+    public static func pick(from sightings: [(recordingID: UUID, segments: [ScanRange])]) -> [VoiceSample] {
+        var remaining = sightings.map { sighting in
+            (sighting.recordingID, sighting.segments.filter { $0.duration >= 1.5 }.sorted { ($0.duration, $1.start) > ($1.duration, $0.start) })
+        }
+        var samples: [VoiceSample] = []
+        while samples.count < 3, remaining.contains(where: { !$0.1.isEmpty }) {
+            for index in remaining.indices where samples.count < 3 && !remaining[index].1.isEmpty {
+                let segment = remaining[index].1.removeFirst()
+                samples.append(VoiceSample(recordingID: remaining[index].0,
+                                           range: ScanRange(start: segment.start, end: min(segment.end, segment.start + 6))))
+            }
+        }
+        return samples
+    }
+}
+
+public enum VoiceMatching {
+    /// Cosine similarity that counts as the same voice. Set on seven recordings whose voices the owner confirmed: the
+    /// same voice scored at least 0.74 across them and two different voices at most 0.61.
+    public static let sameVoice: Float = 0.68
+    /// Shorter voices are ignored, and a voice needs more speech than that to become a new profile.
+    public static let minimumSeconds = 8.0
+    public static let newVoiceSeconds = 15.0
+    public static let expectedVoices = 1...12
+
+    public struct Match: Sendable, Equatable {
+        /// Nil for a voice that has no profile yet.
+        public let profile: UUID?
+        public let voice: DetectedVoice
+    }
+
+    /// Matches the voices of one recording to profiles, best match first. `known` holds each profile's voiceprint from
+    /// every recording it was heard in.
+    public static func match(_ heard: [DetectedVoice], to known: [UUID: [[Float]]]) -> [Match] {
+        let voices = heard.map { DetectedVoice(print: unit($0.print), segments: $0.segments) }
+            .filter { $0.seconds >= minimumSeconds && !$0.print.isEmpty }
+        let profiles = known.map { (id: $0.key, print: average($0.value.map { ($0, 1) })) }
+        let pairs = voices.indices.flatMap { index in
+            profiles.map { (voice: index, profile: $0.id, score: similarity(voices[index].print, $0.print)) }
+        }.filter { $0.score >= sameVoice }.sorted { ($0.score, $1.voice) > ($1.score, $0.voice) }
+
+        var matched: [Int: UUID] = [:]
+        var members: [UUID: [Int]] = [:]
+        for pair in pairs where matched[pair.voice] == nil {
+            // The scan heard these as separate voices. They only share a profile if they also sound like each other.
+            if let first = members[pair.profile]?.first,
+               similarity(voices[first].print, voices[pair.voice].print) < sameVoice { continue }
+            matched[pair.voice] = pair.profile
+            members[pair.profile, default: []].append(pair.voice)
+        }
+        let recognized = members.sorted { $0.value[0] < $1.value[0] }.map { profile, indices in
+            Match(profile: profile, voice: combine(indices.map { voices[$0] }))
+        }
+        let new = voices.indices.filter { matched[$0] == nil && voices[$0].seconds >= newVoiceSeconds }
+            .map { Match(profile: nil, voice: voices[$0]) }
+        return recognized + new
+    }
+
+    /// One voice from several parts of the same recording, weighted by how long each part spoke.
+    public static func combine(_ parts: [DetectedVoice]) -> DetectedVoice {
+        DetectedVoice(print: average(parts.map { (unit($0.print), Float($0.seconds)) }),
+                      segments: parts.flatMap(\.segments).sorted { $0.start < $1.start })
+    }
+
+    /// Zero for voiceprints from different models, which cannot be compared.
+    static func similarity(_ a: [Float], _ b: [Float]) -> Float {
+        a.count == b.count ? zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } : 0
+    }
+
+    private static func average(_ prints: [(print: [Float], weight: Float)]) -> [Float] {
+        guard let size = prints.first?.print.count else { return [] }
+        var sum = [Float](repeating: 0, count: size)
+        for (print, weight) in prints where print.count == size {
+            for index in sum.indices { sum[index] += print[index] * weight }
+        }
+        return unit(sum)
+    }
+
+    private static func unit(_ print: [Float]) -> [Float] {
+        let length = print.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        return length.isFinite && length > 0 ? print.map { $0 / length } : []
+    }
+}

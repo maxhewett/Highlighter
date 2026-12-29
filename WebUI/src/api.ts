@@ -5,7 +5,7 @@ export interface DetectedLoadout { build: 'Light' | 'Medium' | 'Heavy'; weapon?:
 export interface LoadoutSighting { time:number; player:string; perspective:HUDCue['perspective']; loadout:DetectedLoadout }
 export interface Recording { id:string; title:string; filename:string; sourcePath:string; folderID:string; game:string; player:string; fingerprint:string; fileSize:number; importedAt:string; recordedAt:string; state:RecordingState; metadata?:Metadata; thumbnail:boolean; error?:string; favorite:boolean; detectedGameMode?:string; detectedEliminations?:number; usesCustomTitle?:boolean; linkedGameMode?:string; rankedPlayers?:RankedPlayerSnapshot[]; highlightProcessingSkipped?:boolean; loadoutSightings?:LoadoutSighting[] }
 export type HighlightRemovalAction = 'delete' | 'skip' | 'reprocess';
-export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'|'coachingReview'|'coachingExternal'|'coachingVideo'; coachingReviewID?:string; coachingVideoRequested?:boolean; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
+export interface Job { id:string; recordingID?:string; type:'mediaImport'|'highlightReel'|'dailyMontage'|'coachingReview'|'coachingExternal'|'coachingVideo'|'voiceScan'; coachingReviewID?:string; coachingVideoRequested?:boolean; state:'queued'|'running'|'completed'|'failed'|'cancelled'; progress:number; createdAt:string; error?:string; retryCount:number; scanRange?:ScanRange; analysisSourceID?:string; reelOutcome?:'exported'|'noEligibleCues'; reelPosterTime?:number; reelTitle?:string; reelRemovedAt?:string; highlightCounts?:HighlightCounts; montageRequest?:DailyMontageRequest; reelProgress?:ReelProcessingProgress; renderReady?:boolean }
 export interface HighlightCounts { eliminations:number; teamWipes:number; objectives:number; assists:number; killStreaks?:number }
 export interface Folder { id:string; path:string; game:string; player:string; paused?:boolean; includeSubfolders?:boolean }
 export type ReelFrameStyle = 'replayDesk' | 'sideline' | 'scorebar' | 'contactSheet';
@@ -40,6 +40,11 @@ export interface NetworkAccessOptions { enabled:boolean; port:number; address?:s
 export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean; passkeyURL?:string }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
 export interface FinalsPlayerKeysSettings { canSaveKey:boolean; players:{embarkID:string; configured:boolean; savedPlayer:boolean}[] }
+export interface VoiceSummary { id:string; number:number; name?:string; appearances:{recordingID:string; seconds:number}[]; samples:number }
+export interface VoiceLibrary {
+ enabled:boolean; available:boolean; detail?:string; modelInstalled:boolean; voices:VoiceSummary[];
+ checkedRecordings:string[]; uncheckedRecordings:number;
+}
 export interface FinalsContextSettings { automatic:boolean }
 export interface PlayScopeSettings { dashboardURL?:string }
 export interface PlayScopeConnection { finalsConnected:boolean; embarkID?:string; syncing:boolean; syncFailed:boolean }

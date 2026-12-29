@@ -85,7 +85,8 @@
 - [x] H32 Recover a highlight build from native decode failures with the configured FFmpeg and record the last readable scan position.
 - [x] H33 Keep longer same-life streaks together with protected 2× gaps and base play titles on the eliminations shown.
 - [ ] H35 Validate laughter highlights on recordings with voice chat. The optional setting, on-device classifier and edit rules are in place. The limits were set on six confirmed laughs from four recordings. Other matches still need review, and missed laughs and false matches have not been measured.
-- [ ] H36 Validate frustrated moments on recordings with voice chat. The optional setting, on-device transcription and wording rules are in place. The rules were written against seven recordings, and the owner chose complaints and regret over bare swearing. Missed and false matches have not been measured. Speaker separation and announcer filtering are not implemented.
+- [ ] H36 Validate frustrated moments on recordings with voice chat. The optional setting, on-device transcription and wording rules are in place. The rules were written against seven recordings, and the owner chose complaints and regret over bare swearing. Missed and false matches have not been measured. Announcer filtering is not implemented.
+- [ ] H37 Validate voice profiles. The optional setting, on-device helper, matching, naming and deletion are in place. The matching limit was set on seven recordings from one group whose voices the owner confirmed. Recognition in recordings outside that set has not been measured, and names are not yet shown on highlights.
 - [ ] H34 Calibrate hit marker detection for protecting active combat between confirmed cues.
 
 ## M4 — Exports and montages

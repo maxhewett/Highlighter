@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 23, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 24, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -234,6 +234,19 @@ public actor LibraryStore {
                 CREATE TABLE coaching_notes(recording_id TEXT PRIMARY KEY REFERENCES recordings(id), json BLOB NOT NULL);
                 CREATE TABLE coaching_videos(job_id TEXT PRIMARY KEY REFERENCES jobs(id), review_id TEXT NOT NULL REFERENCES jobs(id), json BLOB NOT NULL);
                 PRAGMA user_version=23;
+                COMMIT;
+                """)
+            }
+            if version < 24 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE voice_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                CREATE TABLE voices(id TEXT PRIMARY KEY, json BLOB NOT NULL);
+                CREATE TABLE voice_scans(recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL);
+                CREATE TABLE voice_sightings(voice_id TEXT NOT NULL REFERENCES voices(id) ON DELETE CASCADE,
+                    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE, json BLOB NOT NULL,
+                    PRIMARY KEY(voice_id, recording_id));
+                PRAGMA user_version=24;
                 COMMIT;
                 """)
             }
@@ -537,6 +550,9 @@ public actor LibraryStore {
                try activeReel(for: ready.id) == nil {
                 _ = try insertReel(for: ready.id, range: nil, analysisSourceID: nil, selection: highlightSelection())
             }
+            if ready.metadata?.audioTracks ?? 0 > 0, try voiceSettings().enabled {
+                try insertJob(PersistentJob(recordingID: ready.id, priority: -2, type: .voiceScan))
+            }
         }
     }
 
@@ -544,6 +560,204 @@ public actor LibraryStore {
         try query("SELECT json FROM highlight_selection WHERE id=1").first.map {
             try decoder.decode(HighlightSelection.self, from: $0)
         } ?? HighlightSelection()
+    }
+
+    public func voiceSettings() throws -> VoiceSettings {
+        try query("SELECT json FROM voice_settings WHERE id=1").first.map {
+            try decoder.decode(VoiceSettings.self, from: $0)
+        } ?? VoiceSettings()
+    }
+
+    /// Turning voices off stops new scans. Saved voices stay until they are deleted.
+    public func updateVoiceSettings(_ settings: VoiceSettings) throws {
+        try transaction {
+            try write("INSERT OR REPLACE INTO voice_settings(id,json) VALUES(1,?)", [try json(settings)])
+            if !settings.enabled { try cancelQueuedVoiceScans() }
+        }
+    }
+
+    private func cancelQueuedVoiceScans() throws {
+        for var job in try jobs() where job.type == .voiceScan && job.state == .queued {
+            job.state = .cancelled
+            job.completedAt = Date()
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+    }
+
+    private func voiceProfiles() throws -> [VoiceProfile] {
+        try query("SELECT json FROM voices").map { try decoder.decode(VoiceProfile.self, from: $0) }.sorted { $0.number < $1.number }
+    }
+
+    private struct VoiceSighting: Codable { let voiceID: UUID; let recordingID: UUID; let voice: DetectedVoice }
+
+    private func voiceSightings() throws -> [VoiceSighting] {
+        try query("SELECT json FROM voice_sightings").map { try decoder.decode(VoiceSighting.self, from: $0) }
+    }
+
+    /// Recordings with sound whose current file has not been checked for voices, newest first.
+    private func recordingsWithoutVoiceScan() throws -> [Recording] {
+        let checked = Set(try voiceScans())
+        return try recordings().filter { $0.state == .ready && $0.metadata?.audioTracks ?? 0 > 0 && !checked.contains($0.id) }
+            .sorted { $0.recordedAt > $1.recordedAt }
+    }
+
+    private func voiceScans() throws -> [UUID] {
+        try query("""
+            SELECT voice_scans.recording_id FROM voice_scans JOIN recordings ON recordings.id=voice_scans.recording_id
+            WHERE recordings.fingerprint=voice_scans.fingerprint
+            """).compactMap { UUID(uuidString: String(decoding: $0, as: UTF8.self)) }
+    }
+
+    public func voiceLibrary(problem: String?, modelInstalled: Bool) throws -> VoiceLibrary {
+        let sightings = Dictionary(grouping: try voiceSightings(), by: \.voiceID)
+        let dates = Dictionary(uniqueKeysWithValues: try recordings().map { ($0.id, $0.recordedAt) })
+        let voices = try voiceProfiles().map { profile in
+            let heard = (sightings[profile.id] ?? []).sorted {
+                (dates[$0.recordingID] ?? .distantPast) > (dates[$1.recordingID] ?? .distantPast)
+            }
+            return VoiceSummary(profile: profile, appearances: heard.map {
+                VoiceAppearance(recordingID: $0.recordingID, seconds: $0.voice.seconds)
+            }, samples: VoiceSample.pick(from: heard.map { ($0.recordingID, $0.voice.segments) }).count)
+        }
+        return try VoiceLibrary(enabled: voiceSettings().enabled, detail: problem, modelInstalled: modelInstalled, voices: voices,
+                                checkedRecordings: voiceScans(), uncheckedRecordings: recordingsWithoutVoiceScan().count)
+    }
+
+    public func voiceSamples(_ id: UUID) throws -> [VoiceSample] {
+        let dates = Dictionary(uniqueKeysWithValues: try recordings().map { ($0.id, $0.recordedAt) })
+        return VoiceSample.pick(from: try voiceSightings().filter { $0.voiceID == id }.sorted {
+            (dates[$0.recordingID] ?? .distantPast) > (dates[$1.recordingID] ?? .distantPast)
+        }.map { ($0.recordingID, $0.voice.segments) })
+    }
+
+    public func enqueueVoiceScan(recordingID: UUID, expectedVoices: Int? = nil) throws -> PersistentJob {
+        guard try voiceSettings().enabled else { throw PlatformError.invalid("Turn on voice recognition first.") }
+        guard let recording = try recording(recordingID), recording.state == .ready, recording.metadata?.audioTracks ?? 0 > 0 else {
+            throw PlatformError.invalid("Choose an imported recording with sound.")
+        }
+        guard expectedVoices.map(VoiceMatching.expectedVoices.contains) != false else {
+            throw PlatformError.invalid("Choose between 1 and 12 voices.")
+        }
+        if let active = try jobs().first(where: {
+            $0.type == .voiceScan && $0.recordingID == recordingID && [.queued, .running].contains($0.state)
+        }) {
+            guard active.expectedVoices == expectedVoices else {
+                throw PlatformError.invalid("This recording is already being checked for voices.")
+            }
+            return active
+        }
+        var job = PersistentJob(recordingID: recordingID, priority: -2, type: .voiceScan)
+        job.expectedVoices = expectedVoices
+        try insertJob(job)
+        changeContinuation.yield(())
+        return job
+    }
+
+    /// Queues the newest unchecked recordings, a limited number at a time so other work is not buried.
+    public func enqueueMissingVoiceScans(limit: Int = 50) throws -> Int {
+        guard try voiceSettings().enabled else { throw PlatformError.invalid("Turn on voice recognition first.") }
+        let active = Set(try jobs().filter { $0.type == .voiceScan && [.queued, .running].contains($0.state) }.compactMap(\.recordingID))
+        let waiting = try recordingsWithoutVoiceScan().filter { !active.contains($0.id) }.prefix(limit)
+        for recording in waiting { _ = try enqueueVoiceScan(recordingID: recording.id) }
+        return waiting.count
+    }
+
+    /// Matches and saves in one step, so a voice deleted or renamed during the scan is never brought back.
+    public func completeVoiceScan(_ jobID: UUID, fingerprint: String, heard: [DetectedVoice]) throws {
+        try Task.checkCancellation()
+        guard try voiceSettings().enabled else { throw CancellationError() }
+        guard var job = try job(jobID), job.type == .voiceScan, job.state == .running, let recordingID = job.recordingID,
+              try recording(recordingID)?.fingerprint == fingerprint else {
+            throw PlatformError.invalid("The voice scan is no longer running.")
+        }
+        let known = Dictionary(grouping: try voiceSightings(), by: \.voiceID).mapValues { $0.map(\.voice.print) }
+        var number = try voiceProfiles().last?.number ?? 0
+        job.state = .completed
+        job.progress = 1
+        job.completedAt = Date()
+        try transaction {
+            try write("DELETE FROM voice_sightings WHERE recording_id=?", [recordingID.uuidString])
+            for match in VoiceMatching.match(heard, to: known) {
+                let voiceID: UUID
+                if let profile = match.profile { voiceID = profile }
+                else {
+                    number += 1
+                    let profile = VoiceProfile(number: number)
+                    voiceID = profile.id
+                    try write("INSERT INTO voices VALUES(?,?)", [voiceID.uuidString, try json(profile)])
+                }
+                try saveVoiceSighting(VoiceSighting(voiceID: voiceID, recordingID: recordingID, voice: match.voice))
+            }
+            try write("INSERT OR REPLACE INTO voice_scans VALUES(?,?)", [recordingID.uuidString, fingerprint])
+            try write("DELETE FROM voices WHERE json_extract(json,'$.name') IS NULL AND id NOT IN (SELECT voice_id FROM voice_sightings)", [])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+    }
+
+    private func saveVoiceSighting(_ sighting: VoiceSighting) throws {
+        try write("INSERT INTO voice_sightings VALUES(?,?,?)",
+                  [sighting.voiceID.uuidString, sighting.recordingID.uuidString, try json(sighting)])
+    }
+
+    private func voiceProfile(_ id: UUID) throws -> VoiceProfile {
+        guard let profile = try voiceProfiles().first(where: { $0.id == id }) else { throw PlatformError.missing("Voice not found.") }
+        return profile
+    }
+
+    public func renameVoice(_ id: UUID, name input: String?) throws {
+        var profile = try voiceProfile(id)
+        let name = try VoiceProfile.validatedName(input)
+        if let name, try voiceProfiles().contains(where: { $0.id != id && $0.name?.caseInsensitiveCompare(name) == .orderedSame }) {
+            throw PlatformError.invalid("Another voice is already called \(name). Combine them if they are the same person.")
+        }
+        profile.name = name
+        try write("UPDATE voices SET json=? WHERE id=?", [try json(profile), id.uuidString])
+        changeContinuation.yield(())
+    }
+
+    /// Moves everything heard from one voice to another and removes the first.
+    public func combineVoice(_ id: UUID, into target: UUID) throws {
+        guard id != target else { throw PlatformError.invalid("Choose a different voice.") }
+        let source = try voiceProfile(id)
+        var kept = try voiceProfile(target)
+        if kept.name == nil { kept.name = source.name }
+        let sightings = try voiceSightings()
+        let moved = sightings.filter { $0.voiceID == id }
+        try transaction {
+            for sighting in moved {
+                var voice = sighting.voice
+                if let existing = sightings.first(where: { $0.voiceID == target && $0.recordingID == sighting.recordingID })?.voice {
+                    voice = VoiceMatching.combine([existing, voice])
+                    try write("DELETE FROM voice_sightings WHERE voice_id=? AND recording_id=?",
+                              [target.uuidString, sighting.recordingID.uuidString])
+                }
+                try saveVoiceSighting(VoiceSighting(voiceID: target, recordingID: sighting.recordingID, voice: voice))
+            }
+            try write("DELETE FROM voices WHERE id=?", [id.uuidString])
+            try write("UPDATE voices SET json=? WHERE id=?", [try json(kept), target.uuidString])
+        }
+    }
+
+    public func deleteVoice(_ id: UUID) throws {
+        _ = try voiceProfile(id)
+        try erasingVoices { try write("DELETE FROM voices WHERE id=?", [id.uuidString]) }
+    }
+
+    /// Forgets every voice and which recordings were checked, so a later scan starts again from nothing.
+    public func deleteAllVoices() throws {
+        try erasingVoices {
+            try cancelQueuedVoiceScans()
+            try write("DELETE FROM voices", [])
+            try write("DELETE FROM voice_scans", [])
+        }
+    }
+
+    /// Voiceprints identify people, so deleted ones are overwritten in the database file and its log.
+    private func erasingVoices(_ body: () throws -> Void) throws {
+        try Self.execute(db, "PRAGMA secure_delete=ON")
+        defer { try? Self.execute(db, "PRAGMA secure_delete=OFF") }
+        try transaction(body)
+        try Self.execute(db, "PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     public func finalsContextSettings() throws -> FinalsContextSettings {

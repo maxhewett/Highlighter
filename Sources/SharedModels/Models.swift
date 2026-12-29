@@ -246,7 +246,7 @@ public struct Recording: Codable, Sendable, Identifiable, Equatable {
     }
 }
 public enum JobState: String, Codable, Sendable { case queued, running, completed, failed, cancelled }
-public enum JobType: String, Codable, Sendable { case mediaImport, highlightReel, dailyMontage, coachingReview, coachingExternal, coachingVideo }
+public enum JobType: String, Codable, Sendable { case mediaImport, highlightReel, dailyMontage, coachingReview, coachingExternal, coachingVideo, voiceScan }
 public enum ReelOutcome: String, Codable, Sendable { case exported, noEligibleCues }
 public struct PersistentJob: Codable, Sendable, Identifiable, Equatable {
     public var id: UUID; public var recordingID: UUID?; public var type: JobType; public var state: JobState; public var progress: Double; public var priority: Int
@@ -255,6 +255,8 @@ public struct PersistentJob: Codable, Sendable, Identifiable, Equatable {
     public var coachingFrameTimes: [Double]?
     public var coachingVideoRequested: Bool?
     public var coachingReviewID: UUID?
+    /// How many voices to look for, when someone corrected the automatic count.
+    public var expectedVoices: Int?
     public var analysisSourceID: UUID?
     public var reelOutcome: ReelOutcome?
     public var reelPosterTime: Double?

@@ -28,6 +28,40 @@ struct RecordingAudio: Sendable {
         return format
     }
 
+    /// Converts the whole range to `target` as one stream. Positions count target frames from the start of the range.
+    func read(_ range: ScanRange, as target: AVAudioFormat,
+              _ body: (AVAudioPCMBuffer, AVAudioFramePosition) throws -> Void) throws {
+        let source = try format()
+        guard let converter = AVAudioConverter(from: source, to: target) else {
+            throw PlatformError.media("Cannot convert the recording's audio.")
+        }
+        var nextInput: AVAudioFramePosition = 0
+        var written: AVAudioFramePosition = 0
+        func convert(_ buffer: AVAudioPCMBuffer?) throws {
+            let frames = Double(buffer?.frameLength ?? 0) * target.sampleRate / source.sampleRate
+            guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(frames) + 4_096) else { return }
+            nonisolated(unsafe) var pending = buffer
+            var failure: NSError?
+            converter.convert(to: output, error: &failure) { _, status in
+                defer { pending = nil }
+                status.pointee = pending != nil ? .haveData : buffer == nil ? .endOfStream : .noDataNow
+                return pending
+            }
+            if let failure { throw failure }
+            guard output.frameLength > 0 else { return }
+            try body(output, written)
+            written += AVAudioFramePosition(output.frameLength)
+        }
+        try read(range) { buffer, position in
+            if position > nextInput {
+                written += AVAudioFramePosition((Double(position - nextInput) * target.sampleRate / source.sampleRate).rounded())
+            }
+            nextInput = position + AVAudioFramePosition(buffer.frameLength)
+            try convert(buffer)
+        }
+        try convert(nil)
+    }
+
     /// Calls `body` with each buffer and its frame position from the start of the range.
     func read(_ range: ScanRange, _ body: (AVAudioPCMBuffer, AVAudioFramePosition) throws -> Void) throws {
         let format = try format()

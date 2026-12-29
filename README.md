@@ -40,6 +40,18 @@ Use **Build another version** in **Highlights** to use the saved scan with the c
 
 **Settings → Highlight selection** defaults to two enabled events within eight seconds. Scans that find no qualifying play are saved and reused. To review a recording under new settings, choose **Build new version**. **Remove this version** hides one result and keeps both the scan and any exported MP4. New videos use animated symbol counters that build up as events happen.
 
+## Name the voices in your group
+
+**Settings → Voices** can recognize who is talking in a recording. It is experimental, off by default, and needs a Mac with Apple silicon. Voice chat has to be recorded in the first audio track.
+
+1. Turn on **Recognize voices in recordings**. The first check downloads an 11 MB voice model.
+2. Choose **Check earlier recordings**, or wait for the next import.
+3. Play the samples for each voice and add a name. Later recordings use the same name.
+
+If two people ended up as one voice, choose **Check again** on that recording with the number of voices you expect. If one person has two voices, use **Same person as…**. The game's announcers also appear as voices.
+
+Audio and voiceprints stay on the Mac that scans the recording. A voiceprint can identify a person, so let your group know before you turn this on. You can delete one voice or all of them at any time.
+
 ## Build a reel from multiple recordings
 
 1. Open **Reels**. Pick a start date and an optional inclusive end date and choose **Recorded on** or **Imported on**. The dates follow your browser's time zone. Only recordings with completed, exportable highlights contribute clips.

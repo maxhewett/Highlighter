@@ -234,7 +234,7 @@ function App() {
           </section>)}
           {page.id === 'calibration' && <Calibration key={hash} location={hash} recordings={library.recordings}/>}
           {page.id === 'settings' && <SettingsView section={params.get('section')} version={status?.version}
-            canManage={canManage} limited={Boolean(status && !canManage)} recordings={library.recordings}
+            canManage={canManage} limited={Boolean(status && !canManage)} recordings={library.recordings} jobs={library.jobs}
             libraryLoaded={loaded} libraryError={error} onRecordingUpdated={applyRecording} refresh={refresh}/>}
         </>}
       </div>

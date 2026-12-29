@@ -106,6 +106,14 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | PUT | /api/v1/settings/clip-exports | Save `destination` as `subfolder`, `alongside`, or `custom`. The custom option requires an absolute `customPath` to an existing writable directory. Optional `presentation` is `framed` (default for new builds) or `fullFrame`. Omit it to keep the saved layout. |
 | GET | /api/v1/settings/highlights | Current highlight selection rules |
 | PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), enabled `events` (including the experimental `laughter` and `frustration`, both off by default), and optional `includeRoutineCashouts` (false by default) |
+| GET | /api/v1/voices | Voice setting, availability, profiles and checked recordings. Never includes voiceprints. All voice routes need full access. |
+| PUT | /api/v1/settings/voices | Turn voice recognition on or off with `enabled`. Off cancels waiting and running voice checks. |
+| POST | /api/v1/voices/scan | Queue up to 50 of the newest unchecked recordings, or one `recordingID` with optional `expectedVoices` (1–12) |
+| PATCH | /api/v1/voices/:uuid | Set `name` (up to 40 characters). An empty name removes it. |
+| POST | /api/v1/voices/:uuid/combine | Move everything from this voice to the voice in `into` and remove this one |
+| GET | /api/v1/voices/:uuid/samples/:index | A WAV of up to six seconds, cut from the recording on request |
+| DELETE | /api/v1/voices/:uuid | Delete one voice and its voiceprint |
+| DELETE | /api/v1/voices | Delete every voice and forget which recordings were checked |
 | POST | /api/v1/scan | Status after reconciliation |
 | GET | /api/v1/capabilities | VideoToolbox availability report |
 | WS | /api/v1/changes | `{type:"library.updated",timestamp:ISO8601}` invalidations |

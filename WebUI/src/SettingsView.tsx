@@ -1,23 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, FolderOpen, Network, Plug2, Scissors, SkipForward, Wifi } from 'lucide-react';
+import { ArrowRight, AudioLines, FolderOpen, Network, Plug2, Scissors, SkipForward, Wifi } from 'lucide-react';
 import { recordingTitle, request } from './api';
-import type { FolderProcessingSettings, NetworkAccessOptions, NetworkAccessStatus, Recording } from './api';
+import type { FolderProcessingSettings, NetworkAccessOptions, NetworkAccessStatus, Job, Recording } from './api';
 import { ClipDestinationSettings } from './ClipDestinationSettings';
 import { FinalsIntegrationSettings } from './FinalsIntegrationSettings';
 import { HighlightSelectionSettings } from './HighlightSelectionSettings';
 import { InstanceSettings } from './InstanceSettings';
+import { VoiceSettings } from './VoiceSettings';
 import './settings.css';
 
 const categories = [
   {id: 'highlights', label: 'Highlights', icon: Scissors},
   {id: 'recordings', label: 'Recordings', icon: FolderOpen},
+  {id: 'voices', label: 'Voices', icon: AudioLines},
   {id: 'integrations', label: 'Integrations', icon: Plug2},
   {id: 'instances', label: 'Instances', icon: Network},
   {id: 'network', label: 'Network', icon: Wifi},
 ] as const;
 
-export function SettingsView({section, version, canManage, limited, recordings, libraryLoaded, libraryError, onRecordingUpdated, refresh}: {
-  section: string | null; version?: string; canManage: boolean; limited: boolean; recordings: Recording[];
+export function SettingsView({section, version, canManage, limited, recordings, jobs, libraryLoaded, libraryError, onRecordingUpdated, refresh}: {
+  section: string | null; version?: string; canManage: boolean; limited: boolean; recordings: Recording[]; jobs: Job[];
   libraryLoaded: boolean; libraryError: string; onRecordingUpdated: (recording: Recording) => void; refresh: () => Promise<void>;
 }) {
   const current = categories.find(category => category.id === section) ?? categories[0];
@@ -49,6 +51,9 @@ export function SettingsView({section, version, canManage, limited, recordings, 
       <div className="settings-group settings-network" hidden={current.id !== 'network'}>
         <NetworkSettings canManage={canManage}/>
       </div>
+      {current.id === 'voices' && <div className="settings-group settings-voices">{canManage ?
+        <VoiceSettings recordings={recordings} jobs={jobs} refresh={refresh}/> :
+        <section className="settings-panel"><h2>Voices</h2><p>A full-access session can manage voices.</p></section>}</div>}
       {current.id === 'instances' && (canManage ? <InstanceSettings refresh={refresh}/> :
         <section className="settings-panel"><h2>Instances</h2><p>A full-access session can manage child connections.</p></section>)}
       {version && <footer className="settings-version">Highlighter v{version}</footer>}

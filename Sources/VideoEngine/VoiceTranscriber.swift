@@ -41,35 +41,11 @@ public enum VoiceTranscriber {
                                              interleaved: true) else {
                 throw PlatformError.media("Cannot prepare audio for speech recognition.")
             }
-            let source = try audio.format()
-            guard let converter = AVAudioConverter(from: source, to: target) else {
-                throw PlatformError.media("Cannot prepare audio for speech recognition.")
+            let start = AVAudioFramePosition((range.start * sampleRate).rounded())
+            try audio.read(range, as: target) { buffer, position in
+                feed.yield(AnalyzerInput(buffer: buffer, bufferStartTime: CMTime(value: start + position,
+                                                                                timescale: CMTimeScale(sampleRate))))
             }
-            var nextInput: AVAudioFramePosition = 0
-            var written = AVAudioFramePosition((range.start * sampleRate).rounded())
-            func send(_ buffer: AVAudioPCMBuffer?) throws {
-                let frames = Double(buffer?.frameLength ?? 0) * sampleRate / source.sampleRate
-                guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(frames) + 4_096) else { return }
-                nonisolated(unsafe) var pending = buffer
-                var failure: NSError?
-                converter.convert(to: output, error: &failure) { _, status in
-                    defer { pending = nil }
-                    status.pointee = pending != nil ? .haveData : buffer == nil ? .endOfStream : .noDataNow
-                    return pending
-                }
-                if let failure { throw failure }
-                guard output.frameLength > 0 else { return }
-                feed.yield(AnalyzerInput(buffer: output, bufferStartTime: CMTime(value: written, timescale: CMTimeScale(sampleRate))))
-                written += AVAudioFramePosition(output.frameLength)
-            }
-            try audio.read(range) { buffer, position in
-                if position > nextInput {
-                    written += AVAudioFramePosition((Double(position - nextInput) * sampleRate / source.sampleRate).rounded())
-                }
-                nextInput = position + AVAudioFramePosition(buffer.frameLength)
-                try send(buffer)
-            }
-            try send(nil)
         }
         let listening = Task {
             var phrases: [SpokenPhrase] = []

@@ -102,3 +102,27 @@
 }
 .instance-children small, .instance-addresses { display: block; overflow-wrap: anywhere; color: var(--colors-secondary-text); }
 .instance-key input { font-family: monospace; }
+.settings-group.settings-voices { grid-template-columns: minmax(0, 860px); }
+.voice-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.voice-list > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 14px;
+  padding: 13px 0; border-top: 1px solid var(--colors-border);
+}
+.voice-list li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.voice-list small { display: block; margin-top: 3px; color: var(--colors-secondary-text); }
+.voice-list form, .voice-samples, .voice-actions, .voice-recordings form { display: flex; align-items: center; gap: 7px; }
+.settings-voices :is(select, input:not([type=checkbox])) {
+  min-width: 0; min-height: 42px; padding: 8px;
+  color: var(--colors-text); background: var(--colors-background);
+  border: 1px solid var(--colors-border); border-radius: var(--radii-small);
+}
+.voice-list form input { flex: 1; }
+.voice-recordings label { display: flex; align-items: center; gap: 7px; }
+.voice-recordings form { flex: none; }
+.settings-voices .voice-recordings input { width: 74px; }
+@media (max-width: 660px) {
+  .voice-list > li { grid-template-columns: minmax(0, 1fr); }
+  .voice-actions select { flex: 1; }
+  .settings-voices :is(button, select, input:not([type=checkbox])) { min-height: 44px; }
+  .voice-recordings li { flex-wrap: wrap; }
+}

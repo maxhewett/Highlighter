@@ -42,6 +42,21 @@ Apple's on-device language model was also tried on 106 moments that contained sw
 
 Reading one recording's audio from the video and from a separate copy found the same moment. Scans of all seven recordings, two of them read from the original videos, finished in 96 seconds, along with a laughter check. No recording has been annotated from start to end, so missed moments are unknown.
 
+## Voice profiles, 29 December 2026
+
+The seven recordings above were checked through the bundled server on an M1 Mac with macOS 27.2.1. Their original audio was copied without re-encoding into small stand-in videos with a black picture. The owner had listened to samples of seven voices from an earlier test and confirmed them. The matching limit was set on these same recordings, so this is not a measure of accuracy on new ones. The reference below is the earlier test's timing for those voices. Only samples of it were checked by ear.
+
+| Check | Voices found | Matched speech given to the right voice |
+| --- | --- | --- |
+| Automatic | The 7 confirmed voices | 91.5% |
+| One recording checked again with 5 voices | The 7 confirmed voices | 95.0% |
+
+The automatic check joined two people in the 23 November recording. Checking it again with the right number of voices separated them. Checking the 24 October recording again with 7 voices also added an eighth voice that the owner has not identified.
+
+All seven 15-minute recordings took 56 seconds, including the first model download. The helper used up to 663 MB while running, and that memory was returned each time it exited. It gave the same result with network access blocked. Turning the feature off during a scan stopped the helper, removed its temporary audio and saved nothing. After deleting every voice, a saved name could no longer be found in the database files.
+
+Settings → Voices was used in a browser at desktop and phone widths to play a sample, save a name, refuse a duplicate name, combine two voices and delete one. Recordings from other groups, other languages and separate microphones have not been tried. The local builds are unsigned, so a signed release containing the voice helper has not been checked.
+
 ## Receiving Mac baseline and menu bar app
 
 MacBook Pro with Apple M2, 24 GB RAM, macOS 27.2.1, Xcode 27.2 and Swift 6.4.2. Xcode was selected for the build commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. The source and original library-state archives both matched their transferred checksums.
