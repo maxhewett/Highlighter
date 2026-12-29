@@ -92,7 +92,7 @@ python3 Scripts/generate-tokens.py --check
 python3 Scripts/smoke-test.py --reels  # Against a running server with a finished MP4
 ```
 
-The standalone analyzer can inspect the experimental reel detector with `media-analyzer '/absolute/video.mp4' --reel --fps 2.5`. It emits the cue timeline and timing measurements. Use `--laughter` to list the laughs heard in the first audio track along with the classifier confidence behind them. The server owns reel jobs and renders the download. See [sample notes](Documentation/Samples.md).
+The standalone analyzer can inspect the experimental reel detector with `media-analyzer '/absolute/video.mp4' --reel --fps 2.5`. It emits the cue timeline and timing measurements. Use `--laughter` to list the laughs heard in the first audio track along with the classifier confidence behind them. The server owns reel jobs and renders the download. See [sample notes](Documentation/Samples.md). Use `--frustration` on macOS 26 or later to list complaints and regret with the on-device transcript behind them. That output contains the conversation in the recording.
 
 For bounded builds, use `python3 Scripts/xcode.py Server test`, `python3 Scripts/xcode.py Highlighter build`, or `python3 Scripts/xcode.py MediaAnalyzer build`. The wrapper limits Xcode to two jobs and rejects overlapping wrapper invocations. Run builds sequentially, without media analysis running.
 

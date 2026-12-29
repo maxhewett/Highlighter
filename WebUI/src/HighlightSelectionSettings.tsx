@@ -3,7 +3,7 @@ import { cueNames, request } from './api';
 import type { HighlightEvent, HighlightSelection } from './api';
 
 const eventTypes: HighlightEvent[] = [
-  'elimination', 'assist', 'teamWipe', 'cashoutComplete', 'cashoutSteal', 'stealStopped', 'revive', 'laughter',
+  'elimination', 'assist', 'teamWipe', 'cashoutComplete', 'cashoutSteal', 'stealStopped', 'revive', 'laughter', 'frustration',
 ];
 
 export function HighlightSelectionSettings() {
@@ -56,6 +56,7 @@ export function HighlightSelectionSettings() {
           }}/>{cueNames[kind]}</label>)}
       </fieldset>
       {draft.events.includes('laughter') && <p>Laughter is experimental. It listens to the first audio track, so voice chat has to be recorded there. A laugh extends the play before it, or makes its own clip with the lead-up. The game or a stream can also set it off.</p>}
+      {draft.events.includes('frustration') && <p>Frustration is experimental and needs macOS 26 or later on the Mac that scans the recording. It transcribes the first audio track on that Mac and looks for complaints and regret. Swearing alone does not count, and the words are not saved.</p>}
       {draft.events.includes('cashoutComplete') && <label className="highlight-event-option">
         <input type="checkbox" checked={draft.includeRoutineCashouts} onChange={event => {
           setFeedback(undefined);

@@ -642,3 +642,42 @@ private let laughing = HighlightSelection(events: HighlightSelection.defaultEven
     #expect(clip.start <= laugh.firstSeen - 9 && clip.end >= laugh.lastSeen)
     #expect(DailyMontagePlanner.plan(request: request, sources: [source]).clips.isEmpty)
 }
+
+@Test func frustrationNeedsAComplaintOrRegret() throws {
+    for text in ["I shouldn't have pushed that", "Fuck, I shouldn’t have pushed that", "We should have won that one",
+                 "Yeah, that's my bad.", "How did I miss that?"] {
+        #expect(FrustrationWording(text) == .regret, "\(text)")
+    }
+    for text in ["How is that fair?", "There's fucking five of them.", "Fuck off, he was behind a wall", "That's so unfair"] {
+        #expect(FrustrationWording(text) == .complaint, "\(text)")
+    }
+    // Swearing alone, praise and calm questions are not frustration.
+    for text in ["Fuck off!", "What the fuck?", "Oh, for fuck's sake.", "Holy shit", "Good shit", "Why is it so dark in here?",
+                 "We should have to go left", "Three, two, one"] {
+        #expect(FrustrationWording(text) == nil, "\(text)")
+    }
+}
+
+@Test func frustrationJoinsSplitSentencesAndKeepsWordsPrivate() throws {
+    let moments = HUDCue.frustration(in: [
+        SpokenPhrase(start: 40, end: 41, text: "For fuck's sake."), SpokenPhrase(start: 41.4, end: 42, text: "He heard me."),
+        SpokenPhrase(start: 45, end: 46, text: "That was my bad."), SpokenPhrase(start: 90, end: 91, text: "What the fuck?"),
+    ])
+    let moment = try #require(moments.first)
+    #expect(moments.count == 1 && moment.kind == .frustration && moment.suitableForReel)
+    #expect(moment.firstSeen == 40 && moment.lastSeen == 46 && moment.samples == 2)
+    #expect(moment.evidence == "Regret heard in the recording audio (experimental)")
+}
+
+@Test func frustrationMakesClipsOnlyWhenSelected() throws {
+    let range = ScanRange(start: 0, end: 400)
+    let selection = HighlightSelection(events: HighlightSelection.defaultEvents + [.frustration])
+    let moments = HUDCue.frustration(in: stride(from: 40.0, to: 400, by: 60).map { SpokenPhrase(start: $0, end: $0 + 2, text: "My bad") })
+    #expect(moments.count == 6 && !HighlightSelection().events.contains(.frustration))
+    #expect(FinalsPlayPlanner.plan(cues: moments, in: range).isEmpty && FinalsPlayPlanner.plan(cues: moments, in: range, selection: laughing).isEmpty)
+    let plays = FinalsPlayPlanner.plan(cues: moments, in: range, selection: selection)
+    #expect(plays.count == 4)
+    let play = try #require(plays.first)
+    #expect(play.segment.start == 10 && play.segment.end == 43.5)
+    #expect(play.segment.caption?.story?.title == "A frustrating moment")
+}

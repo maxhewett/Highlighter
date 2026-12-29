@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import Speech
 @testable import VideoEngine
 import Testing
 import SharedModels
@@ -1421,4 +1422,32 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let silent = directory.appendingPathComponent("synthetic-no-audio.mp4")
     try await writeSolidVideo(to: silent, width: 320, height: 180, pixel: 0xFF20_2020)
     #expect(try await LaughterDetector.windows(source: silent, within: .init(start: 0, end: 0.5)).isEmpty)
+}
+
+private func canTranscribe() async -> Bool {
+    guard #available(macOS 26, *) else { return false }
+    return await SpeechTranscriber.installedLocales.contains { $0.language.languageCode == .english }
+}
+
+@Test(.enabled("Needs macOS 26 and an installed English speech model") { await canTranscribe() })
+func transcriberKeepsTheRecordingClock() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // Synthetic speech checks timing and wiring. It is not evidence of accuracy on real voice chat.
+    let speech = directory.appendingPathComponent("synthetic-speech.aiff")
+    let say = Process()
+    say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+    say.arguments = ["-v", "Samantha", "-o", speech.path, "[[slnc 4000]] I should not have pushed that. [[slnc 1000]]"]
+    try say.run()
+    say.waitUntilExit()
+    try #require(say.terminationStatus == 0)
+    let duration = try await AVURLAsset(url: speech).load(.duration).seconds
+    for start in [0.0, 2.0] {
+        let moment = try #require(try await VoiceTranscriber.frustration(source: speech, within: .init(start: start, end: duration)).first)
+        #expect(abs(moment.firstSeen - 4) < 0.7 && moment.lastSeen <= duration + 0.1)
+    }
+    let silent = directory.appendingPathComponent("synthetic-no-audio.mp4")
+    try await writeSolidVideo(to: silent, width: 320, height: 180, pixel: 0xFF20_2020)
+    #expect(try await VoiceTranscriber.phrases(source: silent, within: .init(start: 0, end: 0.5)).isEmpty)
 }

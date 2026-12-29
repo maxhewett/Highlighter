@@ -15,9 +15,11 @@ import SharedModels
                 Usage: media-analyzer <video-path> [--fps rate] [--profile profile.json] [--output timeline.json]
                        media-analyzer <video-path> --reel [--fps rate] [--range start:end] [--output cues.json]
                        media-analyzer <video-path> --laughter [--range start:end] [--output laughter.json]
+                       media-analyzer <video-path> --frustration [--range start:end] [--output frustration.json]
                        media-analyzer --capabilities
                 --reel emits the experimental HUD cues used by the server. Times are source-relative seconds.
                 --laughter emits classifier windows for the first audio track and the laughs built from them.
+                --frustration emits the on-device transcript of that track and the complaints and regret found in it.
                 """); return
             }
             let source = arguments[0]
@@ -27,10 +29,12 @@ import SharedModels
             var destination: String?
             var reel = false
             var laughter = false
+            var frustration = false
             var index = 1
             while index < arguments.count {
                 if arguments[index] == "--reel" { reel = true; index += 1; continue }
                 if arguments[index] == "--laughter" { laughter = true; index += 1; continue }
+                if arguments[index] == "--frustration" { frustration = true; index += 1; continue }
                 guard index + 1 < arguments.count else { throw PlatformError.invalid("Missing value for \(arguments[index])") }
                 let value = arguments[index + 1]
                 switch arguments[index] {
@@ -50,13 +54,20 @@ import SharedModels
             let encoder = JSONCoding.encoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let sourceURL = URL(fileURLWithPath: source)
             let data: Data
-            if laughter {
-                guard !reel, profile == nil, rate == nil else { throw PlatformError.invalid("--laughter accepts only --range and --output.") }
+            if laughter || frustration {
+                guard laughter != frustration, !reel, profile == nil, rate == nil else {
+                    throw PlatformError.invalid("--laughter and --frustration accept only --range and --output.")
+                }
                 let duration = try await AVURLAsset(url: sourceURL).load(.duration).seconds
                 let checked = try (range ?? ScanRange(start: 0, end: duration)).validated(for: duration)
-                let windows = try await LaughterDetector.windows(source: sourceURL, within: checked)
-                data = try encoder.encode(LaughterReport(range: checked, laughs: HUDCue.laughter(in: windows),
-                                                         windows: windows.filter { $0.confidence >= 0.1 }))
+                if frustration {
+                    let phrases = try await VoiceTranscriber.phrases(source: sourceURL, within: checked)
+                    data = try encoder.encode(FrustrationReport(range: checked, moments: HUDCue.frustration(in: phrases), phrases: phrases))
+                } else {
+                    let windows = try await LaughterDetector.windows(source: sourceURL, within: checked)
+                    data = try encoder.encode(LaughterReport(range: checked, laughs: HUDCue.laughter(in: windows),
+                                                             windows: windows.filter { $0.confidence >= 0.1 }))
+                }
             } else if reel {
                 guard profile == nil else { throw PlatformError.invalid("--reel uses the built-in HUD preset.") }
                 let result = try await FrameAnalyzer.analyzeFinals(url: sourceURL, range: range, rate: rate ?? 2.5, maxObservations: 20_000)
@@ -78,6 +89,12 @@ private struct LaughterReport: Codable {
     let range: ScanRange
     let laughs: [HUDCue]
     let windows: [LaughterWindow]
+}
+
+private struct FrustrationReport: Codable {
+    let range: ScanRange
+    let moments: [HUDCue]
+    let phrases: [SpokenPhrase]
 }
 
 private struct ScoutReport: Codable {

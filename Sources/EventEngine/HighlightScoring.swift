@@ -66,7 +66,7 @@ public enum HighlightScoring {
 
     public static let finalsWeights: [String: Double] = [
         "elimination": 2.5, "assist": 1.5, "teamWipe": 11, "cashoutComplete": 0.5,
-        "cashoutSteal": 3, "stealStopped": 5, "revive": 1.5, "laughter": 1,
+        "cashoutSteal": 3, "stealStopped": 5, "revive": 1.5, "laughter": 1, "frustration": 1,
     ]
 
     public static func cueScore(_ cue: HUDCue) -> Double {
@@ -219,6 +219,9 @@ public enum HighlightScoring {
         // A longer laugh ranks higher. Multi-event combat and objective plays keep their own titles.
         for laugh in enabled where laugh.kind == .laughter {
             add(laugh, "A good laugh", score: 3 + min(8, max(0, laugh.lastSeen - laugh.firstSeen)) * 0.4)
+        }
+        for moment in enabled where moment.kind == .frustration {
+            add(moment, "A frustrating moment", score: 2.5 + min(8, max(0, moment.lastSeen - moment.firstSeen)) * 0.4)
         }
         return moments.max { $0.score < $1.score }
     }

@@ -34,6 +34,14 @@ All three rows use 1.5-second windows starting every 0.1875 seconds. "Every time
 
 An earlier version asked AVAssetReader for 16 kHz audio. Buffer sizes varied between runs, each buffer was converted separately, and identical scans gave confidences that differed by up to 0.18. Reading at the recorded rate gave identical scores in three repeated scans of a two-minute section.
 
+## Frustrated moments, 29 December 2026
+
+The same seven recordings were transcribed on the same Mac with macOS 27.2.1. The analyzer listed 14 moments, 8 complaints and 6 regrets, with none in one recording. The owner reviewed eight earlier samples and chose complaints and regret over bare swearing. The wording rules were then written against these transcripts, so this is not a measure of accuracy.
+
+Apple's on-device language model was also tried on 106 moments that contained swearing, complaints or regret. It labelled 98 of them frustrated, including plain praise, so it is not used.
+
+Reading one recording's audio from the video and from a separate copy found the same moment. Scans of all seven recordings, two of them read from the original videos, finished in 96 seconds, along with a laughter check. No recording has been annotated from start to end, so missed moments are unknown.
+
 ## Receiving Mac baseline and menu bar app
 
 MacBook Pro with Apple M2, 24 GB RAM, macOS 27.2.1, Xcode 27.2 and Swift 6.4.2. Xcode was selected for the build commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. The source and original library-state archives both matched their transferred checksums.

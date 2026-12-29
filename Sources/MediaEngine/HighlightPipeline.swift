@@ -120,6 +120,18 @@ public struct HighlightPipeline: Sendable {
                     message: "Couldn’t check the recording for laughter. \(error.localizedDescription)"), repeatAfter: 60)
             }
         }
+        var frustrationReviewed = scan.frustrationReviewed
+        if scan.needsFrustrationReview(for: selection) {
+            do {
+                reviewedCues += try await VoiceTranscriber.frustration(source: source, within: scan.range)
+                reviewedCues.sort { $0.firstSeen < $1.firstSeen }
+                frustrationReviewed = true
+            } catch {
+                try Task.checkCancellation()
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Couldn’t check the recording for frustrated moments. \(error.localizedDescription)"), repeatAfter: 60)
+            }
+        }
         let plays = FinalsPlayPlanner.plan(cues: reviewedCues, in: scan.range, selection: selection)
         let quietCuts = try await QuietCutAudio.cuts(source: source, windows: plays.map(\.audioCutWindow),
                                                    preferred: plays.map { $0.segment.end })
@@ -228,7 +240,7 @@ public struct HighlightPipeline: Sendable {
             posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.graphicsVersion(for: frameStyle),
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
             finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings,
-            laughterReviewed: laughterReviewed
+            laughterReviewed: laughterReviewed, frustrationReviewed: frustrationReviewed
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

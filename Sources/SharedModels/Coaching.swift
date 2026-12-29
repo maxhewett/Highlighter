@@ -15,7 +15,7 @@ public struct CoachingCandidate: Codable, Sendable, Equatable {
 
     public static func sample(cues: [HUDCue], range: ScanRange, frameTimes: [Double]) -> Self {
         let observed = cues.filter { $0.firstSeen >= range.start && $0.firstSeen < range.end &&
-            $0.samples >= 2 && $0.kind != .laughter && ($0.kind == .death || $0.suitableForReel) }.sorted { $0.firstSeen < $1.firstSeen }
+            $0.samples >= 2 && !$0.kind.isHeard && ($0.kind == .death || $0.suitableForReel) }.sorted { $0.firstSeen < $1.firstSeen }
         let evidence = observed.prefix(12).map { cue in
             "\(String(format: "%.2f", cue.firstSeen))s: \(cue.kind.caption) (\(cue.perspective.rawValue))"
         }

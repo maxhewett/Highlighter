@@ -632,7 +632,7 @@ public actor LibraryStore {
            report.editorVersion == ReelReport.currentEditorVersion,
            !automaticFinals || report.finalsContext == .matched,
            !report.needsCashoutContextReview, !report.needsCashoutSequenceReview,
-           !report.needsLaughterReview(for: selection) {
+           !report.needsLaughterReview(for: selection), !report.needsFrustrationReview(for: selection) {
             return previous
         }
         let queued = try insertReel(for: recordingID, range: checkedRange, analysisSourceID: savedScan, selection: selection)

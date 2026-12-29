@@ -45,7 +45,7 @@ public enum DailyMontagePlanner {
                 guard !allEvidence.isEmpty else { return nil }
                 let matchesCaption = segment.caption?.player.map { players.contains($0.lowercased()) } == true
                 let matched = players.isEmpty ? allEvidence : allEvidence.filter { cue in
-                    cue.player.map { players.contains($0.lowercased()) } ?? (matchesCaption && (cue.kind.isObjective || cue.kind == .laughter))
+                    cue.player.map { players.contains($0.lowercased()) } ?? (matchesCaption && (cue.kind.isObjective || cue.kind.isHeard))
                 }
                 if !players.isEmpty, matched.isEmpty { return nil }
                 let excluded = players.isEmpty ? [] : allEvidence.filter { cue in
@@ -119,10 +119,10 @@ public enum DailyMontagePlanner {
                 guard remaining >= 4 else { continue }
                 if let first = candidate.cues.first, let last = candidate.cues.last {
                     let objective = candidate.cues.contains { $0.kind.isObjective }
-                    let cueLead = first.firstSeen - (first.kind.isObjective || first.kind == .laughter ? 9 : 3.5)
+                    let cueLead = first.firstSeen - (first.kind.isObjective || first.kind.isHeard ? 9 : 3.5)
                     let sequenceLead = candidate.cues.compactMap(\.cashoutSequence?.suggestedStart).min() ?? cueLead
                     let protectedStart = max(start, min(cueLead, sequenceLead))
-                    let visibleEnd = max(last.firstSeen, min(last.lastSeen, last.firstSeen + (last.kind == .laughter ? 6 : 2.5)))
+                    let visibleEnd = max(last.firstSeen, min(last.lastSeen, last.firstSeen + (last.kind.isHeard ? 6 : 2.5)))
                     let protectedEnd = candidate.keepEnd ? end : min(end, visibleEnd + (objective ? 5.0 : 2.0))
                     let protectedDuration = clip.streak?.elapsed(at: protectedEnd, from: protectedStart)
                         ?? (protectedEnd - protectedStart)

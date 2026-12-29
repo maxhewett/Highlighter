@@ -16,71 +16,25 @@ public enum LaughterDetector {
 
     /// Every classifier window with its strongest laughter confidence. A recording without audio has none.
     public static func windows(source: URL, within range: ScanRange) async throws -> [LaughterWindow] {
-        let asset = AVURLAsset(url: source)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
-        // Read at the recorded rate and let the classifier convert it. AVAssetReader converts each buffer separately,
-        // and buffer sizes vary between runs, so asking it for another rate gives different scores every time.
-        let recordedRate = try await track.load(.formatDescriptions).first?.audioStreamBasicDescription?.mSampleRate ?? 0
-        let sampleRate = recordedRate > 0 ? recordedRate : 48_000
-        let task = Task.detached(priority: .utility) {
-            try classify(asset: asset, track: track, sampleRate: sampleRate, range: range)
-        }
+        guard let audio = try await RecordingAudio(source: source) else { return [] }
+        let task = Task.detached(priority: .utility) { try classify(audio, range: range) }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private static func classify(asset: AVAsset, track: AVAssetTrack, sampleRate: Double, range: ScanRange) throws -> [LaughterWindow] {
+    private static func classify(_ audio: RecordingAudio, range: ScanRange) throws -> [LaughterWindow] {
         let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
         request.windowDuration = CMTime(seconds: LaughterWindow.duration, preferredTimescale: 60_000)
         request.overlapFactor = 1 - LaughterWindow.spacing / LaughterWindow.duration
         let known = labels.intersection(request.knownClassifications)
-        guard !known.isEmpty, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
-                                                         channels: 1, interleaved: false) else {
+        guard !known.isEmpty else {
             throw PlatformError.media("This Mac's sound classifier does not recognize laughter.")
         }
         let observer = LaughterObserver(labels: known)
-        let analyzer = SNAudioStreamAnalyzer(format: format)
+        let analyzer = SNAudioStreamAnalyzer(format: try audio.format())
         try analyzer.add(request, withObserver: observer)
         defer { analyzer.removeAllRequests() }
-
-        let reader = try AVAssetReader(asset: asset)
-        let audio = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ])
-        audio.alwaysCopiesSampleData = false
-        guard reader.canAdd(audio) else { throw PlatformError.media("Cannot read the recording's audio track.") }
-        reader.add(audio)
-        reader.timeRange = CMTimeRange(start: CMTime(seconds: range.start, preferredTimescale: 60_000),
-                                       end: CMTime(seconds: range.end, preferredTimescale: 60_000))
-        guard reader.startReading() else { throw reader.error ?? PlatformError.media("The audio reader did not start.") }
-        defer { reader.cancelReading() }
-
-        var position: AVAudioFramePosition = 0
-        while let sample = audio.copyNextSampleBuffer() {
-            try Task.checkCancellation()
-            try autoreleasepool {
-                let count = CMSampleBufferGetNumSamples(sample)
-                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                guard count > 0, time.isFinite,
-                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)) else { return }
-                buffer.frameLength = AVAudioFrameCount(count)
-                guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(count),
-                                                                   into: buffer.mutableAudioBufferList) == noErr else {
-                    throw PlatformError.media("Cannot read decoded audio near \(Int(time))s.")
-                }
-                // Keep rounding differences contiguous, and follow the recording's clock across real gaps.
-                let expected = AVAudioFramePosition(((time - range.start) * sampleRate).rounded())
-                if expected - position > AVAudioFramePosition(sampleRate / 20) { position = expected }
-                analyzer.analyze(buffer, atAudioFramePosition: position)
-                position += AVAudioFramePosition(count)
-            }
-        }
+        try audio.read(range) { analyzer.analyze($0, atAudioFramePosition: $1) }
         analyzer.completeAnalysis()
-        try Task.checkCancellation()
-        guard reader.status == .completed else {
-            throw reader.error ?? PlatformError.media("The audio reader did not finish.")
-        }
         return try observer.windows(offset: range.start)
     }
 }

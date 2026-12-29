@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactEventHandler, RefObject } from 'react';
-import { ChevronDown, CircleDollarSign, Crosshair, Flag, Handshake, HeartPulse, Laugh, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, CircleDollarSign, Crosshair, Flag, Frown, Handshake, HeartPulse, Laugh, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
 import { cueNames } from './api';
 import type { HUDCue } from './api';
 import type { PlaybackMarker } from './playback-events';
@@ -38,7 +38,7 @@ function timeLabel(seconds: number) {
 
 const markerIcons = {
   elimination: Crosshair, assist: Handshake, death: Skull, teamWipe: UsersRound, cashoutComplete: CircleDollarSign,
-  cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse, laughter: Laugh,
+  cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse, laughter: Laugh, frustration: Frown,
 };
 
 function PlaybackEventIcon({kind}: {kind: HUDCue['kind']}) {

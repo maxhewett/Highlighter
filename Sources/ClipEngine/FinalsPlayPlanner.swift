@@ -34,10 +34,10 @@ public enum FinalsPlayPlanner {
     private static let maximumPlayDuration = 52.0
     private static let maximumStreakActionSpan = 82.0
     private static let maximumStreakPlayDuration = 96.0
-    private static let laughLead = 30.0
-    private static let laughReactionGap = 4.0
-    private static let maximumLaughDuration = 10.0
-    private static let maximumLaughPlays = 4
+    private static let reactionLead = 30.0
+    private static let reactionGap = 4.0
+    private static let maximumReactionDuration = 10.0
+    private static let maximumReactionPlays = 4
 
     private struct Boundary {
         let time: Double
@@ -65,9 +65,9 @@ public enum FinalsPlayPlanner {
             $0.suitableForReel && $0.ocrConfidence.isFinite && (0.3...1).contains($0.ocrConfidence) &&
                 $0.firstSeen >= range.start && $0.firstSeen < range.end && seen.insert($0.id).inserted
         })
-        // Laughter has no camera view or life, so it joins the finished plays instead of shaping the HUD groups.
-        let candidates = heardAndSeen.filter { $0.kind != .laughter }
-        let laughs = selection.events.contains(.laughter) ? heardAndSeen.filter { $0.kind == .laughter } : []
+        // Heard reactions have no camera view or life, so they join the finished plays instead of shaping the HUD groups.
+        let candidates = heardAndSeen.filter { !$0.kind.isHeard }
+        let reactions = heardAndSeen.filter { $0.kind.isHeard && selection.events.contains($0.kind) }
         let deaths = deathOnsets(cues, in: range)
         let enabled = candidates.filter { selection.events.contains($0.kind) }
         let kills = enabled.filter { $0.kind == .elimination }
@@ -178,38 +178,38 @@ public enum FinalsPlayPlanner {
             moment.isStreakSetup && play.segment.streak?.lifeStart.map(payoffs.contains) == true
         }
         selected.append(contentsOf: setups.prefix(14 - selected.count).map(\.0))
-        return adding(laughs, to: selected.sorted { $0.segment.start < $1.segment.start }, in: range, selection: selection)
+        return adding(reactions, to: selected.sorted { $0.segment.start < $1.segment.start }, in: range, selection: selection)
     }
 
-    /// Hold a play through the laugh that follows it, and keep the lead-up to a laugh that has no play of its own.
+    /// Hold a play through the reaction that follows it, and keep the lead-up to a reaction that has no play of its own.
     /// Deaths do not cut the lead-up, because a death is often the joke.
-    private static func adding(_ laughs: [HUDCue], to plays: [PlannedPlay], in range: ScanRange,
+    private static func adding(_ reactions: [HUDCue], to plays: [PlannedPlay], in range: ScanRange,
                                selection: HighlightSelection) -> [PlannedPlay] {
-        guard !laughs.isEmpty else { return plays }
+        guard !reactions.isEmpty else { return plays }
         var plays = plays
-        let unattached = laughs.filter { !extend(&plays, with: $0, in: range) }
-        var added = 0
-        for laugh in unattached.sorted(by: { ($0.lastSeen - $0.firstSeen, $1.firstSeen) > ($1.lastSeen - $1.firstSeen, $0.firstSeen) }) {
-            if extend(&plays, with: laugh, in: range) { continue }
-            guard added < maximumLaughPlays else { continue }
-            let previous = plays.last { $0.segment.start <= laugh.firstSeen }
-            let following = plays.first { $0.segment.start > laugh.firstSeen }
+        let unattached = reactions.filter { !extend(&plays, with: $0, in: range) }
+        var added: [HUDCueKind: Int] = [:]
+        for reaction in unattached.sorted(by: { ($0.lastSeen - $0.firstSeen, $1.firstSeen) > ($1.lastSeen - $1.firstSeen, $0.firstSeen) }) {
+            if extend(&plays, with: reaction, in: range) { continue }
+            guard added[reaction.kind, default: 0] < maximumReactionPlays else { continue }
+            let previous = plays.last { $0.segment.start <= reaction.firstSeen }
+            let following = plays.first { $0.segment.start > reaction.firstSeen }
             let previousEnd = previous.map { max($0.segment.end, $0.audioCutWindow?.end ?? $0.segment.end) }
-            let start = max(range.start, previousEnd ?? range.start, laugh.firstSeen - laughLead)
-            let end = min(range.end, following?.segment.start ?? range.end, laughEnd(laugh) + 1.5)
-            guard laugh.firstSeen - start >= 3, end - laugh.firstSeen >= 1,
-                  let moment = HighlightScoring.moment(in: [laugh], selection: selection) else { continue }
-            let segment = ReelSegment(start: start, end: end, cues: [laugh.id],
-                                      caption: HighlightScoring.caption(for: [laugh], from: start, to: end, moment: moment),
-                                      endReason: .activityGap, activity: [ReelActivityCue(laugh)])
+            let start = max(range.start, previousEnd ?? range.start, reaction.firstSeen - reactionLead)
+            let end = min(range.end, following?.segment.start ?? range.end, reactionEnd(reaction) + 1.5)
+            guard reaction.firstSeen - start >= 3, end - reaction.firstSeen >= 1,
+                  let moment = HighlightScoring.moment(in: [reaction], selection: selection) else { continue }
+            let segment = ReelSegment(start: start, end: end, cues: [reaction.id],
+                                      caption: HighlightScoring.caption(for: [reaction], from: start, to: end, moment: moment),
+                                      endReason: .activityGap, activity: [ReelActivityCue(reaction)])
             plays.append(PlannedPlay(segment: segment, audioLeadWindow: nil, audioCutWindow: nil))
             plays.sort { $0.segment.start < $1.segment.start }
-            added += 1
+            added[reaction.kind, default: 0] += 1
         }
-        // An opening moved earlier for its audio must not replay the end of a laugh.
+        // An opening moved earlier for its audio must not replay the end of a reaction.
         for index in plays.indices.dropFirst() {
             let previous = plays[index - 1].segment
-            guard previous.activity?.contains(where: { $0.kind == .laughter }) == true,
+            guard previous.activity?.contains(where: { $0.kind.isHeard }) == true,
                   let lead = plays[index].audioLeadWindow, lead.start < previous.end else { continue }
             let play = plays[index]
             let window = play.segment.start - previous.end >= 0.8 ? ScanRange(start: previous.end, end: lead.end) : nil
@@ -218,26 +218,26 @@ public enum FinalsPlayPlanner {
         return plays
     }
 
-    private static func extend(_ plays: inout [PlannedPlay], with laugh: HUDCue, in range: ScanRange) -> Bool {
+    private static func extend(_ plays: inout [PlannedPlay], with reaction: HUDCue, in range: ScanRange) -> Bool {
         guard let index = plays.lastIndex(where: {
-            $0.segment.start <= laugh.firstSeen && laugh.firstSeen <= $0.segment.end + laughReactionGap
+            $0.segment.start <= reaction.firstSeen && reaction.firstSeen <= $0.segment.end + reactionGap
         }) else { return false }
         let play = plays[index], segment = play.segment
         let next = index + 1 < plays.count ? plays[index + 1].segment.start : range.end
-        let end = max(segment.end, min(range.end, next, segment.start + maximumStreakPlayDuration, laughEnd(laugh) + 1.5))
-        guard end - laugh.firstSeen >= 1 else { return false }
-        let activity = ((segment.activity ?? []) + [ReelActivityCue(laugh)]).sorted { $0.time < $1.time }
-        let extended = ReelSegment(start: segment.start, end: end, cues: segment.cues + [laugh.id], caption: segment.caption,
+        let end = max(segment.end, min(range.end, next, segment.start + maximumStreakPlayDuration, reactionEnd(reaction) + 1.5))
+        guard end - reaction.firstSeen >= 1 else { return false }
+        let activity = ((segment.activity ?? []) + [ReelActivityCue(reaction)]).sorted { $0.time < $1.time }
+        let extended = ReelSegment(start: segment.start, end: end, cues: segment.cues + [reaction.id], caption: segment.caption,
                                    endReason: end > segment.end ? .activityGap : segment.endReason, activity: activity,
                                    streak: segment.streak, arena: segment.arena)
-        // A lull inside the laugh is not an ending.
-        let cut = play.audioCutWindow.flatMap { laughEnd(laugh) <= $0.start && end == segment.end ? $0 : nil }
+        // A lull inside the reaction is not an ending.
+        let cut = play.audioCutWindow.flatMap { reactionEnd(reaction) <= $0.start && end == segment.end ? $0 : nil }
         plays[index] = PlannedPlay(segment: extended, audioLeadWindow: play.audioLeadWindow, audioCutWindow: cut)
         return true
     }
 
-    private static func laughEnd(_ laugh: HUDCue) -> Double {
-        max(laugh.firstSeen, min(laugh.lastSeen, laugh.firstSeen + maximumLaughDuration))
+    private static func reactionEnd(_ reaction: HUDCue) -> Double {
+        max(reaction.firstSeen, min(reaction.lastSeen, reaction.firstSeen + maximumReactionDuration))
     }
 
     private static func qualifyingLifeKills(in cues: [HUDCue], deaths: [Double], minimum: Int) -> [UUID: LifeKill] {
