@@ -15,7 +15,8 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.fl
 function spokenLines(segments: ScanRange[], clips?: Clip[]) {
   const ranges = clips ? clips.flatMap(clip => segments.flatMap(segment => {
     const start = Math.max(segment.start, clip.start), end = Math.min(segment.end, clip.end);
-    return end > start ? [{start: clip.at + editedDuration(clip.start, start, clip.streak), end: clip.at + editedDuration(clip.start, end, clip.streak)}] : [];
+    // The tail of a sentence cut off by the clip's edge is not a line.
+    return end > start && end - start >= Math.min(0.5, segment.end - segment.start) ? [{start: clip.at + editedDuration(clip.start, start, clip.streak), end: clip.at + editedDuration(clip.start, end, clip.streak)}] : [];
   })) : segments;
   const lines: ScanRange[] = [];
   for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
@@ -108,7 +109,7 @@ export function Talking({recordingID, check, clips, video, jump}: {
     const player = video.current;
     if (!player) return;
     if (!player.paused && line.current && speaking(lines)) { player.pause(); return; }
-    const next = lines.find(item => item.start > player.currentTime + 0.1) ?? lines[0];
+    const next = lines.find(item => item.start > player.currentTime - 0.05) ?? lines[0];
     jump(next.start);
     line.current = next;
     void player.play().catch(() => undefined);
