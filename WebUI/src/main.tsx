@@ -17,6 +17,7 @@ import { ActivityView } from './ActivityView';
 import { DiagnosticsPanel } from './Diagnostics';
 import { LibraryView, RecordingViewer, initialFilters } from './LibraryView';
 import { GamesLibrary } from './GamesLibrary';
+import { People } from './People';
 import { TroubleshootingPanel } from './Troubleshooting';
 import type { Filters } from './LibraryView';
 import './tokens.css';
@@ -59,6 +60,7 @@ function App() {
   const focusSkipped = page.id === 'settings' && params.get('focus') === 'skipped';
   const [status, setStatus] = useState<ServerStatus>();
   const canManage = status?.canManageSettings ?? status?.localOnly ?? false;
+  const peopleView = canManage && !recordingsView && params.get('view') === 'people';
   const canBuildReels = location.protocol !== 'https:' || canManage;
   const focusedReel = page.id === 'daily-reels' && (params.has('reel') || (params.get('view') === 'new' && canBuildReels));
   const [library, setLibrary] = useState(emptyLibrary);
@@ -197,15 +199,16 @@ function App() {
             openRecording={watch} highlightLink={highlightLink} canBuildReels={canBuildReels}/>}
           {page.id === 'library' && <>
             <nav className="activity-tabs library-tabs" aria-label="Library views">
-              <a className="secondary-button" href="#library" aria-current={!recordingsView ? 'page' : undefined}>Games</a>
+              <a className="secondary-button" href="#library" aria-current={!recordingsView && !peopleView ? 'page' : undefined}>Games</a>
               <a className="secondary-button" href="#library?view=recordings" aria-current={recordingsView ? 'page' : undefined}>Recordings</a>
+              {canManage && <a className="secondary-button" href="#library?view=people" aria-current={peopleView ? 'page' : undefined}>People</a>}
             </nav>
             {recordingsView
               ? <LibraryView library={library} reels={reels} filters={filters} setFilters={setFilters}
                 openRecording={watch} toggleFavorite={toggleFavorite} favoritePending={favoritePending} refreshLocal={refresh}
                 canManage={canManage} includeChildren={status?.instanceRole === 'parent'}
                 linkedChildID={params.get('child') ?? undefined} linkedRecordingID={recordingID ?? undefined} linkedStart={seekTime}/>
-              : <GamesLibrary/>}
+              : peopleView ? <People recordings={library.recordings} jobs={library.jobs}/> : <GamesLibrary/>}
           </>}
           {page.id === 'highlights' && <Highlights recordings={library.recordings} jobs={library.jobs} canManage={canManage}
             includeChildSources={status?.instanceRole === 'parent'}

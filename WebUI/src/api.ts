@@ -41,6 +41,9 @@ export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:strin
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
 export interface FinalsPlayerKeysSettings { canSaveKey:boolean; players:{embarkID:string; configured:boolean; savedPlayer:boolean}[] }
 export interface VoicePeople { source?:'swiftBot'|'parent'; members:DiscordPlayerMember[] }
+export interface RecordingVoice { voiceID:string; segments:ScanRange[] }
+/** Who some voices are. Exactly one of these is sent. */
+export type VoiceAnswer = {name:string} | {discordUserID:string} | {sameAs:string} | {gameAnnouncer:true} | {unknown:true};
 export interface VoiceSummary { id:string; number:number; name?:string; discord?:DiscordPlayerMember; ignored:boolean; appearances:{recordingID:string; seconds:number}[]; samples:number }
 export interface VoiceLibrary {
  enabled:boolean; available:boolean; detail?:string; modelInstalled:boolean; voices:VoiceSummary[];

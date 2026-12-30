@@ -614,8 +614,8 @@ public actor LibraryStore {
 
     private struct VoiceSighting: Codable { let voiceID: UUID; let recordingID: UUID; let voice: DetectedVoice }
 
-    /// The voices touched by the last name, merge or ignore, as they were before it. Only kept in memory.
-    private var voiceUndo: (profiles: [VoiceProfile], sightings: [VoiceSighting])?
+    /// The voices changed by the last answer, as they were before it. Only kept in memory.
+    private var voiceUndo: [VoiceProfile]?
 
     private func voiceSightings() throws -> [VoiceSighting] {
         try query("SELECT json FROM voice_sightings").map { try decoder.decode(VoiceSighting.self, from: $0) }
@@ -733,72 +733,63 @@ public actor LibraryStore {
         return profile
     }
 
-    /// Changes only what is given. An empty name removes the name, and a Discord member replaces it.
-    public func updateVoice(_ id: UUID, name input: String? = nil, discord: DiscordPlayerMember? = nil, ignored: Bool? = nil) throws {
-        let before = try voiceProfile(id)
-        var profile = before
-        if let input = discord?.displayName ?? input {
-            let name = try VoiceProfile.validatedName(input)
-            if let taken = try voiceProfiles().first(where: { other in
-                guard other.id != id else { return false }
-                // Two Discord members can use the same display name.
-                if let discord, let tagged = other.discord { return tagged.id == discord.id }
-                return name.map { other.name?.caseInsensitiveCompare($0) == .orderedSame } == true
-            }) {
-                throw PlatformError.invalid("Voice \(taken.number) is already \(taken.name ?? input). Merge them if they are the same person.")
+    /// Saves who some voices are. Voices stay separate and only share a person, so any answer can be changed later.
+    public func answerVoices(_ ids: Set<UUID>, _ answer: VoiceAnswer) throws {
+        let profiles = try voiceProfiles()
+        guard !ids.isEmpty, ids.isSubset(of: profiles.map(\.id)) else { throw PlatformError.missing("Voice not found.") }
+        let others = profiles.filter { !ids.contains($0.id) && $0.ignored != true }
+        func same(_ profile: VoiceProfile, _ name: String) -> Bool { profile.name?.caseInsensitiveCompare(name) == .orderedSame }
+        var name: String?
+        var member: DiscordPlayerMember?
+        var changed = ids
+        switch answer {
+        case .name(let input):
+            guard let typed = try VoiceProfile.validatedName(input) else { throw PlatformError.invalid("Type a name first.") }
+            let person = others.first { same($0, typed) }
+            name = person?.name ?? typed
+            member = person?.discord ?? profiles.first { ids.contains($0.id) && same($0, typed) }?.discord
+        case .discord(let tagged):
+            guard let display = try VoiceProfile.validatedName(tagged.displayName) else { throw PlatformError.invalid("Type a name first.") }
+            name = display
+            member = tagged
+            // The same member under an older name, or the same name typed by hand, is the same person.
+            changed.formUnion(others.filter { $0.discord?.id == tagged.id || $0.discord == nil && same($0, display) }.map(\.id))
+        case .sameAs(let id):
+            guard let person = profiles.first(where: { $0.id == id }), person.name != nil, person.ignored != true else {
+                throw PlatformError.missing("That person is no longer on the list.")
             }
-            profile.name = name
-            profile.discord = discord
+            name = person.name
+            member = person.discord
+        case .gameAnnouncer, .unknown: break
         }
-        if let ignored { profile.ignored = ignored ? true : nil }
-        let sightings = try voiceSightings().filter { $0.voiceID == id }
-        try write("UPDATE voices SET json=? WHERE id=?", [try json(profile), id.uuidString])
-        voiceUndo = ([before], sightings)
+        let before = profiles.filter { changed.contains($0.id) }
+        try transaction {
+            for var profile in before {
+                profile.name = name
+                profile.discord = member
+                profile.ignored = answer == .gameAnnouncer ? true : nil
+                try saveVoiceProfile(profile)
+            }
+        }
+        voiceUndo = before
         changeContinuation.yield(())
     }
 
-    /// Moves everything heard from one voice to another and removes the first.
-    public func combineVoice(_ id: UUID, into target: UUID) throws {
-        guard id != target else { throw PlatformError.invalid("Choose a different voice.") }
-        let source = try voiceProfile(id)
-        let before = try voiceProfile(target)
-        var kept = before
-        if kept.name == nil {
-            kept.name = source.name
-            kept.discord = source.discord
-        }
-        if source.ignored != true { kept.ignored = nil }
-        let sightings = try voiceSightings()
-        let moved = sightings.filter { $0.voiceID == id }
-        try transaction {
-            for sighting in moved {
-                var voice = sighting.voice
-                if let existing = sightings.first(where: { $0.voiceID == target && $0.recordingID == sighting.recordingID })?.voice {
-                    voice = VoiceMatching.combine([existing, voice])
-                    try write("DELETE FROM voice_sightings WHERE voice_id=? AND recording_id=?",
-                              [target.uuidString, sighting.recordingID.uuidString])
-                }
-                try saveVoiceSighting(VoiceSighting(voiceID: target, recordingID: sighting.recordingID, voice: voice))
-            }
-            try write("DELETE FROM voices WHERE id=?", [id.uuidString])
-            try write("UPDATE voices SET json=? WHERE id=?", [try json(kept), target.uuidString])
-        }
-        voiceUndo = ([source, before], sightings.filter { [id, target].contains($0.voiceID) })
+    private func saveVoiceProfile(_ profile: VoiceProfile) throws {
+        try write("UPDATE voices SET json=? WHERE id=?", [try json(profile), profile.id.uuidString])
     }
 
-    /// Puts back the voices from before the last name, merge or ignore. A new scan or a deletion ends that chance.
-    public func undoVoiceChange() throws {
-        guard let undo = voiceUndo else { throw PlatformError.invalid("There is nothing to undo any more.") }
-        let sightings = try undo.sightings.filter { try recording($0.recordingID) != nil }
-        try transaction {
-            for profile in undo.profiles {
-                try write("DELETE FROM voices WHERE id=?", [profile.id.uuidString])
-                try write("INSERT INTO voices VALUES(?,?)", [profile.id.uuidString, try json(profile)])
-            }
-            for sighting in sightings { try saveVoiceSighting(sighting) }
-        }
+    /// Takes back the last answer. A new scan or a deletion ends that chance.
+    public func undoVoiceAnswer() throws {
+        guard let before = voiceUndo else { throw PlatformError.invalid("There is nothing to undo any more.") }
+        try transaction { for profile in before { try saveVoiceProfile(profile) } }
         voiceUndo = nil
         changeContinuation.yield(())
+    }
+
+    /// When each voice talks in one recording, for the names next to a clip.
+    public func recordingVoices(_ recordingID: UUID) throws -> [RecordingVoice] {
+        try voiceSightings().filter { $0.recordingID == recordingID }.map { RecordingVoice(voiceID: $0.voiceID, segments: $0.voice.segments) }
     }
 
     public func deleteVoice(_ id: UUID) throws {

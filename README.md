@@ -42,18 +42,21 @@ Use **Build another version** in **Highlights** to use the saved scan with the c
 
 ## Name the voices in your group
 
-**Settings → Voices** can recognize who is talking in a recording. It is experimental, off by default, and needs a Mac with Apple silicon. Voice chat has to be recorded in the first audio track.
+Highlighter can recognize who is talking in a recording. It is experimental, off by default, and needs a Mac with Apple silicon. Voice chat has to be recorded in the first audio track.
 
-1. Turn on **Recognize voices in recordings**. The first check downloads an 11 MB voice model.
+1. In **Settings → Voices**, turn on **Recognize voices in recordings**. The first check downloads an 11 MB voice model.
 2. Choose **Check earlier recordings**, or wait for the next import.
-3. Under **Who is this?**, play the voice and add a name, or choose someone from Discord. Later recordings use the same name.
-4. If it’s someone you’ve already named, tap their name and the two voices become one. Choose **Ignore this voice** for the game’s announcers.
+3. Open **Library → People** and tap a voice to hear it. The choices open underneath: someone you’ve already named, **Someone else** (type a name or search Discord), or **Game announcer**.
 
-**Undo** takes back the last answer. **Edit** next to a person renames, merges, ignores or deletes them. If two people ended up as one voice, open **More options** and check that recording again with the number of voices you expect. An ignored voice is still recognized, so it does not come back as a new one.
+Later recordings use the same names. **Undo** takes back the last answer. To fix one later, tap the person and choose **Not** *name***?** or **Change name**. One person can have several voices, and you can take any of them away again. Game announcers are still recognized, so they do not come back as new voices.
+
+Clips show the same people under **Talking**, below the player. A green ring marks whoever is talking, and tapping someone plays their next line. You can name voices there too. It shows who is talking, not who laughed, and it can be wrong. Daily reels and the recording viewer do not show names yet.
+
+If two people ended up as one voice, check that recording again in **Settings → Voices** with the number of voices you expect.
 
 To choose people from Discord, pair SwiftBot in **Publishing** and turn on reply sync and **Include Discord names and avatars** in SwiftBot’s Highlighter settings. SwiftBot pairs with the parent when you use several Macs, and the parent passes the names on to children that recognize voices. This needs a SwiftBot version that can send members. You can always type a name instead.
 
-Audio and voiceprints stay on the Mac that scans the recording. A voiceprint can identify a person, so let your group know before you turn this on. You can delete one voice or all of them at any time.
+Audio and voiceprints stay on the Mac that scans the recording. A voiceprint can identify a person, so let your group know before you turn this on. You can delete one person’s voice or all of them at any time in **Settings → Voices**.
 
 ## Build a reel from multiple recordings
 

@@ -175,6 +175,7 @@ summary::-webkit-details-marker { display: none; }
 .primary-button:hover { background: #e62447; }
 .secondary-button { background: var(--colors-surface); border-color: var(--colors-border); }
 .secondary-button:hover { background: var(--colors-elevated); }
+.activity-tabs .secondary-button[aria-current] { border-color: var(--colors-text); }
 .text-button { padding-inline: 1px; color: var(--colors-secondary-text); background: transparent; }
 .text-button:hover { color: var(--colors-text); }
 .icon-button { min-width: 38px; padding: 0; color: var(--colors-secondary-text); background: transparent; }

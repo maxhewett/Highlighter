@@ -10,6 +10,7 @@ import { VideoPlayer } from './VideoPlayer';
 import { PlaybackDetails } from './PlaybackDetails';
 import { playbackTimeline, playbackTitle } from './playback-events';
 import { ReelProcessing, processingTitle } from './ReelProcessing';
+import { Talking } from './Talking';
 import { DiscordReelButton } from './Publishing';
 import { hudHandle, lookupChoices, PlayerLookupField } from './PlayerLookupField';
 import './highlights.css';
@@ -68,6 +69,7 @@ export function Highlights({ recordings, jobs, canManage, includeChildSources, r
       })}
     </aside>
     <ReelWorkspace key={current.id} recording={current}
+      voiceCheck={jobs.find(job => job.type === 'voiceScan' && job.recordingID === current.id && job.state === 'completed')?.id ?? ''}
       jobs={reels.filter(job => job.recordingID === current.id)} featuredID={withReels.get(current.id)?.id}
       canManage={canManage} includeChildSources={includeChildSources}
       savedPlayers={canManage ? roster?.lookupIDs ?? [] : []} rosterError={rosterError} refresh={refresh}/>
@@ -86,8 +88,8 @@ function jobState(job: Job) {
   return 'Queued';
 }
 
-function ReelWorkspace({ recording, jobs, featuredID, canManage, includeChildSources, savedPlayers, rosterError, refresh }: {
-  recording: Recording; jobs: Job[]; featuredID?: string; canManage: boolean; savedPlayers: string[]; rosterError: string; refresh: () => Promise<void>;
+function ReelWorkspace({ recording, jobs, voiceCheck, featuredID, canManage, includeChildSources, savedPlayers, rosterError, refresh }: {
+  recording: Recording; jobs: Job[]; voiceCheck: string; featuredID?: string; canManage: boolean; savedPlayers: string[]; rosterError: string; refresh: () => Promise<void>;
   includeChildSources: boolean;
 }) {
   const active = jobs.find(job => job.state === 'queued' || job.state === 'running');
@@ -257,7 +259,7 @@ function ReelWorkspace({ recording, jobs, featuredID, canManage, includeChildSou
       {canManage && latest.error && <CopyLogs area="processing" reference={latest.id} message={latest.error}/>}
       {canEdit && <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(`jobs/${latest.id}/retry`)}>{latest.renderReady ? 'Retry save' : 'Retry'}</button>}
     </div>}
-    {visibleReport ? <ReelResult key={visibleReport.jobID} recording={recording} report={visibleReport}
+    {visibleReport ? <ReelResult key={visibleReport.jobID} recording={recording} voiceCheck={voiceCheck} report={visibleReport}
       canManage={canManage} busy={busy} tools={tools}
       onDelete={canEdit ? () => { setDeleteError(''); setDeleteTarget(visibleReport); } : undefined}/>
       : <>
@@ -415,8 +417,8 @@ function RankedOverlays({ recording, hudNames, savedPlayers, refresh }: {
   </details>;
 }
 
-function ReelResult({ recording, report, canManage, busy, tools, onDelete }: {
-  recording: Recording; report: ReelReport; canManage: boolean; busy: boolean; tools: ReactNode; onDelete?: () => void;
+function ReelResult({ recording, voiceCheck, report, canManage, busy, tools, onDelete }: {
+  recording: Recording; voiceCheck: string; report: ReelReport; canManage: boolean; busy: boolean; tools: ReactNode; onDelete?: () => void;
 }) {
   const [source, setSource] = useState(!report.artifact);
   const player = useRef<HTMLVideoElement>(null);
@@ -439,7 +441,7 @@ function ReelResult({ recording, report, canManage, busy, tools, onDelete }: {
       (cue.perspective === 'spectator' ? Boolean(cue.player) : !cue.deathOverlay))))
     .map(cue => ({id: cue.id, kind: cue.kind, time: cue.firstSeen}));
 
-  function jumpTo(second: number, original: boolean) {
+  function moveTo(second: number, original: boolean) {
     const video = player.current;
     if (source === original && video && video.readyState >= 1) {
       video.currentTime = second;
@@ -448,6 +450,10 @@ function ReelResult({ recording, report, canManage, busy, tools, onDelete }: {
       seek.current = {second, original};
       setSource(original);
     }
+  }
+
+  function jumpTo(second: number, original: boolean) {
+    moveTo(second, original);
     playerSlot.current?.scrollIntoView({
       block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
@@ -483,6 +489,8 @@ function ReelResult({ recording, report, canManage, busy, tools, onDelete }: {
           seek.current = null;
         }
       }}/></div>}
+    {canManage && (source || artifact) && <Talking recordingID={recording.id} check={voiceCheck} video={player} jump={second => moveTo(second, source)}
+      clips={source ? undefined : report.segments.map(({start, end, streak}, index) => ({start, end, streak, at: playStarts[index]}))}/>}
     <PlaybackDetails chapters={report.segments.map((segment, index) => {
       const second = source ? segment.start : playStarts[index];
       return {id: index, time: duration(second), title: playbackTitle(index, segment.caption, segment.streak,

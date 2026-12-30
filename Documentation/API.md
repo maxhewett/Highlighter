@@ -111,10 +111,10 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | GET | /api/v1/voices | Voice setting, availability, profiles and checked recordings. Never includes voiceprints. All voice routes need full access. |
 | PUT | /api/v1/settings/voices | Turn voice recognition on or off with `enabled`. Off cancels waiting and running voice checks. |
 | POST | /api/v1/voices/scan | Queue up to 50 of the newest unchecked recordings, or one `recordingID` with optional `expectedVoices` (1–12) |
-| PATCH | /api/v1/voices/:uuid | Change only what is sent: `name` (up to 40 characters, empty removes it), `discordUserID` from the people list, which also sets the name, or `ignored` |
+| PATCH | /api/v1/voices | Say who one or more voices are. Send `voiceIDs` and exactly one of `name` (up to 40 characters), `discordUserID` from the people list, `sameAs` with the ID of a named voice, `gameAnnouncer: true`, or `unknown: true` to clear the answer. Voices with the same name or Discord member are one person. |
+| GET | /api/v1/voices/recordings/:uuid | When each voice talks in one recording, in seconds of the original. Empty if it has not been checked. |
 | GET | /api/v1/voices/people | Discord members for tagging voices. `source` is `swiftBot`, `parent`, or missing when nothing supplies them. |
-| POST | /api/v1/voices/:uuid/combine | Move everything from this voice to the voice in `into` and remove this one |
-| POST | /api/v1/voices/undo | Take back the last name, merge or ignore. `canUndo` in the voice list says whether there is one. |
+| POST | /api/v1/voices/undo | Take back the last answer. `canUndo` in the voice list says whether there is one. |
 | GET | /api/v1/voices/:uuid/samples/:index | A WAV of up to six seconds, cut from the recording on request |
 | DELETE | /api/v1/voices/:uuid | Delete one voice and its voiceprint |
 | DELETE | /api/v1/voices | Delete every voice and forget which recordings were checked |

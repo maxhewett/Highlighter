@@ -19,7 +19,7 @@ public struct VoiceProfile: Codable, Sendable, Identifiable, Equatable {
     public var name: String?
     /// The Discord member this voice was tagged with, if it was not named by hand.
     public var discord: DiscordPlayerMember?
-    /// An ignored voice is still recognized, so it does not come back as a new one.
+    /// One of the game's announcers. It is still recognized, so it does not come back as a new voice.
     public var ignored: Bool?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil) {
@@ -36,6 +36,23 @@ public struct VoiceProfile: Codable, Sendable, Identifiable, Equatable {
         }
         return name.isEmpty ? nil : name
     }
+}
+
+/// Who the owner says a voice is. Several voices can be the same person.
+public enum VoiceAnswer: Sendable, Equatable {
+    case name(String)
+    case discord(DiscordPlayerMember)
+    /// The person another voice was already given.
+    case sameAs(UUID)
+    case gameAnnouncer
+    case unknown
+}
+
+/// When one voice talks in a recording.
+public struct RecordingVoice: Codable, Sendable, Equatable {
+    public let voiceID: UUID
+    public let segments: [ScanRange]
+    public init(voiceID: UUID, segments: [ScanRange]) { self.voiceID = voiceID; self.segments = segments }
 }
 
 public struct VoiceSettings: Codable, Sendable, Equatable {
@@ -78,7 +95,7 @@ public struct VoiceLibrary: Codable, Sendable {
     public let voices: [VoiceSummary]
     public let checkedRecordings: [UUID]
     public let uncheckedRecordings: Int
-    /// Whether the last name, merge or ignore can still be undone.
+    /// Whether the last answer can still be undone.
     public let canUndo: Bool
 
     public init(enabled: Bool, detail: String?, modelInstalled: Bool, voices: [VoiceSummary], checkedRecordings: [UUID],

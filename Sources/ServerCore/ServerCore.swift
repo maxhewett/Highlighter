@@ -22,6 +22,7 @@ extension ClipExportSettings: @retroactive Content {}
 extension HighlightSelection: @retroactive Content {}
 extension VoiceSettings: @retroactive Content {}
 extension VoiceLibrary: @retroactive Content {}
+extension RecordingVoice: @retroactive Content {}
 extension HardwareCapabilities: @retroactive Content {}
 extension ReelReport: @retroactive Content {}
 extension MontageReport: @retroactive Content {}
@@ -107,8 +108,15 @@ private struct CoachingVideoRequest: Content { let reviewID: UUID; let confirm: 
 private struct CoachingNoteRequest: Content { let text: String }
 private struct VoiceScanRequest: Content { let recordingID: UUID?; let expectedVoices: Int? }
 private struct VoiceScanResult: Content { let queued: Int }
-private struct VoiceChangeRequest: Content { let name: String?; let discordUserID: String?; let ignored: Bool? }
-private struct VoiceCombineRequest: Content { let into: UUID }
+/// Who the given voices are. Exactly one of the other fields says so.
+private struct VoiceAnswerRequest: Content {
+    let voiceIDs: Set<UUID>
+    let name: String?
+    let discordUserID: String?
+    let sameAs: UUID?
+    let gameAnnouncer: Bool?
+    let unknown: Bool?
+}
 private struct CoachingSampleRequest: Content { let recordingID: UUID; let range: ScanRange; let frameTimes: [Double] }
 private struct CoachingApprovalRequest: Content { let confirm: Bool }
 private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
@@ -637,30 +645,36 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             return VoiceScanResult(queued: 1)
         } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
-    voices.patch(":id") { req async throws -> Response in
+    voices.patch { req async throws -> Response in
         try requireManagementAccess(req)
-        let voiceID = try id(req), input = try req.content.decode(VoiceChangeRequest.self)
+        let input = try req.content.decode(VoiceAnswerRequest.self)
         return try await voiceChange {
-            var member: DiscordPlayerMember?
+            var answers: [VoiceAnswer] = []
+            if let name = input.name { answers.append(.name(name)) }
+            if let voiceID = input.sameAs { answers.append(.sameAs(voiceID)) }
+            if input.gameAnnouncer == true { answers.append(.gameAnnouncer) }
+            if input.unknown == true { answers.append(.unknown) }
             if let userID = input.discordUserID {
-                member = try await discord?.voicePeople().members.first { $0.id == userID }
-                guard member != nil else { throw PlatformError.invalid("That Discord member is no longer on the list. Choose again or type a name.") }
+                guard let member = try await discord?.voicePeople().members.first(where: { $0.id == userID }) else {
+                    throw PlatformError.invalid("That Discord member is no longer on the list. Choose again or type a name.")
+                }
+                answers.append(.discord(member))
             }
-            try await store.updateVoice(voiceID, name: input.name, discord: member, ignored: input.ignored)
+            guard answers.count == 1 else { throw PlatformError.invalid("Say who the voice is in one way.") }
+            try await store.answerVoices(input.voiceIDs, answers[0])
         }
+    }
+    voices.get("recordings", ":id") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await privateJSON(store.recordingVoices(id(req)))
     }
     voices.get("people") { req async throws -> Response in
         try requireManagementAccess(req)
         return try await privateJSON(discord?.voicePeople() ?? VoicePeopleStatus(source: nil))
     }
-    voices.post(":id", "combine") { req async throws -> Response in
-        try requireManagementAccess(req)
-        let voiceID = try id(req), input = try req.content.decode(VoiceCombineRequest.self)
-        return try await voiceChange { try await store.combineVoice(voiceID, into: input.into) }
-    }
     voices.post("undo") { req async throws -> Response in
         try requireManagementAccess(req)
-        return try await voiceChange { try await store.undoVoiceChange() }
+        return try await voiceChange { try await store.undoVoiceAnswer() }
     }
     voices.delete(":id") { req async throws -> Response in
         try requireManagementAccess(req)

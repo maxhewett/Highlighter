@@ -120,9 +120,10 @@ private struct VoiceFixture {
     var library = try await fixture.library()
     #expect(library.voices.map(\.number) == [1, 2] && library.voices.allSatisfy { $0.name == nil && $0.samples == 1 })
     #expect(library.checkedRecordings == [fixture.recordings[0].id] && library.uncheckedRecordings == 1)
-    try await store.updateVoice(library.voices[0].id, name: "  Ana ")
-    await #expect(throws: PlatformError.self) { try await store.updateVoice(library.voices[1].id, name: "ana") }
-    await #expect(throws: PlatformError.self) { try await store.updateVoice(library.voices[1].id, name: String(repeating: "a", count: 41)) }
+    try await store.answerVoices([library.voices[0].id], .name("  Ana "))
+    for name in ["  ", String(repeating: "a", count: 41)] {
+        await #expect(throws: PlatformError.self) { try await store.answerVoices([library.voices[1].id], .name(name)) }
+    }
 
     // A later recording recognizes the named voice and adds the new one.
     try await fixture.scan(1, hearing: [voice([0.95, 0.05, 0.1]), voice(caz)])
@@ -135,11 +136,10 @@ private struct VoiceFixture {
     library = try await fixture.library()
     #expect(library.voices.map(\.number) == [1, 3])
 
-    let other = library.voices[1].id, named = library.voices[0].id
-    try await store.combineVoice(named, into: other)
+    // Two voices can be one person. They stay separate, so each one keeps what it was heard in.
+    try await store.answerVoices([library.voices[1].id], .name("ANA"))
     library = try await fixture.library()
-    #expect(library.voices.count == 1 && library.voices[0].id == other && library.voices[0].name == "Ana")
-    #expect(library.voices[0].appearances.map(\.seconds) == [80, 40])
+    #expect(library.voices.map(\.name) == ["Ana", "Ana"] && library.voices.map(\.appearances.count) == [2, 1])
 
     // Names and matches survive a restart, and the API model never carries a voiceprint.
     let reopened = try LibraryStore(path: fixture.root.appendingPathComponent("library.sqlite").path)
@@ -262,7 +262,7 @@ private struct VoiceFixture {
     try await run(trusted: false) { app in
         let requests: [(HTTPMethod, String, String?)] = [
             (.GET, "voices", nil), (.GET, "voices/people", nil), (.GET, "voices/\(voiceID)/samples/0", nil), (.DELETE, "voices", nil), (.DELETE, "voices/\(voiceID)", nil),
-            (.PATCH, "voices/\(voiceID)", #"{"name":"Ana"}"#), (.POST, "voices/\(voiceID)/combine", #"{"into":"\#(UUID())"}"#),
+            (.PATCH, "voices", #"{"voiceIDs":["\#(voiceID)"],"name":"Ana"}"#), (.GET, "voices/recordings/\(fixture.recordings[0].id)", nil),
             (.POST, "voices/undo", nil), (.POST, "voices/scan", "{}"), (.PUT, "settings/voices", #"{"enabled":false}"#),
         ]
         for (method, path, body) in requests {
@@ -271,10 +271,26 @@ private struct VoiceFixture {
         }
     }
     try await run(trusted: true) { app in
-        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: headers, body: ByteBuffer(string: #"{"name":"Ana"}"#), afterResponse: {
+        try await app.testing().test(.PATCH, "/api/v1/voices", headers: headers, body: ByteBuffer(string: #"{"voiceIDs":["\#(voiceID)"],"name":"Ana"}"#), afterResponse: {
             let library = try $0.content.decode(VoiceLibrary.self)
             #expect(library.voices.first?.name == "Ana")
             #expect($0.headers.first(name: .cacheControl) == "private, no-store")
+        })
+        // Saying nothing, or two things at once, changes nothing.
+        for body in [#"{"voiceIDs":["\#(voiceID)"]}"#, #"{"voiceIDs":["\#(voiceID)"],"name":"Ben","unknown":true}"#] {
+            try await app.testing().test(.PATCH, "/api/v1/voices", headers: headers, body: ByteBuffer(string: body), afterResponse: { #expect($0.status == .badRequest) })
+        }
+        try await app.testing().test(.PATCH, "/api/v1/voices", headers: headers, body: ByteBuffer(string: #"{"voiceIDs":["\#(UUID())"],"name":"Ben"}"#),
+                                     afterResponse: { #expect($0.status == .notFound) })
+        #expect(try await fixture.library().voices.map(\.name) == ["Ana"])
+        try await app.testing().test(.GET, "/api/v1/voices/recordings/\(fixture.recordings[0].id)", headers: headers, afterResponse: {
+            let heard = try $0.content.decode([RecordingVoice].self)
+            #expect(heard == [RecordingVoice(voiceID: voiceID, segments: [ScanRange(start: 0.5, end: 2.5), ScanRange(start: 3, end: 40)])])
+            #expect($0.headers.first(name: .cacheControl) == "private, no-store" && !$0.body.string.contains("print"))
+        })
+        try await app.testing().test(.GET, "/api/v1/voices/recordings/\(fixture.recordings[1].id)", headers: headers, afterResponse: {
+            let heard = try $0.content.decode([RecordingVoice].self)
+            #expect(heard.isEmpty)
         })
         // The longer stretch starts after this three-second file ends, so only the second sample can be cut.
         try await app.testing().test(.GET, "/api/v1/voices/\(voiceID)/samples/1", headers: headers, afterResponse: {
@@ -306,92 +322,91 @@ private struct VoiceFixture {
     }
 }
 
-@Test func ignoredVoicesStayRecognizedAndMergesKeepWhatTheOwnerSet() async throws {
+@Test func voicesCanShareAPersonAndEveryAnswerCanBeChanged() async throws {
     let fixture = try await VoiceFixture()
     defer { try? FileManager.default.removeItem(at: fixture.root) }
     let store = fixture.store
     try await store.updateVoiceSettings(.init(enabled: true))
     try await fixture.scan(0, hearing: [voice(ana), voice(ben), voice(caz)])
     var voices = try await fixture.library().voices
-    let first = voices[0].id, announcer = voices[1].id, third = voices[2].id
+    let first = voices[0].id, second = voices[1].id, third = voices[2].id
+    func people() async throws -> [String] {
+        try await fixture.library().voices.map { $0.ignored ? "game" : [$0.name, $0.discord?.id.suffix(1).description].compactMap(\.self).joined(separator: " ") }
+    }
 
-    // Ignoring keeps the name, and naming keeps the voice ignored.
-    try await store.updateVoice(announcer, ignored: true)
-    try await store.updateVoice(announcer, name: "Announcer")
-    try await store.updateVoice(announcer, ignored: true)
-    voices = try await fixture.library().voices
-    #expect(voices.map(\.ignored) == [false, true, false] && voices[1].name == "Announcer")
-
-    // A later recording matches the ignored voice instead of finding a new one.
+    // A later recording matches the announcer instead of finding a new voice.
+    try await store.answerVoices([second], .gameAnnouncer)
     try await fixture.scan(1, hearing: [voice([0.05, 0.95, 0.1])])
     voices = try await fixture.library().voices
     #expect(voices.count == 3 && voices[1].ignored && voices[1].appearances.count == 2)
 
-    // Two members can share a display name, but one member is one voice.
+    // Two members can share a display name and stay two people.
     let quill = DiscordPlayerMember(id: "123456789012345601", displayName: "Quill", username: "quill.one")
     let otherQuill = DiscordPlayerMember(id: "123456789012345602", displayName: "Quill", username: "quill.two")
-    try await store.updateVoice(first, discord: quill)
-    await #expect(throws: PlatformError.self) { try await store.updateVoice(third, discord: quill) }
-    await #expect(throws: PlatformError.self) { try await store.updateVoice(third, name: "quill") }
-    try await store.updateVoice(third, discord: otherQuill)
-    #expect(try await fixture.library().voices.map(\.name) == ["Quill", "Announcer", "Quill"])
-    // Typing another name removes the tag.
-    try await store.updateVoice(third, name: "Third")
-    #expect(try await fixture.library().voices[2].discord == nil)
-    try await store.updateVoice(third, name: "")
-    #expect(try await fixture.library().voices[2].name == nil)
+    try await store.answerVoices([first], .discord(quill))
+    try await store.answerVoices([third], .discord(otherQuill))
+    #expect(try await people() == ["Quill 1", "game", "Quill 2"])
+    // An announcer who turns out to be a person joins exactly the one that was picked.
+    try await store.answerVoices([second], .sameAs(third))
+    #expect(try await people() == ["Quill 1", "Quill 2", "Quill 2"])
+    // Renaming everyone at once drops the tag. Going back to unknown clears one voice only.
+    try await store.answerVoices([second, third], .name("Kit"))
+    try await store.answerVoices([second], .unknown)
+    #expect(try await people() == ["Quill 1", "", "Kit"])
+    // Typing a name that is taken joins that person, tag included.
+    try await store.answerVoices([second], .name("quill"))
+    #expect(try await people() == ["Quill 1", "Quill 1", "Kit"])
+    // Fixing the spelling of a tagged person keeps the tag.
+    try await store.answerVoices([first, second], .name("QUILL"))
+    #expect(try await people() == ["QUILL 1", "QUILL 1", "Kit"])
+    // Picking a member also tags the voices that already had that name.
+    let kit = DiscordPlayerMember(id: "123456789012345603", displayName: "Kit", username: "kit")
+    try await store.answerVoices([second], .discord(kit))
+    #expect(try await people() == ["QUILL 1", "Kit 3", "Kit 3"])
 
-    // The tag moves to an unnamed voice, and merging a visible voice into an ignored one never hides it.
-    try await store.combineVoice(first, into: third)
-    voices = try await fixture.library().voices
-    #expect(voices.map(\.id) == [announcer, third] && voices[1].name == "Quill" && voices[1].discord == quill)
-    try await store.combineVoice(third, into: announcer)
-    voices = try await fixture.library().voices
-    #expect(voices.count == 1 && !voices[0].ignored && voices[0].name == "Announcer")
+    // An announcer is not a person to join, and an unknown voice changes nothing.
+    try await store.answerVoices([third], .gameAnnouncer)
+    for target in [third, UUID()] {
+        await #expect(throws: PlatformError.self) { try await store.answerVoices([first], .sameAs(target)) }
+    }
+    await #expect(throws: PlatformError.self) { try await store.answerVoices([first, UUID()], .name("Nobody")) }
+    await #expect(throws: PlatformError.self) { try await store.answerVoices([], .name("Nobody")) }
+    #expect(try await people() == ["QUILL 1", "Kit 3", "game"])
 }
 
-@Test func theLastVoiceChangeCanBeUndoneUntilVoicesChangeAgain() async throws {
+@Test func theLastVoiceAnswerCanBeUndoneUntilVoicesChangeAgain() async throws {
     let fixture = try await VoiceFixture()
     defer { try? FileManager.default.removeItem(at: fixture.root) }
     let store = fixture.store
-    func heard() async throws -> [String] {
-        try await fixture.library().voices.map { "\($0.number) \($0.name ?? "-") \($0.ignored) \($0.appearances.map(\.seconds)) \($0.samples)" }
-    }
     try await store.updateVoiceSettings(.init(enabled: true))
-    await #expect(throws: PlatformError.self) { try await store.undoVoiceChange() }
-    // Both voices are in both recordings, so a merge has to join their speech in each one.
+    await #expect(throws: PlatformError.self) { try await store.undoVoiceAnswer() }
     try await fixture.scan(0, hearing: [voice(ana), voice(ben, from: 100, seconds: 30)])
-    try await fixture.scan(1, hearing: [voice(ana, seconds: 20), voice(ben, from: 50, seconds: 25)])
     let ids = try await fixture.library().voices.map(\.id)
     #expect(try await fixture.library().canUndo == false)
-    try await store.updateVoice(ids[0], name: "Ana")
-    let before = try await heard()
+    try await store.answerVoices([ids[0]], .name("Ana"))
+    let before = try await fixture.library().voices
 
-    try await store.combineVoice(ids[1], into: ids[0])
-    #expect(try await heard() != before)
-    #expect(try await fixture.library().canUndo)
-    try await store.undoVoiceChange()
-    #expect(try await heard() == before)
-    #expect(try await fixture.library().voices.map(\.id) == ids)
-    // One step only, and later recordings match the separated voices again.
-    #expect(try await fixture.library().canUndo == false)
-    await #expect(throws: PlatformError.self) { try await store.undoVoiceChange() }
-
-    try await store.updateVoice(ids[1], ignored: true)
-    try await store.undoVoiceChange()
-    #expect(try await heard() == before)
-    try await store.updateVoice(ids[0], name: "Someone else")
-    try await store.undoVoiceChange()
-    #expect(try await heard() == before)
+    // The member also tags the voice that already had the name, and undo takes back both.
+    let answers: [([UUID], VoiceAnswer)] = [([ids[1]], .sameAs(ids[0])), ([ids[1]], .gameAnnouncer), ([ids[0]], .unknown), (ids, .name("Someone else")),
+        ([ids[1]], .discord(DiscordPlayerMember(id: "123456789012345601", displayName: "Ana", username: nil)))]
+    for (voices, answer) in answers {
+        try await store.answerVoices(Set(voices), answer)
+        let changed = try await fixture.library()
+        #expect(changed.voices != before && changed.canUndo, "\(answer)")
+        try await store.undoVoiceAnswer()
+        let restored = try await fixture.library()
+        #expect(restored.voices == before && !restored.canUndo, "\(answer)")
+        await #expect(throws: PlatformError.self) { try await store.undoVoiceAnswer() }
+    }
 
     // A scan or a deletion ends the chance to undo, so nothing deleted can come back.
-    try await store.combineVoice(ids[1], into: ids[0])
+    try await store.answerVoices([ids[1]], .gameAnnouncer)
     try await fixture.scan(1, hearing: [voice(ana)])
     #expect(try await fixture.library().canUndo == false)
-    try await store.updateVoice(ids[0], name: "Ana B")
+    try await store.answerVoices([ids[0]], .name("Ana B"))
     try await store.deleteVoice(ids[0])
-    await #expect(throws: PlatformError.self) { try await store.undoVoiceChange() }
-    #expect(try await fixture.library().voices.isEmpty)
+    await #expect(throws: PlatformError.self) { try await store.undoVoiceAnswer() }
+    #expect(try await fixture.library().voices.map(\.id) == [ids[1]])
 }
 
 @Test func swiftBotSendsDiscordMembersOnlyWhenVoicesNeedThem() async throws {
@@ -453,18 +468,13 @@ private struct VoiceFixture {
 
         try await fixture.scan(0, hearing: [voice([1, 0, 0])])
         let voiceID = try #require(await fixture.library().voices.first).id
-        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: page,
-            body: ByteBuffer(string: #"{"discordUserID":"123456789012345602"}"#), afterResponse: {
+        try await app.testing().test(.PATCH, "/api/v1/voices", headers: page,
+            body: ByteBuffer(string: #"{"voiceIDs":["\#(voiceID)"],"discordUserID":"123456789012345602"}"#), afterResponse: {
                 let saved = try #require(try $0.content.decode(VoiceLibrary.self).voices.first)
                 #expect(saved.name == "Ben B" && saved.discord == ben)
             })
-        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: page,
-            body: ByteBuffer(string: #"{"discordUserID":"123456789012345699"}"#), afterResponse: { #expect($0.status == .badRequest) })
-        try await app.testing().test(.PATCH, "/api/v1/voices/\(voiceID)", headers: page,
-            body: ByteBuffer(string: #"{"ignored":true}"#), afterResponse: {
-                let saved = try #require(try $0.content.decode(VoiceLibrary.self).voices.first)
-                #expect(saved.ignored && saved.name == "Ben B" && saved.discord == ben)
-            })
+        try await app.testing().test(.PATCH, "/api/v1/voices", headers: page,
+            body: ByteBuffer(string: #"{"voiceIDs":["\#(voiceID)"],"discordUserID":"123456789012345699"}"#), afterResponse: { #expect($0.status == .badRequest) })
 
         // Unpairing removes the list. The tag the owner chose stays.
         try await publisher.revokeSwiftBotKey()
