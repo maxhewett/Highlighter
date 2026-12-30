@@ -54,7 +54,8 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/publishing/discord/deliveries/:deliveryID/reactions | With full access, refresh a confirmed post through its saved webhook. The returned delivery can include aggregate `feedback`. |
 | GET | /api/v1/publishing/discord/swiftbot | With full access, read the paired channel and reply inbox. Pass `?reelID=` to review messages for the reel's period and receive optional play suggestions. |
 | POST, DELETE | /api/v1/publishing/discord/swiftbot/pair | With full access, rotate or revoke the channel-bound SwiftBot key. The POST response shows the new key once. |
-| GET, PUT | /api/v1/swiftbot/replies | SwiftBot bearer-key route over loopback or HTTPS. GET takes `guildID` and `channelID` and returns bounded `postIDs`. PUT saves a scan for that same channel. |
+| GET, PUT | /api/v1/swiftbot/replies | SwiftBot bearer-key route over loopback or HTTPS. GET takes `guildID` and `channelID` and returns bounded `postIDs`, plus `membersWanted: true` when voice recognition needs a current member list. PUT saves a scan for that same channel. |
+| PUT | /api/v1/swiftbot/members | Same key and address rules. Send `guildID`, `channelID` and up to 1,000 `members` with `id`, `displayName` and optional `username`. Refused while nobody uses voice recognition. |
 | GET | /api/v1/jobs | PersistentJob[] |
 | GET | /api/v1/jobs/:uuid/preview | Latest JPEG for a running highlight scan, or 404 when unavailable |
 | POST | /api/v1/jobs/:uuid/retry | Status; only failed/cancelled jobs |
@@ -70,6 +71,7 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | POST | /api/v1/settings/instances/children | Save or replace a child connection with full access |
 | DELETE | /api/v1/settings/instances/children/:uuid | Remove a saved child connection with full access |
 | POST | /api/v1/settings/instances/children/:uuid/check | Verify the saved child address and key with full access |
+| GET, POST | /api/v1/instance-share/library/people | Child share key only. GET says whether the child recognizes voices and which member list it has. POST replaces that list. |
 | GET | /api/v1/instance-share/session | Child share key only. Accepts UTC epoch-second `start` and `end` plus `dateBasis`. |
 | GET | /api/v1/instance-share/reels/:uuid | Registered, completed individual highlight bytes with a child share key |
 | GET | /api/v1/logs | Up to 150 recent diagnostic events with full access. Optional `area` and `reference` filters. |
@@ -104,8 +106,20 @@ A configured passkey hostname adds the same-origin `/phone/passkeys/{sign-in,enr
 | DELETE | /api/v1/settings/arenyze | Remove the saved key with owner access |
 | GET | /api/v1/settings/clip-exports | Current clip destination and optional `presentation`. Only owner sessions receive a custom path. |
 | PUT | /api/v1/settings/clip-exports | Save `destination` as `subfolder`, `alongside`, or `custom`. The custom option requires an absolute `customPath` to an existing writable directory. Optional `presentation` is `framed` (default for new builds) or `fullFrame`. Omit it to keep the saved layout. |
+| GET | /api/v1/clip-reviews | Latest exported plays and saved reviews, with source and edited playback ranges. Full access. |
+| PUT | /api/v1/clip-reviews/:id/:index | Save or replace a play rating using `rating` (1–5) and optional `comment` (up to 4,000 UTF-8 bytes). The ID identifies an exported reel and the index is zero-based. Full access. |
+| GET | /api/v1/voices | Voice setting, availability, profiles and checked recordings. Never includes voiceprints. All voice routes need full access. |
+| PUT | /api/v1/settings/voices | Turn voice recognition on or off with `enabled`. Off cancels waiting and running voice checks. |
+| POST | /api/v1/voices/scan | Queue up to 50 of the newest unchecked recordings, or one `recordingID` with optional `expectedVoices` (1–12) |
+| PATCH | /api/v1/voices | Say who one or more voices are. Send `voiceIDs` and exactly one of `name` (up to 40 characters), `discordUserID` from the people list, `sameAs` with the ID of a named voice, `gameAnnouncer: true`, or `unknown: true` to clear the answer. Voices with the same name or Discord member are one person. |
+| GET | /api/v1/voices/recordings/:uuid | When each voice talks in one recording, in seconds of the original. Empty if it has not been checked. |
+| GET | /api/v1/voices/people | Discord members for tagging voices. `source` is `swiftBot`, `parent`, or missing when nothing supplies them. |
+| POST | /api/v1/voices/undo | Take back the last answer. `canUndo` in the voice list says whether there is one. |
+| GET | /api/v1/voices/:uuid/samples/:index | A WAV of up to six seconds, cut from the recording on request |
+| DELETE | /api/v1/voices/:uuid | Delete one voice and its voiceprint |
+| DELETE | /api/v1/voices | Delete every voice and forget which recordings were checked |
 | GET | /api/v1/settings/highlights | Current highlight selection rules |
-| PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), enabled `events`, and optional `includeRoutineCashouts` (false by default) |
+| PUT | /api/v1/settings/highlights | Save `minimumEvents` (1–8), `windowSeconds` (1–30), enabled `events`, optional `includeRoutineCashouts` (default false), `voiceReactions` and `dialogueLeadIn` (both default true). An empty event list requires voice reactions. |
 | POST | /api/v1/scan | Status after reconciliation |
 | GET | /api/v1/capabilities | VideoToolbox availability report |
 | WS | /api/v1/changes | `{type:"library.updated",timestamp:ISO8601}` invalidations |
@@ -168,3 +182,6 @@ Daily montage requests can also send `players`, a list of handles or public fina
 The existing `POST /api/v1/swiftbot/control` retains `action`, `guildID` and `channelID` with its channel-pairing bearer token. Optional `selection` accepts `targetID` (unset for the parent), `recordingIDs`, `day`, `throughDay`, `timeZone`, `cadence`, `jobID`, `deliveryID`, `reviewIDs`, `quoteID`, `model`, `range` (`start` and `end` seconds), `visual`, `engine` (`apple` or `codex`), `renderVideo` and `confirm`. Actions include `targets`, `recordings`, `coach`, `coachingVideo`, `sample`, `job`, `reel`, `post`, `delivery`, `estimate`, `approve`, `decline`, `status` and `scan`. Apple `coach` and text-only `estimate` accept recording IDs or an inclusive date range. Direct Codex `coach` accepts one recording and returns a usage quote; `coachingVideo` queues a local video from a completed review ID (`jobID`) with `confirm: true`. `sample` accepts one recording ID and a 2–20 second range, with three frames sampled automatically. A visual estimate requires an explicit completed sample review ID and discloses its frame count. `reel` without dates uses the configured completed schedule. `post` and `approve` require `confirm: true`. The response contains `message` and optional `targets`, `recordings`, `jobs`, `reviewSummary`, `estimate`, `deliveryID`, and `deliveryState`. The parent can relay processing commands via `POST /api/v1/instance-share/library/task` using its existing child key. Discord publishing takes place on the parent.
 
 `recordings` and `catalog` accept zero-based `selection.page` and return up to 20 items with `nextPage` when more are available. Set `selection.catalog` to `activity`, `posts`, `reels` or `localReviews` to select the list. Jobs include display titles, player names where available, dates, and whether the saved item is eligible to share. `posts` on a child includes completed coaching reports. Narrated video and reel delivery uses the parent’s locally available exports. `shareReview` requires a completed coaching job and `confirm: true` with the same write authorization as `post`. It returns bounded saved review text as `reviewPost`, which SwiftBot can send to the paired Discord channel. No new model request is made.
+
+
+For a Best of montage, include `bestOf` with optional `days` (1–3650 calendar days ending on `day`, or omit for all time), `build` (Light, Medium, Heavy) and `weapon` (exact name, case insensitive). Use recorded dates and omit cadence, end date and session hours. Existing `players` and `includeChildren` settings also apply. Filters must match the same play. Missing weapon evidence cannot satisfy a weapon filter. A rebuild uses the saved period.

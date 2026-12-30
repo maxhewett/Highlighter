@@ -1,0 +1,79 @@
+.people { display: grid; gap: 36px; max-width: 720px; margin-top: 22px; }
+.people > p { margin: 0; }
+.people-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 8px; }
+.people-heading h2 { margin: 0; font: 800 italic 30px/1.05 'Barlow Condensed', sans-serif; }
+.people-heading p { margin: 0; color: var(--colors-secondary-text); font-size: 14px; }
+.people > section > .text-button, .voice-other .text-button, .voice-parts .text-button { min-height: 44px; }
+.voice-rows { list-style: none; margin: 0; padding: 0; }
+.voice-rows > li { border-top: 1px solid var(--colors-border); }
+.voice-rows > li:last-child { border-bottom: 1px solid var(--colors-border); }
+.voice-tap {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) 24px; align-items: center; gap: 14px;
+  width: 100%; min-height: 72px; padding: 10px 8px 10px 4px; border: 0; background: transparent;
+  color: var(--colors-text); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--durations-fast);
+}
+.voice-tap:is(:hover, [aria-expanded='true']) { background: var(--colors-secondary-background); }
+.voice-tap:focus-visible { outline: 2px solid var(--colors-accent); outline-offset: -2px; }
+.voice-tap > svg { color: var(--colors-secondary-text); }
+.voice-tap:hover > svg { color: var(--colors-text); }
+.voice-title { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.voice-title strong { font: 800 italic 24px/1 'Barlow Condensed', sans-serif; }
+.voice-title small { color: var(--colors-secondary-text); font-size: 13px; }
+.voice-face {
+  display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%;
+  background: var(--colors-elevated); color: var(--colors-text); font: 800 italic 30px/1 'Barlow Condensed', sans-serif;
+  transition: box-shadow var(--durations-normal) cubic-bezier(.16, 1, .3, 1);
+}
+.voice-face.unknown { border: 2px dashed var(--colors-muted-text); background: transparent; }
+.voice-face.small { width: 28px; height: 28px; font-size: 18px; }
+/* Lights up while someone talks, the way voice chat apps show it. */
+[data-talking='true'] > .voice-face { box-shadow: 0 0 0 3px var(--colors-background), 0 0 0 6px var(--colors-success); }
+.voice-panel { display: grid; gap: 14px; padding: 6px 8px 14px 66px; background: var(--colors-secondary-background); scroll-margin-block: 84px 24px; }
+.voice-panel p { margin: 0; font-weight: 620; }
+.voice-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.voice-chip {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 44px; max-width: 100%; padding: 6px 18px 6px 8px;
+  border: 1px solid var(--colors-border); border-radius: 999px; background: var(--colors-surface); color: var(--colors-text);
+  font: inherit; font-size: 15px; font-weight: 620; text-align: left; cursor: pointer; transition: background-color var(--durations-fast);
+}
+.voice-chip > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.voice-chip small { color: var(--colors-secondary-text); font-weight: 400; }
+.voice-chip:hover { background: var(--colors-elevated); }
+.voice-other { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: -6px; }
+.voice-name-form { display: flex; align-items: end; gap: 8px; }
+.voice-name-form label { display: grid; flex: 1; gap: 6px; min-width: 0; font-size: 14px; font-weight: 620; }
+.voice-name-form input {
+  width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--colors-muted-text); border-radius: var(--radii-small);
+  background: var(--colors-background); color: var(--colors-text); font: inherit; font-size: 16px; font-weight: 400;
+}
+.voice-name-form button { min-height: 44px; }
+.voice-parts { list-style: none; margin: 0; padding: 0; }
+.voice-parts li { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.voice-parts li + li { border-top: 1px solid var(--colors-border); }
+.voice-parts span { flex: 1; min-width: 0; font-size: 14px; }
+.voice-part-play {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; border: 1px solid var(--colors-border); border-radius: 50%;
+  background: var(--colors-surface); color: var(--colors-text); cursor: pointer;
+}
+.voice-part-play:hover { background: var(--colors-elevated); }
+.voice-part-play[data-talking='true'] { border-color: var(--colors-success); box-shadow: 0 0 0 1px var(--colors-success); }
+.voice-notice > div {
+  position: fixed; left: 50%; bottom: 24px; z-index: 30; display: flex; align-items: center; gap: 16px;
+  width: max-content; max-width: calc(100vw - 32px); min-height: 52px; padding: 4px 18px; transform: translateX(-50%);
+  border-radius: var(--radii-medium); background: var(--colors-text); color: var(--colors-background); font-size: 15px; font-weight: 600; box-shadow: 0 10px 30px #0008;
+}
+.voice-notice span { min-width: 0; overflow-wrap: anywhere; }
+.voice-undo { display: grid; place-items: center; min-width: 44px; min-height: 44px; margin-right: -10px; padding: 0 10px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.voice-undo:focus-visible { outline-color: currentColor; outline-offset: -4px; }
+.talking { margin-top: 18px; }
+.talking h3 { margin: 0; font: 800 italic 26px/1.1 'Barlow Condensed', sans-serif; }
+.talking > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); grid-auto-flow: dense; gap: 0 16px; list-style: none; margin: 6px 0 0; padding: 0; }
+.talking .voice-tap { grid-template-columns: 48px minmax(0, 1fr); padding: 10px; border-radius: var(--radii-small); }
+.talking-panel { grid-column: 1 / -1; }
+.talking .voice-panel { padding: 14px 16px; border-radius: var(--radii-small); }
+@media (max-width: 760px) {
+  .people { gap: 30px; }
+  .voice-panel { padding-inline: 12px; scroll-margin-bottom: 96px; }
+  .voice-notice > div { bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) { .voice-face, .voice-tap, .voice-chip { transition: none; } }

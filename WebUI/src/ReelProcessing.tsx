@@ -1,4 +1,4 @@
-import { Crosshair, DollarSign, HeartPulse, Shield, Skull, Swords, Target, Users } from 'lucide-react';
+import { AudioLines, Crosshair, DollarSign, Frown, HeartPulse, Laugh, Shield, Skull, Swords, Target, Users } from 'lucide-react';
 import { cueNames, duration, jobPreviewURL } from './api';
 import type { HUDCue, Job, ReelProgressMarker, ReelProcessingProgress } from './api';
 import './processing.css';
@@ -9,13 +9,13 @@ const phaseTitles: Record<ReelProcessingProgress['phase'], string> = {
 const symbols: Record<HUDCue['kind'], typeof Target> = {
   elimination: Crosshair, assist: Users, death: Skull, teamWipe: Skull,
   cashoutComplete: DollarSign, cashoutSteal: Swords, stealStopped: Shield,
-  revive: HeartPulse, revivePrompt: HeartPulse,
+  revive: HeartPulse, revivePrompt: HeartPulse, laughter: Laugh, frustration: Frown, reaction: AudioLines,
 };
 
 export function processingTitle(job: Job) {
   return job.reelProgress ? phaseTitles[job.reelProgress.phase] :
     job.type === 'mediaImport' ? 'Importing recording' : job.type === 'coachingReview' ? 'Reviewing gameplay' :
-    job.type === 'coachingExternal' ? 'Generating Codex review' : job.type === 'coachingVideo' ? 'Producing narrated video' : job.renderReady ? 'Resuming export' : 'Preparing reel';
+    job.type === 'coachingExternal' ? 'Generating Codex review' : job.type === 'coachingVideo' ? 'Producing narrated video' : job.type === 'voiceScan' ? 'Finding voices' : job.renderReady ? 'Resuming export' : 'Preparing reel';
 }
 
 function markerGroups({range, markers}: ReelProcessingProgress) {

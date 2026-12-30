@@ -16,14 +16,27 @@ public enum DailyMontagePlanner {
     }
 
     public static func plan(request: DailyMontageRequest, sources: [MontageSource],
-                            selection: HighlightSelection = .init(), presentation: ReelPresentation? = nil) -> DailyMontagePlan {
+                            selection: HighlightSelection = .init(), presentation: ReelPresentation? = nil,
+                            preferences: ClipPreferences = .init()) -> DailyMontagePlan {
         let players = Set(request.players ?? [])
         let sightings = Dictionary(sources.map { ($0.recording.id, $0.report.loadoutSightings ?? []) },
                                    uniquingKeysWith: { first, _ in first })
         let ranked = sources.flatMap { source -> [Candidate] in
             let cues = Dictionary(source.report.cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let segments = source.report.editorVersion == ReelReport.currentEditorVersion ? source.report.segments
-                : FinalsPlayPlanner.plan(cues: source.report.cues, in: source.report.range, selection: selection).map(\.segment)
+            let segments: [ReelSegment]
+            switch source.report.editorVersion {
+            case ReelReport.currentEditorVersion:
+                segments = source.report.segments
+            case 6, 7, 8:
+                segments = source.report.segments
+            case 5 where source.report.voiceReactions != nil:
+                // Preserve the saved cut points when upgrading reaction-heavy exports.
+                segments = FinalsPlayPlanner.limitingIsolatedReactions(source.report.segments,
+                    reactions: source.report.voiceReactions ?? [], within: source.report.range,
+                    cues: source.report.cues, preferences: preferences)
+            default:
+                segments = FinalsPlayPlanner.plan(cues: source.report.cues, in: source.report.range, selection: selection).map(\.segment)
+            }
             return segments.compactMap { segment in
                 var start = max(segment.start, source.sessionRange?.start ?? segment.start)
                 var end = min(segment.end, source.sessionRange?.end ?? segment.end)
@@ -42,10 +55,26 @@ public enum DailyMontagePlanner {
                     $0.suitableForReel && selection.events.contains($0.kind) &&
                         $0.firstSeen >= start && $0.firstSeen < end
                 })
-                guard !allEvidence.isEmpty else { return nil }
+                let reactions = selection.detectsVoiceReactions ? (segment.activity ?? []).filter {
+                    $0.kind == .reaction && $0.time >= start && $0.time < end
+                } : []
+                let nearby = source.report.cues.filter { $0.firstSeen >= start && $0.firstSeen < end && $0.visibleOnRecordingTimeline }
+                let patterns = ClipReviewItem.patterns(segment: segment, nearby: nearby)
+                let adjustment = preferences.adjustment(for: patterns)
+                let rating = preferences.rating(for: source.recording.id, source: .init(start: segment.start, end: segment.end))
+                if request.bestOf != nil, rating == 1 || rating == 2 { return nil }
+                if allEvidence.isEmpty {
+                    guard !reactions.isEmpty, players.isEmpty, request.bestOf == nil else { return nil }
+                    let clip = MontageClip(recordingID: source.recording.id, sourceFingerprint: source.recording.fingerprint,
+                        sourceReelID: source.report.jobID, recordingTitle: source.recording.displayTitle,
+                        start: start, end: end, activity: reactions, arena: segment.arena)
+                    let contextScore = patterns.contains(.voiceWithAction) ? 4.0 : 2.0
+                    return Candidate(clip: clip, recordedAt: source.recording.recordedAt, score: contextScore + adjustment * 2,
+                        cues: [], qualifying: [], participation: [], keepEnd: false, rankedPlayers: [], savedCaption: nil)
+                }
                 let matchesCaption = segment.caption?.player.map { players.contains($0.lowercased()) } == true
                 let matched = players.isEmpty ? allEvidence : allEvidence.filter { cue in
-                    cue.player.map { players.contains($0.lowercased()) } ?? (matchesCaption && cue.kind.isObjective)
+                    cue.player.map { players.contains($0.lowercased()) } ?? (matchesCaption && (cue.kind.isObjective || cue.kind.isHeard))
                 }
                 if !players.isEmpty, matched.isEmpty { return nil }
                 let excluded = players.isEmpty ? [] : allEvidence.filter { cue in
@@ -74,6 +103,14 @@ public enum DailyMontagePlanner {
                 guard let moment = HighlightScoring.moment(in: scoped, selection: selection, streak: segment.streak?.within(
                     ScanRange(start: start, end: end)
                 ), participation: participation) else { return nil }
+                if let focus = request.bestOf {
+                    let card = segment.caption
+                    let owner = moment.primary.player ?? card?.player
+                    let loadout = card?.player.flatMap(WatchRoster.handle) == owner.flatMap(WatchRoster.handle) &&
+                        card?.perspective == moment.primary.perspective ? card?.loadout : nil
+                    guard focus.matches(player: owner, loadout: loadout, players: players),
+                          moment.score >= 6 || rating == 5 else { return nil }
+                }
                 let evidence = allEvidence.filter { cue in
                     cue.firstSeen >= start && cue.firstSeen < end &&
                         (cue.kind != .cashoutComplete || selection.includeRoutineCashouts == true ||
@@ -88,11 +125,13 @@ public enum DailyMontagePlanner {
                 let clip = MontageClip(
                     recordingID: source.recording.id, sourceFingerprint: source.recording.fingerprint,
                     sourceReelID: source.report.jobID, recordingTitle: source.recording.displayTitle,
-                    start: start, end: end, streak: segment.streak?.within(ScanRange(start: start, end: end)),
+                    start: start, end: end, activity: reactions, streak: segment.streak?.within(ScanRange(start: start, end: end)),
                     arena: segment.arena
                 )
                 return Candidate(clip: clip, recordedAt: source.recording.recordedAt,
-                                 score: moment.score, cues: evidence, qualifying: scoped.filter { evidence.contains($0) },
+                                 score: moment.score + adjustment * 2 + (reactions.isEmpty ? 0 : 1) +
+                                    (rating.map { Double($0 - 3) * 2 } ?? 0),
+                                 cues: evidence, qualifying: scoped.filter { evidence.contains($0) },
                                  participation: participation,
                                  keepEnd: end == segment.end && segment.endReason == .deathCard,
                                  rankedPlayers: source.recording.rankedPlayers ?? [], savedCaption: segment.caption)
@@ -111,18 +150,25 @@ public enum DailyMontagePlanner {
         var selected: [Candidate] = []
         let opening = request.title == nil ? 0 : DailyMontageRequest.openingSeconds
         var remaining = Double(request.maxSeconds) - opening
-        for candidate in firstPicks + additionalPicks where selected.count < 24 && remaining >= 1 {
+        let ordered = request.bestOf == nil ? firstPicks + additionalPicks : ranked
+        for candidate in ordered where selected.count < 24 && remaining >= 1 {
             let clip = candidate.clip
+            if candidate.cues.isEmpty {
+                guard clip.duration <= remaining else { continue }
+                selected.append(candidate)
+                remaining -= clip.duration
+                continue
+            }
             var start = clip.start, end = clip.end
             if clip.duration > remaining {
                 // Trim spare context only. Keep the first and last cue of the play together.
                 guard remaining >= 4 else { continue }
                 if let first = candidate.cues.first, let last = candidate.cues.last {
                     let objective = candidate.cues.contains { $0.kind.isObjective }
-                    let cueLead = first.firstSeen - (first.kind.isObjective ? 9 : 3.5)
+                    let cueLead = first.firstSeen - (first.kind.isObjective || first.kind.isHeard ? 9 : 3.5)
                     let sequenceLead = candidate.cues.compactMap(\.cashoutSequence?.suggestedStart).min() ?? cueLead
                     let protectedStart = max(start, min(cueLead, sequenceLead))
-                    let visibleEnd = max(last.firstSeen, min(last.lastSeen, last.firstSeen + 2.5))
+                    let visibleEnd = max(last.firstSeen, min(last.lastSeen, last.firstSeen + (last.kind.isHeard ? 6 : 2.5)))
                     let protectedEnd = candidate.keepEnd ? end : min(end, visibleEnd + (objective ? 5.0 : 2.0))
                     let protectedDuration = clip.streak?.elapsed(at: protectedEnd, from: protectedStart)
                         ?? (protectedEnd - protectedStart)
@@ -143,17 +189,25 @@ public enum DailyMontagePlanner {
                         ($0.clip.streak?.count ?? 0) >= max(3, selection.minimumEvents)
                 }) else { continue }
             }
-            let caption = HighlightScoring.caption(for: candidate.cues, from: start, to: end, participation: participation, moment: moment)?
+            var caption = HighlightScoring.caption(for: candidate.cues, from: start, to: end, participation: participation, moment: moment)?
                 .withRankedPlayer(from: candidate.rankedPlayers)
                 .matchingRankContext(from: candidate.savedCaption)
                 .withLoadout(from: sightings[clip.recordingID] ?? [], visibleSource: ScanRange(start: start, end: end))
+            if let focus = request.bestOf {
+                if let saved = candidate.savedCaption, let current = caption, current.loadout == nil,
+                   current.perspective == saved.perspective, current.player?.lowercased() == saved.player?.lowercased(),
+                   saved.timestamp >= start && saved.timestamp < end {
+                    caption?.loadout = saved.loadout
+                }
+                guard focus.matches(player: caption?.player, loadout: caption?.loadout, players: players) else { continue }
+            }
             let trimmed = MontageClip(
                 recordingID: clip.recordingID, sourceFingerprint: clip.sourceFingerprint, sourceReelID: clip.sourceReelID,
                 recordingTitle: clip.recordingTitle, start: start, end: end,
                 caption: caption,
                 activity: candidate.cues.filter {
                     $0.firstSeen >= start && $0.firstSeen < end
-                }.map(ReelActivityCue.init),
+                }.map(ReelActivityCue.init) + (clip.activity ?? []).filter { $0.time >= start && $0.time < end },
                 streak: streak, arena: clip.arena
             )
             guard trimmed.duration <= remaining + 0.001 else { continue }
@@ -217,6 +271,9 @@ public enum DailyMontagePlanner {
         }
 
         let selected = selectedClips(budget: budget)
+        if local.request.bestOf != nil {
+            return DailyMontagePlan(request: local.request, clips: selected, presentation: local.presentation, frameStyle: local.frameStyle)
+        }
         let pool = priority.map { picks[$0].clip } + angles
         let edited = arrangePerspectives(selected, pool: pool, budget: budget)
         return DailyMontagePlan(request: local.request, clips: edited, presentation: local.presentation, frameStyle: local.frameStyle)

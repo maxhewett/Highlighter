@@ -1,3 +1,4 @@
+import { ReelLink } from './ReelLink';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, CalendarClock, Check, Link2, RotateCcw, Send, SmilePlus, UsersRound } from 'lucide-react';
 import { bytes, montageURL, reelURL, request } from './api';
@@ -332,8 +333,8 @@ export function Publishing({removedReels}: {removedReels: Set<string>}) {
             <CopyLogs area="publishing" reference={delivery.id} message={delivery.detail}/>}
         </div>
         <div className="publishing-delivery-actions">
-        {delivery.kind === 'daily' && (build?.state === 'completed' || delivery.state === 'posted') &&
-          <a href={`#daily-reels?reel=${delivery.reelID}`}>View reel</a>}
+        {delivery.kind !== 'coaching' && !removedReels.has(delivery.reelID) && (build?.state === 'completed' || delivery.state === 'posted') &&
+          <ReelLink id={delivery.reelID}>View reel</ReelLink>}
         {(delivery.state === 'posted' || build?.state === 'completed') && !removedReels.has(delivery.reelID) &&
           <a href={delivery.kind === 'coaching' ? `/api/v1/coach/videos/${delivery.reelID}/video` : delivery.kind === 'individual' ? reelURL(delivery.reelID, true) : montageURL(delivery.reelID, true)} download={delivery.kind === 'coaching' ? 'highlighter-coaching.mp4' : undefined}>{delivery.kind === 'coaching' ? 'Download coaching video' : 'Download reel'}</a>}
         {delivery.messageURL && <a href={delivery.messageURL} target="_blank" rel="noreferrer">Open in Discord <ArrowUpRight size={13}/></a>}

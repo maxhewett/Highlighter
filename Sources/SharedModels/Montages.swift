@@ -39,6 +39,29 @@ enum MontageClock {
     }
 }
 
+public struct MontageFocus: Codable, Sendable, Equatable {
+    public let days: Int?
+    public let build: DetectedLoadout.Build?
+    public let weapon: String?
+
+    public init(days: Int? = nil, build: DetectedLoadout.Build? = nil, weapon: String? = nil) {
+        self.days = days
+        self.build = build
+        self.weapon = weapon?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func matches(_ loadout: DetectedLoadout?) -> Bool {
+        if let build, loadout?.build != build { return false }
+        if let weapon, loadout?.weapon?.caseInsensitiveCompare(weapon) != .orderedSame { return false }
+        return true
+    }
+
+    public func matches(player: String?, loadout: DetectedLoadout?, players: Set<String>) -> Bool {
+        guard players.isEmpty || player.flatMap(WatchRoster.handle).map(players.contains) == true else { return false }
+        return matches(loadout)
+    }
+}
+
 public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public static let openingSeconds = 1.25
     public let day: String
@@ -55,14 +78,16 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
     public let players: [String]?
     public let includeChildren: Bool?
     public let cadence: ReelCadence?
+    public let bestOf: MontageFocus?
     public var rankedOnly: Bool { cadence == .rankedSeason }
 
     public var dateLabel: String {
+        if let bestOf { return bestOf.days.map { $0 == 1 ? "Today" : "Last \($0) days" } ?? "All time" }
         if let fromTime, let throughTime { return "\(day) \(fromTime) – \(throughDay ?? day) \(throughTime)" }
         return throughDay.map { "\(day) – \($0)" } ?? day
     }
     public var isCalendarWeek: Bool {
-        guard fromTime == nil, throughTime == nil, let throughDay, let zone = TimeZone(identifier: timeZone) else { return false }
+        guard bestOf == nil, fromTime == nil, throughTime == nil, let throughDay, let zone = TimeZone(identifier: timeZone) else { return false }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         guard let start = try? MontageClock.dayInterval(day, in: calendar).start,
@@ -70,16 +95,21 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         return calendar.component(.weekday, from: start) == 2 && calendar.date(byAdding: .day, value: 6, to: start) == end
     }
     public var defaultTitle: String {
-        "\(cadence?.title ?? (isCalendarWeek ? "Weekly Highlights" : throughDay == nil ? "Daily Highlights" : "Highlights")) · \(dateLabel)"
+        if let bestOf {
+            let subject = [players?.joined(separator: ", "), bestOf.build?.rawValue, bestOf.weapon].compactMap { $0 }
+            return subject.isEmpty ? "Best plays · \(dateLabel)" : "Best of \(subject.joined(separator: " · "))"
+        }
+        return "\(cadence?.title ?? (isCalendarWeek ? "Weekly Highlights" : throughDay == nil ? "Daily Highlights" : "Highlights")) · \(dateLabel)"
     }
     public var downloadName: String {
-        throughDay.map { "highlights-\(day)-to-\($0)" } ?? "daily-highlights-\(day)"
+        if bestOf != nil { return "best-of-\(day)" }
+        return throughDay.map { "highlights-\(day)-to-\($0)" } ?? "daily-highlights-\(day)"
     }
 
     public init(day: String, timeZone: String, dateBasis: MontageDateBasis, transition: MontageTransition,
                 transitionSeconds: Double, title: String?, maxSeconds: Int, cueOverlays: Bool? = nil,
                 players: [String]? = nil, throughDay: String? = nil, fromTime: String? = nil, throughTime: String? = nil,
-                includeChildren: Bool? = nil, cadence: ReelCadence? = nil) {
+                includeChildren: Bool? = nil, cadence: ReelCadence? = nil, bestOf: MontageFocus? = nil) {
         self.day = day
         self.throughDay = throughDay
         self.fromTime = fromTime
@@ -94,6 +124,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         self.players = players
         self.includeChildren = includeChildren
         self.cadence = cadence
+        self.bestOf = bestOf
     }
 
     public static func automatic(day: String, throughDay: String?, timeZone: String,
@@ -110,6 +141,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
     }
 
     public func refreshingEdit() -> Self {
+        if bestOf != nil { return self }
         let kind = cadence ?? (isCalendarWeek ? .weekly : nil)
         return Self.automatic(day: day, throughDay: throughDay, timeZone: timeZone, dateBasis: dateBasis,
             cadence: kind, title: title, players: players, fromTime: fromTime, throughTime: throughTime,
@@ -126,6 +158,15 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         let finish = try throughDay.map { try MontageClock.dayInterval($0, in: calendar) } ?? start
         guard finish.start >= start.start else { throw PlatformError.invalid("The end date must be on or after the start date.") }
         var window = DateInterval(start: start.start, end: finish.end)
+        if let bestOf {
+            guard throughDay == nil, fromTime == nil, throughTime == nil, cadence == nil, dateBasis == .recorded,
+                  (1...3650).contains(bestOf.days ?? 1),
+                  bestOf.weapon.map({ !$0.isEmpty && $0.utf8.count <= 80 && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }) ?? true else {
+                throw PlatformError.invalid("Choose a valid Best of period and weapon.")
+            }
+            let lower = bestOf.days.flatMap { calendar.date(byAdding: .day, value: 1 - $0, to: start.start) } ?? Date.distantPast
+            window = DateInterval(start: lower, end: start.end)
+        }
         if fromTime != nil || throughTime != nil {
             guard let fromTime, let throughTime, let lower = MontageClock.date(fromTime, on: start.start, in: calendar),
                   let upper = MontageClock.date(throughTime, on: finish.start, in: calendar), lower < upper else {
@@ -148,7 +189,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
             title: cleanTitle?.isEmpty == false ? cleanTitle : nil, maxSeconds: maxSeconds, cueOverlays: cueOverlays,
             players: handles.isEmpty ? nil : handles, throughDay: throughDay == day ? nil : throughDay,
             fromTime: fromTime, throughTime: throughTime, includeChildren: includeChildren == false ? false : nil,
-            cadence: cadence
+            cadence: cadence, bestOf: bestOf
         ), window)
     }
 }

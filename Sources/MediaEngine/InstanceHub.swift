@@ -287,6 +287,36 @@ public actor InstanceHub {
         return try JSONCoding.decoder().decode(InstanceTaskResult.self, from: data)
     }
 
+    static let peopleScope = "parent"
+
+    /// Sends Discord members to children that recognize voices and do not have this list yet. Returns whether any child
+    /// wants them. Children on an older version do not answer, which is not a problem worth reporting.
+    func sharePeople(_ people: VoicePeople?) async -> Bool {
+        let wanted = try? await readChildren { link -> Bool in
+            guard let data = try? await self.fetch(link.request("library/people")).0,
+                  let child = try? JSONCoding.decoder().decode(VoicePeopleRequest.self, from: data), child.wanted else { return false }
+            if let people, people.checkedAt != child.checkedAt, var request = try? link.request("library/people"),
+               let body = try? JSONCoding.encoder().encode(people) {
+                request.httpMethod = "POST"
+                request.httpBody = body
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                _ = try? await self.fetch(request)
+            }
+            return true
+        }
+        return wanted?.contains(true) == true
+    }
+
+    /// The child's side of `sharePeople`.
+    public func peopleRequest() async throws -> VoicePeopleRequest {
+        try await .init(wanted: store.voiceSettings().enabled, checkedAt: store.voicePeople(scope: Self.peopleScope)?.checkedAt)
+    }
+
+    public func acceptPeople(_ people: VoicePeople) async throws {
+        guard try await store.voiceSettings().enabled else { throw PlatformError.invalid("Voice recognition is off on this instance.") }
+        try await store.saveVoicePeople(VoicePeople(checkedAt: people.checkedAt, cleaning: people.members), scope: Self.peopleScope)
+    }
+
     public func childRecordingThumbnail(_ id: UUID, recordingID: UUID) async throws -> Data {
         let data = try await requestLibrary(childLink(id), path: "recordings/\(recordingID.uuidString)/thumbnail")
         guard data.starts(with: [0xff, 0xd8, 0xff]) else { throw ConnectionIssue("The child returned an invalid recording thumbnail.") }
@@ -452,7 +482,7 @@ public actor InstanceHub {
             let markers = (segment.activity ?? evidence.map(ReelActivityCue.init)).compactMap { event -> ReelActivityCue? in
                 guard event.time >= range.start, event.time < range.end else { return nil }
                 let time = displayTime(event.time)
-                return time < end ? ReelActivityCue(time: time, kind: event.kind) : nil
+                return time < end ? ReelActivityCue(time: time, kind: event.kind, waveform: event.waveform) : nil
             }
             let players = Set((evidence.compactMap(\.player) + [segment.caption?.player].compactMap { $0 }).compactMap(WatchRoster.handle))
             if end - start >= 1, !markers.isEmpty {
@@ -739,12 +769,20 @@ public actor InstanceHub {
                 let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection,
                                             timeline: timelines[highlight.recordingID] ?? [])
                     .filter { !request.rankedOnly || $0.arena?.isRanked == true }
+                    .filter { clip in
+                        guard let focus = request.bestOf else { return true }
+                        guard focus.matches(player: clip.playerCard?.name, loadout: clip.playerCard?.loadout, players: players) else { return false }
+                        let events = clip.activity ?? []
+                        return events.filter { $0.kind == .elimination }.count >= 2 ||
+                            events.filter { $0.kind == .assist }.count >= 3 ||
+                            events.contains { $0.kind == .cashoutSteal || $0.kind == .stealStopped }
+                    }
                 if !picks.isEmpty, fingerprints.insert(highlight.recordingFingerprint).inserted {
                     clips += picks.map { ($0, highlight.recordedAt) }
                 }
             }
             for recording in sharedRecordings
-                where !localFingerprints.contains(recording.recordingFingerprint) {
+                where request.bestOf == nil && !localFingerprints.contains(recording.recordingFingerprint) {
                 let child = ChildMontageRecording(instanceID: link.child.id, name: link.child.name, duration: recording.duration)
                 if let clip = Self.angleSource(recording, child: child, players: players,
                                                timeline: timelines[recording.recordingID] ?? []) { angles.append(clip) }
@@ -828,9 +866,10 @@ public actor InstanceHub {
             guard play.start >= 0, play.end <= highlight.duration, play.end - play.start >= 1,
                   players.isEmpty || !players.isDisjoint(with: play.players.compactMap(WatchRoster.handle)) else { return nil }
             let eligible = play.activity.prefix(60).filter {
-                $0.time >= play.start && $0.time < play.end && selection.events.contains($0.kind)
+                $0.time >= play.start && $0.time < play.end &&
+                    ($0.kind == .reaction ? selection.detectsVoiceReactions : selection.events.contains($0.kind))
             }
-            let hasAction = eligible.contains { $0.kind != .cashoutComplete }
+            let hasAction = eligible.contains { $0.kind != .cashoutComplete && $0.kind != .reaction }
             let events = eligible.filter {
                 $0.kind != .cashoutComplete || selection.includeRoutineCashouts == true || hasAction
             }

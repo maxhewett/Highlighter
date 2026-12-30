@@ -20,8 +20,13 @@ extension FolderMonitor: @retroactive Content {}
 extension FolderProcessingSettings: @retroactive Content {}
 extension ClipExportSettings: @retroactive Content {}
 extension HighlightSelection: @retroactive Content {}
+extension VoiceSettings: @retroactive Content {}
+extension VoiceLibrary: @retroactive Content {}
+extension RecordingVoice: @retroactive Content {}
 extension HardwareCapabilities: @retroactive Content {}
 extension ReelReport: @retroactive Content {}
+extension ClipReview: @retroactive Content {}
+extension ClipReviewItem: @retroactive Content {}
 extension MontageReport: @retroactive Content {}
 extension DailyMontageRequest: @retroactive Content {}
 extension GameLibrary: @retroactive Content {}
@@ -30,6 +35,10 @@ extension DiscordSettingsUpdate: @retroactive Content {}
 extension DiscordStatus: @retroactive Content {}
 extension DiscordDelivery: @retroactive Content {}
 extension SwiftBotReplyTargets: @retroactive Content {}
+extension SwiftBotMembers: @retroactive Content {}
+extension VoicePeople: @retroactive Content {}
+extension VoicePeopleRequest: @retroactive Content {}
+extension VoicePeopleStatus: @retroactive Content {}
 extension SwiftBotReplyScan: @retroactive Content {}
 extension SwiftBotReplyReview: @retroactive Content {}
 extension DiscordWebhookConnection: @retroactive Content {}
@@ -99,6 +108,18 @@ private struct CoachingEstimateRequest: Content { let reviewIDs: [UUID]; let mod
 private struct CoachingRecordingEstimateRequest: Content { let recordingID: UUID; let model: String?; let renderVideo: Bool? }
 private struct CoachingVideoRequest: Content { let reviewID: UUID; let confirm: Bool; let regenerate: Bool? }
 private struct CoachingNoteRequest: Content { let text: String }
+private struct ClipReviewRequest: Content { let rating: Int; let comment: String? }
+private struct VoiceScanRequest: Content { let recordingID: UUID?; let expectedVoices: Int? }
+private struct VoiceScanResult: Content { let queued: Int }
+/// Who the given voices are. Exactly one of the other fields says so.
+private struct VoiceAnswerRequest: Content {
+    let voiceIDs: Set<UUID>
+    let name: String?
+    let discordUserID: String?
+    let sameAs: UUID?
+    let gameAnnouncer: Bool?
+    let unknown: Bool?
+}
 private struct CoachingSampleRequest: Content { let recordingID: UUID; let range: ScanRange; let frameTimes: [Double] }
 private struct CoachingApprovalRequest: Content { let confirm: Bool }
 private struct FinalsRosterUpdate: Content { let players: [String]; let clubURL: String? }
@@ -163,6 +184,7 @@ private struct AccessMiddleware: AsyncMiddleware {
         let origin = request.headers.first(name: .origin)
         let isRead = [.GET, .HEAD].contains(request.method)
         let swiftBot = request.url.path == "/api/v1/swiftbot/replies" && [.GET, .PUT].contains(request.method)
+            || request.url.path == "/api/v1/swiftbot/members" && request.method == .PUT
             || request.url.path == "/api/v1/swiftbot/control" && request.method == .POST
         let librarySharing = request.url.path.hasPrefix("/api/v1/instance-share/library/")
         let sharing = isRead && request.url.path.hasPrefix("/api/v1/instance-share/") || request.method == .POST && librarySharing
@@ -449,7 +471,8 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
                       phoneURL: String? = nil, inspector: HUDInspector = HUDInspector(),
                       matchLookup: ArenyzeMatches? = nil, finalsLookup: ArenyzeMatches? = nil,
                       sharedOutputs: ClipOutputs? = nil, network: NetworkAccessControl? = nil,
-                      playScopeLookup: PlayScopeMatches = PlayScopeMatches(), sharedInstances: InstanceHub? = nil) throws {
+                      playScopeLookup: PlayScopeMatches = PlayScopeMatches(), sharedInstances: InstanceHub? = nil,
+                      voiceProblem: String? = VoiceProfilePipeline.problem) throws {
     try c.validate()
     let storage = URL(fileURLWithPath: c.storagePath), webRoot = URL(fileURLWithPath: c.webRoot)
     let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
@@ -589,6 +612,97 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
+    // Voices identify people. They need a full-access session, and no route shares them with another Mac or Discord.
+    let voices = api.grouped("voices")
+    @Sendable func voiceLibrary() async throws -> Response {
+        try await privateJSON(store.voiceLibrary(problem: voiceProblem, modelInstalled: VoiceModel(storage: storage).isInstalled))
+    }
+    @Sendable func voiceChange(_ body: @Sendable () async throws -> Void) async throws -> Response {
+        do { try await body() }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        return try await voiceLibrary()
+    }
+    @Sendable func stopActiveVoiceScan() async throws {
+        if let active = await worker.activeJobID(), try await store.job(active)?.type == .voiceScan { try await worker.cancel(active) }
+    }
+    voices.get { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await voiceLibrary()
+    }
+    api.put("settings", "voices") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(VoiceSettings.self)
+        if input.enabled, let voiceProblem { throw Abort(.conflict, reason: voiceProblem) }
+        return try await voiceChange {
+            try await store.updateVoiceSettings(input)
+            if !input.enabled { try await stopActiveVoiceScan() }
+        }
+    }
+    voices.post("scan") { req async throws -> VoiceScanResult in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(VoiceScanRequest.self)
+        do {
+            guard let recordingID = input.recordingID else { return try await VoiceScanResult(queued: store.enqueueMissingVoiceScans()) }
+            _ = try await store.enqueueVoiceScan(recordingID: recordingID, expectedVoices: input.expectedVoices)
+            return VoiceScanResult(queued: 1)
+        } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    voices.patch { req async throws -> Response in
+        try requireManagementAccess(req)
+        let input = try req.content.decode(VoiceAnswerRequest.self)
+        return try await voiceChange {
+            var answers: [VoiceAnswer] = []
+            if let name = input.name { answers.append(.name(name)) }
+            if let voiceID = input.sameAs { answers.append(.sameAs(voiceID)) }
+            if input.gameAnnouncer == true { answers.append(.gameAnnouncer) }
+            if input.unknown == true { answers.append(.unknown) }
+            if let userID = input.discordUserID {
+                guard let member = try await discord?.voicePeople().members.first(where: { $0.id == userID }) else {
+                    throw PlatformError.invalid("That Discord member is no longer on the list. Choose again or type a name.")
+                }
+                answers.append(.discord(member))
+            }
+            guard answers.count == 1 else { throw PlatformError.invalid("Say who the voice is in one way.") }
+            try await store.answerVoices(input.voiceIDs, answers[0])
+        }
+    }
+    voices.get("recordings", ":id") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await privateJSON(store.recordingVoices(id(req)))
+    }
+    voices.get("people") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await privateJSON(discord?.voicePeople() ?? VoicePeopleStatus(source: nil))
+    }
+    voices.post("undo") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await voiceChange { try await store.undoVoiceAnswer() }
+    }
+    voices.delete(":id") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let voiceID = try id(req)
+        return try await voiceChange { try await store.deleteVoice(voiceID) }
+    }
+    voices.delete { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await voiceChange {
+            try await stopActiveVoiceScan()
+            try await store.deleteAllVoices()
+        }
+    }
+    voices.get(":id", "samples", ":index") { req async throws -> Response in
+        try requireManagementAccess(req)
+        let samples = try await store.voiceSamples(id(req))
+        guard let index = req.parameters.get("index", as: Int.self), samples.indices.contains(index),
+              let recording = try await store.recording(samples[index].recordingID) else { throw Abort(.notFound, reason: "Sample not found.") }
+        let range = samples[index].range
+        do {
+            let source = try await MediaPaths.authorized(recording, folders: ingestor.folders())
+            let wav = try await Task.detached(priority: .userInitiated) { try await VoiceAudio.clip(source: source, range: range) }.value
+            return Response(headers: ["Content-Type": "audio/wav", "Cache-Control": "private, no-store"], body: .init(data: wav))
+        } catch { throw Abort(.conflict, reason: "The recording for this sample cannot be read. \(error.localizedDescription)") }
+    }
     @Sendable func taskWindow(_ selection: InstanceTaskSelection?) throws -> DateInterval? {
         let zone = selection?.timeZone ?? TimeZone.current.identifier
         if let day = selection?.day {
@@ -642,7 +756,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             let children = child || status.role != .parent ? [] : status.children.map { InstanceTaskTarget(id: $0.id, name: $0.name) }
             return InstanceTaskResult(message: "Choose a task server.", targets: [local] + children)
         case .status:
-            let active = try await store.jobs().filter { $0.state == .queued || $0.state == .running }
+            let active = try await store.jobs().filter { ($0.state == .queued || $0.state == .running) && $0.type != .voiceScan }
             let message = active.isEmpty ? "Highlighter v\(HighlighterVersion.current) is online and idle."
                                          : "Highlighter v\(HighlighterVersion.current) is online. Active or queued jobs: \(active.count)."
             return InstanceTaskResult(message: message, jobs: try await taskJobs(Array(active.prefix(20)), child: child))
@@ -656,7 +770,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             return InstanceTaskResult(message: "\(recordings.count) recordings have completed gameplay scans.",
                 recordings: recordings.dropFirst(page.offset).prefix(20).map(InstanceTaskRecording.init), nextPage: page.next)
         case .catalog:
-            let jobs = try await store.jobs().filter { $0.type != .mediaImport }
+            let jobs = try await store.jobs().filter { $0.type != .mediaImport && $0.type != .voiceScan }
             let items = try await taskJobs(jobs, child: child)
             let catalog = selection?.catalog ?? .activity
             let window = try taskWindow(selection)
@@ -731,7 +845,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             let job = try await store.enqueueMontage(plan)
             return InstanceTaskResult(message: "Reel queued for \(request.dateLabel).", jobs: [InstanceTaskJob(job)])
         case .job:
-            guard let id = selection?.jobID, let job = try await store.job(id) else { throw Abort(.notFound, reason: "Job not found.") }
+            guard let id = selection?.jobID, let job = try await store.job(id), job.type != .voiceScan else {
+                throw Abort(.notFound, reason: "Job not found.")
+            }
             let review = try await store.coachingReview(id)
             let external = job.type == .coachingExternal && job.state == .completed ? try await store.externalCoachingReviews().first { $0.jobID == id } : nil
             let production = review == nil ? nil : try await store.jobs().first { $0.type == .coachingVideo && $0.coachingReviewID == id }
@@ -1111,8 +1227,9 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         let roster = (try? await discord?.finalsRoster())?.lookupIDs ?? []
         return try await privateJSON(instances.gameLibrary(in: gameWindow(req), roster: roster, includeChildren: canManage(req)))
     }
-    @Sendable func localTroubleshooting() async throws -> InstanceTroubleshooting {
-        let jobs = try await store.jobs()
+    @Sendable func localTroubleshooting(shared: Bool = false) async throws -> InstanceTroubleshooting {
+        // Voice scans stay on this Mac, and a parent on an older version cannot read them.
+        let jobs = try await store.jobs().filter { !shared || $0.type != .voiceScan }
         let workerJobID = await worker.activeJobID()
         let pending = jobs.filter { $0.state == .queued }
         let running = jobs.filter { $0.state == .running }
@@ -1262,6 +1379,17 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         do { return try await privateJSON(localTask(command, child: true)) }
         catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
     }
+    sharedLibrary.get("people") { req async throws -> Response in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        return try await privateJSON(instances.peopleRequest())
+    }
+    sharedLibrary.on(.POST, "people", body: .collect(maxSize: "512kb")) { req async throws -> HTTPStatus in
+        guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
+        let people = try req.content.decode(VoicePeople.self)
+        do { try await instances.acceptPeople(people) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
+        return .noContent
+    }
     sharedLibrary.get("games") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
         let roster = (try? await discord?.finalsRoster())?.lookupIDs ?? []
@@ -1269,7 +1397,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     sharedLibrary.get("troubleshooting") { req async throws -> Response in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
-        return try await privateJSON(localTroubleshooting())
+        return try await privateJSON(localTroubleshooting(shared: true))
     }
     sharedLibrary.get("recordings") { req async throws -> SharedRecordingPage in
         guard req.storage[AuthorizedInstanceShare.self] == true else { throw Abort(.unauthorized) }
@@ -1553,6 +1681,20 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
         }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
     }
+    api.get("clip-reviews") { req async throws -> Response in
+        try requireManagementAccess(req)
+        return try await privateJSON(store.clipReviewQueue())
+    }
+    api.put("clip-reviews", ":id", ":index") { req async throws -> Response in
+        try requireManagementAccess(req)
+        guard let index = req.parameters.get("index", as: Int.self) else { throw Abort(.badRequest) }
+        let input = try req.content.decode(ClipReviewRequest.self)
+        do {
+            return try await privateJSON(store.saveClipReview(jobID: id(req), index: index,
+                rating: input.rating, comment: input.comment ?? ""))
+        } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+        catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+    }
     api.get("reels", ":id") { req async throws -> ReelReport in
         guard let reel = try await store.visibleReel(id(req)) else { throw Abort(.notFound) }
         return reel
@@ -1726,6 +1868,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
                 throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
             } catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+            return .noContent
+        }
+        bridge.on(.PUT, "members", body: .collect(maxSize: "512kb")) { req async throws -> HTTPStatus in
+            let input = try req.content.decode(SwiftBotMembers.self)
+            do { try await discord.acceptSwiftBotMembers(input, key: req.headers.bearerAuthorization?.token) }
+            catch DiscordPublisher.SwiftBotAccessError.invalidPairing {
+                throw Abort(.unauthorized, reason: "Pair SwiftBot with this Discord channel in Publishing.")
+            } catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
             return .noContent
         }
         publishing.get { req async throws -> Response in

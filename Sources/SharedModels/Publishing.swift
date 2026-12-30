@@ -372,7 +372,12 @@ public struct SwiftBotReplyScan: Codable, Sendable {
 
 public struct SwiftBotReplyTargets: Codable, Sendable {
     public let postIDs: [String]
-    public init(postIDs: [String]) { self.postIDs = postIDs }
+    /// Asks SwiftBot to send the server's members, because someone wants to tag voices with them.
+    public let membersWanted: Bool?
+    public init(postIDs: [String], membersWanted: Bool = false) {
+        self.postIDs = postIDs
+        self.membersWanted = membersWanted ? true : nil
+    }
 }
 
 public struct DiscordPlayerMember: Codable, Equatable, Sendable, Identifiable {

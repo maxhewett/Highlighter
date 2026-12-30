@@ -68,6 +68,8 @@ public actor DiscordPublisher {
     private var problem: String?
     private var lastCheckedAt: Date?
     private var preparingDelivery: String?
+    private var childrenWantPeople = false
+    private var nextPeopleShare = Date.distantPast
     private var checkingReactions: Set<String> = []
     private lazy var replyEmbedding = NLEmbedding.sentenceEmbedding(for: .english)
 
@@ -180,13 +182,14 @@ public actor DiscordPublisher {
         return key
     }
 
-    public func revokeSwiftBotKey() throws {
+    public func revokeSwiftBotKey() async throws {
         var settings = try preferences()
         guard settings.swiftBot != nil else { return }
         settings.swiftBot = nil
         settings.swiftBotControls = nil
         try writePreferences(settings)
         cached = settings
+        try await store.deleteVoicePeople()
     }
 
     private func swiftBotPairing() throws -> SwiftBotPairing? {
@@ -227,7 +230,45 @@ public actor DiscordPublisher {
     public func swiftBotReplyTargets(key: String?, guildID: String, channelID: String,
                                      now: Date = Date()) async throws -> SwiftBotReplyTargets {
         let pairing = try authorizeSwiftBot(key: key, guildID: guildID, channelID: channelID)
-        return try await .init(postIDs: replyPosts(pairing, now: now).compactMap(\.messageID))
+        let people = try await store.voicePeople(scope: pairing.scope)
+        if now >= nextPeopleShare { startSharingPeople(now: now) }
+        let stale = people.map { now.timeIntervalSince($0.checkedAt) > 3_600 } ?? true
+        let voices = try await store.voiceSettings().enabled
+        return try await .init(postIDs: replyPosts(pairing, now: now).compactMap(\.messageID),
+                               membersWanted: stale && (voices || childrenWantPeople))
+    }
+
+    public func acceptSwiftBotMembers(_ input: SwiftBotMembers, key: String?, now: Date = Date()) async throws {
+        let pairing = try authorizeSwiftBot(key: key, guildID: input.guildID, channelID: input.channelID)
+        let voices = try await store.voiceSettings().enabled
+        guard voices || childrenWantPeople else {
+            throw PlatformError.invalid("Voice recognition is off, so Highlighter does not need Discord members.")
+        }
+        try await store.saveVoicePeople(VoicePeople(checkedAt: now, cleaning: input.members), scope: pairing.scope)
+        guard try swiftBotPairing() == pairing else { return try await store.deleteVoicePeople() }
+        startSharingPeople(now: now)
+    }
+
+    /// Runs every ten minutes while SwiftBot checks in, and when a new list arrives. A child that is slow to answer must
+    /// not hold up SwiftBot.
+    private func startSharingPeople(now: Date) {
+        nextPeopleShare = now.addingTimeInterval(600)
+        Task { await sharePeople() }
+    }
+
+    /// Asks children whether they recognize voices and sends them the current list.
+    func sharePeople() async {
+        guard let instances, let pairing = try? swiftBotPairing() else { return }
+        let people = try? await store.voicePeople(scope: pairing.scope)
+        childrenWantPeople = await instances.sharePeople(people)
+    }
+
+    public func voicePeople() async throws -> VoicePeopleStatus {
+        if try await instances?.status().role == .child {
+            return try await .init(source: .parent, members: store.voicePeople(scope: InstanceHub.peopleScope)?.members ?? [])
+        }
+        guard let pairing = try swiftBotPairing() else { return .init(source: nil) }
+        return try await .init(source: .swiftBot, members: store.voicePeople(scope: pairing.scope)?.members ?? [])
     }
 
     public func acceptSwiftBotScan(_ scan: SwiftBotReplyScan, key: String?, now: Date = Date()) async throws {

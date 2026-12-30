@@ -59,6 +59,13 @@
 - [x] H07j Verify first-person coaching windows using the existing HUD evidence, trim death chapters before spectator view, and expand spoken time abbreviations.
 - [ ] H07i Add local communication transcription, richer player training profiles and validated longitudinal metrics.
 - [x] H08 Group combat and objective cues into plays and choose endings using HUD gaps, death cards, perspective changes, and relative audio lulls.
+- [x] H08a Detect candidate laughter and raised voices locally, reuse saved reaction markers, and animate the recorded level envelope in highlight edits.
+- [x] H08c Review individual plays with five ratings and comments, preserve source context, and adjust future reaction selection and reel ranking from local feedback.
+- [x] H08d Shortlist up to two substantial plays per recording, protect contextual payouts and suppress isolated shouts in feedback-informed edits.
+- [x] H08e Build Best of reels across a selected period or all time with optional player, class and weapon filters.
+- [x] H08f Use on-device English speech timings to protect the lead-in and response around laughter, with an opt-out and a local diagnostic.
+- [ ] H08g Validate game-announcer filtering and conversation boundaries on more reviewed recordings.
+- [ ] H08b Calibrate reaction thresholds on annotated voice chat, game dialogue and crowd noise across multiple recording setups.
 - [x] H09 Re-edit saved analyses, show play boundaries, and give downloaded highlights descriptive names.
 - [x] H10 Display linked match modes and Cashout-family HUD evidence. Support library titles independent of source paths.
 - [ ] H11 Identify additional modes and exact playlists from annotated footage.
@@ -84,6 +91,10 @@
 - [x] H31 Write action-led play titles with a named actor when the retained cues support it.
 - [x] H32 Recover a highlight build from native decode failures with the configured FFmpeg and record the last readable scan position.
 - [x] H33 Keep longer same-life streaks together with protected 2× gaps and base play titles on the eliminations shown.
+- [ ] H35 Validate laughter highlights on recordings with voice chat. The optional setting, on-device classifier and edit rules are in place. The limits were set on six confirmed laughs from four recordings. Other matches still need review, and missed laughs and false matches have not been measured.
+- [ ] H36 Validate frustrated moments on recordings with voice chat. The optional setting, on-device transcription and wording rules are in place. The rules were written against seven recordings, and the owner chose complaints and regret over bare swearing. Missed and false matches have not been measured. Announcer filtering is not implemented.
+- [x] H37a Integrate speaker detection and local voice profiles with the recording viewer, highlights, reviews and local montage footage.
+- [ ] H37 Validate voice profiles. The optional setting, on-device helper, matching, naming in Library → People, names on clips, undo, Discord tags and deletion are in place. Discord tags need a SwiftBot version that sends members, and have only been tested with synthetic lists. The matching limit was set on seven recordings from one group whose voices the owner confirmed. Recognition in recordings outside that set has not been measured. The recording viewer, clip reviews and daily reels map local speech to the current playback position.
 - [ ] H34 Calibrate hit marker detection for protecting active combat between confirmed cues.
 
 ## M4 — Exports and montages
@@ -184,5 +195,10 @@
 - [x] U04d Browse recent games with connected camera coverage and group corroborated plays using round clock and payout evidence.
 - [ ] U04e Calibrate round-start and scoreboard alignment across game modes with reviewed, synchronized recordings.
 - [x] U05 Persist recent operational diagnostics and copy contextual logs from errors in the WebUI.
+- [x] U06 Show recent reels, highlights, coaching, saved Finals ID scores, job progress and Discord delivery status on Home. Keep primary destinations visible and group secondary tools.
+
+- [x] U07 Pin the WebUI navigation and action dock, integrate More into the main bar and preview muted footage in Home and Reels.
+- [x] U08 Open reels over the current view, keep a single global Activity indicator and show dated player progress on Home.
+- [x] U09 Browse recordings and reels in an animated stack of dated windows with a draggable timeline and in-place playback.
 
 Checkboxes mean implementation and relevant verification completed; partial work remains unchecked. See Verification.md for evidence and limits.

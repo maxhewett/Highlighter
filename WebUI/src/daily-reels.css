@@ -7,8 +7,9 @@
 .reels-back { display: inline-flex; align-items: center; gap: 7px; }
 .reels-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr)); gap: clamp(13px, 2vw, 22px); }
 .reel-card, .reels-panel { min-width: 0; border: 1px solid var(--colors-border); border-radius: var(--radii-medium); background: var(--colors-secondary-background); }
-.reel-card { display: block; overflow: hidden; text-decoration: none; transition: transform 240ms cubic-bezier(.2,.8,.25,1), border-color 200ms; }
-.reel-card:focus-visible, .reel-card:hover { border-color: var(--colors-accent); }
+.reel-card { position: relative; overflow: hidden; }
+.reel-card > a { display: block; text-decoration: none; }
+.reel-card:focus-within { outline: 2px solid var(--colors-accent); }
 .reel-card-cover {
   position: relative; aspect-ratio: 16 / 9; overflow: hidden;
   background: radial-gradient(ellipse at 25% 15%, #343443, transparent 75%), linear-gradient(142deg, #232630, #14151d 64%, #331d29);
@@ -24,8 +25,7 @@
 .reel-card-info strong { overflow-wrap: anywhere; font: 800 23px/1.05 'Barlow Condensed', sans-serif; }
 .reel-card-info small { margin-top: 5px; color: var(--colors-secondary-text); }
 @media (hover: hover) {
-  .reel-card:hover { transform: translateY(-3px); }
-  .reel-card:hover img { transform: scale(1.045); }
+  .reel-card:hover img { transform: scale(1.055); }
 }
 .reels-state { flex: none; padding: 4px 9px; border: 1px solid var(--colors-border); border-radius: 999px; color: var(--colors-secondary-text); font-size: 11px; font-weight: 650; }
 .reels-state.running { color: var(--colors-yellow); }
@@ -82,12 +82,11 @@
 .reels-period { display: grid; grid-template-columns: repeat(auto-fit, minmax(99px, 1fr)); gap: 4px; padding: 4px; background: var(--colors-background); border: 1px solid var(--colors-border); border-radius: var(--radii-small); }
 .reels-period button { min-height: 43px; border: 1px solid transparent; border-radius: var(--radii-small); background: transparent; color: var(--colors-secondary-text); font: inherit; font-weight: 650; cursor: pointer;
   transition: color 180ms, background 180ms; }
-.reels-period button[aria-pressed=true] { color: var(--colors-text); border-color: var(--colors-border); background: var(--colors-surface); }
+.reels-period button[aria-pressed=true] { color: var(--colors-text); }
 .reels-period button:hover { color: var(--colors-text); }
 @media (max-width: 600px) {
   .reels-period { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .reels-period button { grid-column: span 2; }
-  .reels-period button:nth-last-child(-n + 2) { grid-column: span 3; }
 }
 .reels-fields { display: grid; align-items: end; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }
 .reels-builder label { display: grid; gap: 6px; min-width: 0; align-content: end; font-size: 13px; }

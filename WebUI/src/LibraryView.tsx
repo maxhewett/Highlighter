@@ -6,6 +6,8 @@ import type { Job, Library, Recording, RecordingTimeline } from './api';
 import { HighlightBadges, highlightDescription } from './HighlightBadges';
 import { RecordingTitle } from './RecordingTitle';
 import { VideoPlayer } from './VideoPlayer';
+import { TabPill } from './TabPill';
+import { Talking } from './Talking';
 import { PlaybackDetails } from './PlaybackDetails';
 import { ChildRecordingCard, ChildRecordingViewer, LibraryActions, useConnectedLibrary } from './ConnectedLibrary';
 
@@ -87,6 +89,7 @@ export function LibraryView({library, reels, filters, setFilters, openRecording,
         </div>
       </details>
       <div className="view-toggle" role="group" aria-label="Library layout">
+        <TabPill active={filters.layout}/>
         <button className="icon-button" aria-label="Grid view" aria-pressed={filters.layout === 'grid'}
           onClick={() => update({layout: 'grid'})}><Grid2X2 size={16}/></button>
         <button className="icon-button" aria-label="List view" aria-pressed={filters.layout === 'list'}
@@ -155,11 +158,13 @@ export function RecordingCard({recording, reel, openRecording, favorite, favorit
   </article>;
 }
 
-export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, canEdit, onRenamed, startAt}: {
+export function RecordingViewer({recording, highlightHref, analysisKey, close, toggleFavorite, favoritePending, canEdit, voiceCheck, onRenamed, startAt}: {
   recording: Recording; highlightHref: string; close: () => void; toggleFavorite: (recording: Recording) => void;
   analysisKey?: string; favoritePending: string | null; canEdit: boolean; onRenamed: (recording: Recording) => void; startAt?: number;
+  voiceCheck?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const player = useRef<HTMLVideoElement>(null);
   const [timeline, setTimeline] = useState<RecordingTimeline>();
   const [markerError, setMarkerError] = useState(false);
   useEffect(() => {
@@ -189,12 +194,14 @@ export function RecordingViewer({recording, highlightHref, analysisKey, close, t
     <header><h2 id="viewer-title">{recordingTitle(recording)}</h2>
       <button className="icon-button" aria-label="Close viewer" autoFocus onClick={close}><X size={21}/></button>
     </header>
-    <VideoPlayer label="Original recording" autoPlay src={mediaURL(recording.id)} markers={timeline?.markers}
+    <VideoPlayer label="Original recording" videoRef={player} autoPlay src={mediaURL(recording.id)} markers={timeline?.markers}
       onLoadedMetadata={event => {
         if (startAt !== undefined && Number.isFinite(startAt) && startAt >= 0 && startAt < event.currentTarget.duration)
           event.currentTarget.currentTime = startAt;
       }}
       poster={recording.thumbnail ? thumbURL(recording.id) : undefined}/>
+    {voiceCheck && <Talking recordingID={recording.id} check={voiceCheck} video={player}
+      jump={time => { if (player.current) player.current.currentTime = time; }}/>}
     {markerError && <p className="compatibility" role="status">Event markers could not be loaded.</p>}
     <PlaybackDetails actions={<>
         {recording.game === 'the-finals' && <a href={highlightHref} onClick={close}><Scissors size={15}/> Highlights</a>}

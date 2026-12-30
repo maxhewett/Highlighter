@@ -84,6 +84,7 @@ import ServerCore
             roster: { try await discord.finalsRoster().lookupIDs }, previewRoot: coachingPreviews, theme: theme)
         let externalCoaching = ExternalCoachingPipeline(store: store, previewRoot: coachingPreviews, theme: theme, validateSource: validateSource)
         let coachingVideos = CoachingVideoPipeline(store: store, storage: storage, theme: theme, validateSource: validateSource)
+        let voices = VoiceProfilePipeline(store: store, storage: storage, validateSource: validateSource)
         let worker = JobWorker(store: store) { job in
             do {
                 switch job.type {
@@ -93,6 +94,7 @@ import ServerCore
                 case .coachingReview: try await coaching.process(job)
                 case .coachingExternal: try await externalCoaching.process(job)
                 case .coachingVideo: try await coachingVideos.process(job)
+                case .voiceScan: try await voices.process(job)
                 }
             } catch is CancellationError {
                 throw CancellationError()

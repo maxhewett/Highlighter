@@ -1,5 +1,15 @@
 # Verification — 2026-12-04
 
+## Home and navigation — 2026-12-30
+
+Checked the continuous header, raised action dock and Time Machine in Classic and Afterimage Light with a five-date sample library. Desktop checks covered selecting a background window, clicking a timeline label, keyboard jumps to both endpoints, opening a recording and returning to the same date. At 390 pixels, opening a reel immediately after a jump and closing it kept the archive in position and returned focus to the reel. Checked the empty library and the 320-pixel layout. These checks used browser viewport emulation. Physical touch gestures and reduced motion still need a device check.
+
+The local sample library showed five dated rank snapshots and one Activity indicator. Scrubbing the chart selected the Dec 12 score of 31,508 RS. A single-score fixture showed the score and coaching counts without a trend. The reel gallery returned to the same 246-pixel scroll offset after Escape. Direct links opened over the gallery. Home playback advanced in the dialog and returned focus to Watch reel on close. A 390-pixel Afterimage viewport displayed the highlight sheet and the score chart. The preview used synthetic rank history and a sample video. Live publishing and rebuilds were outside this check.
+
+The revised frame stayed attached to the viewport after scrolling 870 pixels through Coach on desktop and 455 pixels through Home at 390 pixels wide. The desktop tab expanded from 54 to 105 pixels on selection. On a 320-pixel phone layout, the More panel opened above the bottom bar, Tab reached the tools, Escape returned focus to More, and HUD calibration opened with its short label visible. The sample reel played in place on Home and in the gallery, with the cover visible during loading. These checks used browser viewport emulation and local sample responses.
+
+The production WebUI built with TypeScript and Vite. Browser checks used a labeled sample library in Classic and Afterimage at widths from 320 to 1280 pixels. Checked reel browsing, switching between highlights and recordings, the new reel period selector, the linked coaching review, the empty library, the More menu and the Finals ID settings shortcut. The sample supplied the rank, coaching text, scan percentage and delivery history. These checks did not run a scan or post to Discord. Reduced motion has a CSS fallback and still needs a separate device check.
+
 ## Automatic highlight reel preview
 
 The receiving Mac produced H.264 MP4s with one audio track from the 1080p and 720p action samples and both 15-minute matches. The two spectating samples produced HUD cue reports without exported clips. The recordings are opened in place. The browser played a finished MP4 and jumped from a cue at 12.083 s back to that time in the original recording.
@@ -19,6 +29,43 @@ The full-match HUD scans took 142.3 s and 272.9 s respectively in separate debug
 - A graceful stop interrupted a running reel. After restart the same job UUID completed and exported a verified MP4. The source stayed ready for viewing during recovery. Cancelling an active MP4 render left no staging file or downloadable video. Retrying the job published a valid MP4.
 - The HTTP checks passed for MP4 download headers, video byte ranges and missing artifacts. A partial scan from 10 to 22 seconds returned an MP4 using source ranges inside that interval. Duplicate active requests returned the same job.
 - The updated project built the server, standalone analyzer, WebUI and menu bar app. Sixteen tests passed. The optional FFmpeg compatibility test was skipped. The sample corpus includes seven visually checked positive points and the reviewed spectator and revive-marker cases. Frame sampling may shift a cue timestamp or miss brief text. Player attribution stays unknown unless spectator evidence is present.
+
+## Laughter detection, 29 December 2026
+
+Seven 15-minute recordings with voice chat mixed into their single audio track were checked on an 8-core Apple silicon Mac with macOS 27.2.1. The owner listened to six matches from four of them and confirmed all six as laughs. The rule was then set on those same laughs, so this is not a measure of accuracy.
+
+| Rule | Confirmed laughs found every time | Unconfirmed matches in all seven recordings |
+| --- | ---: | ---: |
+| 2 windows at 0.6 confidence covering 2.25 s | 4 of 6 | 1 |
+| 2 windows at 0.5 confidence covering 1.69 s | 6 of 6 | 8 |
+| Confidence of 0.35 or more, added up over time to 0.4 | 6 of 6 | 6 |
+
+All three rows use 1.5-second windows starting every 0.1875 seconds. "Every time" means at eight start offsets within one window step and in scans of the whole recording. With the last rule, the weakest confirmed laugh scored 0.53 against the limit of 0.4. The unconfirmed matches may be real laughs or false matches. No recording has been annotated from start to end, so the number of missed laughs is unknown.
+
+An earlier version asked AVAssetReader for 16 kHz audio. Buffer sizes varied between runs, each buffer was converted separately, and identical scans gave confidences that differed by up to 0.18. Reading at the recorded rate gave identical scores in three repeated scans of a two-minute section.
+
+## Frustrated moments, 29 December 2026
+
+The same seven recordings were transcribed on the same Mac with macOS 27.2.1. The owner first reviewed eight samples and chose complaints and regret over bare swearing. The wording rules were then written against these transcripts, and the analyzer listed 14 moments. The owner judged three more and rejected one, a “should have been” remark that was not about a person. The regret wording now needs a person or a dropped subject. Applied again to the saved transcripts, the rules list 13 moments, 8 complaints and 5 regrets, with none in one recording. This is not a measure of accuracy.
+
+Apple's on-device language model was also tried on 106 moments that contained swearing, complaints or regret. It labelled 98 of them frustrated, including plain praise, so it is not used.
+
+Reading one recording's audio from the video and from a separate copy found the same moment. Scans of all seven recordings, two of them read from the original videos, finished in 96 seconds, along with a laughter check. No recording has been annotated from start to end, so missed moments are unknown.
+
+## Voice profiles, 29 December 2026
+
+The seven recordings above were checked through the bundled server on an M1 Mac with macOS 27.2.1. Their original audio was copied without re-encoding into small stand-in videos with a black picture. The owner had listened to samples of seven voices from an earlier test and confirmed them. The matching limit was set on these same recordings, so this is not a measure of accuracy on new ones. The reference below is the earlier test's timing for those voices. Only samples of it were checked by ear.
+
+| Check | Voices found | Matched speech given to the right voice |
+| --- | --- | --- |
+| Automatic | The 7 confirmed voices | 91.5% |
+| One recording checked again with 5 voices | The 7 confirmed voices | 95.0% |
+
+The automatic check joined two people in the 23 November recording. Checking it again with the right number of voices separated them. Checking the 24 October recording again with 7 voices also added an eighth voice that the owner has not identified.
+
+All seven 15-minute recordings took 56 seconds, including the first model download. The helper used up to 663 MB while running, and that memory was returned each time it exited. It gave the same result with network access blocked. Turning the feature off during a scan stopped the helper, removed its temporary audio and saved nothing. After deleting every voice, a saved name could no longer be found in the database files.
+
+Settings → Voices was used in a browser at desktop and phone widths to play a sample, save a name, refuse a duplicate name, combine two voices and delete one. Merging by giving two voices the same person, ignoring and restoring a voice, and tagging from a list of 1,000 Discord members were checked the same way with synthetic voices and members. Naming later moved to Library → People, and names were added to clips. Playing a voice, choosing a known person, someone from Discord or a game announcer, renaming, taking a voice away from a person and undo were checked again with synthetic voices. On a rendered 23-second laugh clip with synthetic voice times, tapping a person played their line and stopped, the ring followed the synthetic times, and the original recording used its own times. Both pages were checked at desktop and 375-pixel widths in the default theme, and at desktop width in Afterimage light and dark. The names on clips have not been compared with who is really talking. The member list has not been tried with a real Discord server or between two real Macs. Recordings from other groups, other languages and separate microphones have not been tried. The local builds are unsigned, so a signed release containing the voice helper has not been checked.
 
 ## Receiving Mac baseline and menu bar app
 

@@ -691,9 +691,11 @@ public enum MontageExporter {
                     }
                 }
             }
-            let edited = visible.activity.map { ReelActivityCue(time: piece.editTime($0.time), kind: $0.kind) }
+            let edited = visible.activity.map { ReelActivityCue(time: piece.editTime($0.time), kind: $0.kind, waveform: $0.waveform) }
             if piece.activity != nil {
-                ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, until: last, framed: framed, typeface: type.italic, style: style)
+                ReelGraphics.addActivityCounter(edited, to: parent, canvas: size, from: first, until: last,
+                                               framed: framed, typeface: type.italic, style: style,
+                                               hasPlayerCard: piece.playerCard != nil)
             }
             if style == .replayDesk {
                 if replayStart == nil { replayStart = first }

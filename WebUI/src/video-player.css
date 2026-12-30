@@ -141,9 +141,9 @@
 .video-player-event-mark::after { content: ''; position: absolute; top: 100%; height: 5px; border-inline-start: 1px solid currentColor; opacity: .7; }
 .event-symbol { flex: none; color: var(--events-elimination); }
 .event-symbol.death { color: var(--events-death); }
-.event-symbol.teamWipe { color: var(--events-kill-streak); }
+.event-symbol:is(.teamWipe, .laughter, .frustration) { color: var(--events-kill-streak); }
 .event-symbol:is(.assist, .revive, .revivePrompt, .stealStopped) { color: var(--events-victory); }
-.event-symbol:is(.cashoutComplete, .cashoutSteal) { color: var(--events-cashout-steal); }
+.event-symbol:is(.cashoutComplete, .cashoutSteal, .reaction) { color: var(--events-cashout-steal); }
 .event-marker-count { position: absolute; top: -5px; right: -5px; padding: 0 3px; border-radius: 6px; background: var(--colors-text); color: var(--colors-background); font-size: 9px; }
 .video-player-event-mark:hover, .video-player-event-mark:focus-visible { border-color: currentColor; }
 .video-player-event-list {

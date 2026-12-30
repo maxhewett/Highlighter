@@ -524,3 +524,160 @@ private func steal(at time: Double) -> HUDCue {
     #expect(complete.caption?.play?.eliminations == 2)
     #expect(complete.caption?.play?.teamWipes == 1)
 }
+
+/// Synthetic classifier windows. They exercise the edit rules and say nothing about recognition accuracy.
+private func laugh(_ start: Double, seconds: Double = 3) throws -> HUDCue {
+    let windows = stride(from: start, through: start + seconds - LaughterWindow.duration, by: LaughterWindow.spacing).map {
+        LaughterWindow(start: $0, end: $0 + LaughterWindow.duration, confidence: 0.9)
+    }
+    return try #require(HUDCue.laughter(in: windows).first)
+}
+
+private let laughing = HighlightSelection(events: HighlightSelection.defaultEvents + [.laughter])
+
+@Test func laughterNeedsSustainedConfidentWindows() throws {
+    func windows(_ values: [Double], from start: Double = 10) -> [LaughterWindow] {
+        values.enumerated().map {
+            let start = start + Double($0.offset) * LaughterWindow.spacing
+            return .init(start: start, end: start + LaughterWindow.duration, confidence: $0.element)
+        }
+    }
+    #expect(HUDCue.laughter(in: windows([0.1, 0.95, 0.1])).isEmpty)
+    #expect(HUDCue.laughter(in: windows([0.5, 0.5, 0.5])).isEmpty)
+    #expect(HUDCue.laughter(in: windows(Array(repeating: 0.3, count: 40))).isEmpty)
+    #expect(HUDCue.laughter(in: windows([.nan, .infinity])).isEmpty)
+    // A softer laugh counts when it lasts.
+    #expect(HUDCue.laughter(in: windows(Array(repeating: 0.5, count: 6))).count == 1)
+    // A quieter moment inside a laugh does not split it, and quiet windows at the edges are left out.
+    let laugh = try #require(HUDCue.laughter(in: windows([0.1, 0.4, 0.8, 0.2, 0.2, 0.7, 0.6, 0.1])).first)
+    #expect(laugh.firstSeen == 10.1875 && laugh.lastSeen == 12.625 && laugh.samples == 4)
+    #expect(laugh.kind == .laughter && laugh.suitableForReel && laugh.player == nil && laugh.perspective == .unknown)
+    let burst = Array(repeating: 0.8, count: 4)
+    #expect(HUDCue.laughter(in: windows(burst) + windows(burst, from: 30)).count == 2)
+}
+
+@Test func laughterDoesNotDependOnWhereWindowsFall() {
+    // Synthetic confidence that is strong for windows starting within `length` seconds of 10.
+    func laughs(strongFor length: Double, offset: Double) -> [HUDCue] {
+        HUDCue.laughter(in: (0..<80).map {
+            let start = offset + Double($0) * LaughterWindow.spacing
+            return LaughterWindow(start: start, end: start + LaughterWindow.duration,
+                                  confidence: (10...(10 + length)).contains(start) ? 0.8 : 0.1)
+        })
+    }
+    for step in 0..<16 {
+        let offset = Double(step) * LaughterWindow.spacing / 16
+        #expect(laughs(strongFor: 0.75, offset: offset).count == 1)
+        #expect(laughs(strongFor: 0.3, offset: offset).isEmpty)
+    }
+}
+
+@Test func laughterIsOffUntilSelected() throws {
+    let range = ScanRange(start: 0, end: 60)
+    #expect(!HighlightSelection().events.contains(.laughter))
+    #expect(FinalsPlayPlanner.plan(cues: [try laugh(30)], in: range).isEmpty)
+    #expect(try laughing.validated().events.contains(.laughter))
+    let kills = [cue(.elimination, 20, player: "FixturePlayer"), cue(.elimination, 23, player: "FixturePlayer")]
+    let before = FinalsPlayPlanner.plan(cues: kills, in: range).map(\.segment)
+    #expect(FinalsPlayPlanner.plan(cues: kills + [try laugh(26)], in: range).map(\.segment) == before)
+}
+
+@Test func laughAfterADeathKeepsWhatCausedIt() throws {
+    let early = try laugh(1)
+    let laugh = try laugh(32)
+    let death = cue(.death, 29)
+    let play = try #require(FinalsPlayPlanner.plan(cues: [death, laugh], in: .init(start: 0, end: 60), selection: laughing).first)
+    #expect(play.segment.start == 2 && play.segment.end == laugh.lastSeen + 1.5)
+    #expect(play.segment.cues == [laugh.id])
+    #expect(play.segment.caption?.story?.title == "A good laugh")
+    #expect(play.segment.caption?.player == nil)
+    // Nothing useful can be shown before a laugh at the very start.
+    #expect(FinalsPlayPlanner.plan(cues: [early], in: .init(start: 0, end: 60), selection: laughing).isEmpty)
+}
+
+@Test func laughExtendsThePlayItFollowsWithoutTakingItsTitle() throws {
+    let range = ScanRange(start: 0, end: 90)
+    let kills = [cue(.elimination, 20, player: "FixturePlayer"), cue(.elimination, 23, player: "FixturePlayer")]
+    let original = try #require(FinalsPlayPlanner.plan(cues: kills, in: range).first)
+    let laugh = try laugh(original.segment.end + 2, seconds: 4.5)
+    let plays = FinalsPlayPlanner.plan(cues: kills + [laugh], in: range, selection: laughing)
+    let play = try #require(plays.first)
+    #expect(plays.count == 1)
+    #expect(play.segment.start == original.segment.start && play.segment.end == laugh.lastSeen + 1.5)
+    #expect(play.audioCutWindow == nil)
+    #expect(play.segment.caption?.story?.title == original.segment.caption?.story?.title)
+    let activity = kills + [laugh]
+    let moment = try #require(HighlightScoring.moment(in: activity, selection: laughing))
+    #expect(moment.primary.kind == .elimination)
+}
+
+@Test func laughBetweenPlaysNeverOverlapsThem() throws {
+    let range = ScanRange(start: 0, end: 120)
+    func pair(_ time: Double) -> [HUDCue] {
+        [cue(.elimination, time, player: "FixturePlayer"), cue(.elimination, time + 3, player: "FixturePlayer")]
+    }
+    for time in stride(from: 24.0, through: 70, by: 1) {
+        let plays = FinalsPlayPlanner.plan(cues: pair(20) + [try laugh(time, seconds: 6)] + pair(70), in: range, selection: laughing)
+        for (left, right) in zip(plays, plays.dropFirst()) { #expect(left.segment.end <= right.segment.start) }
+        #expect(plays.filter { $0.segment.activity?.contains { $0.kind == .laughter } == true }.count <= 1)
+    }
+    let many = try stride(from: 20.0, to: 400, by: 30).map { try laugh($0) }
+    #expect(FinalsPlayPlanner.plan(cues: many, in: .init(start: 0, end: 420), selection: laughing).count == 4)
+}
+
+@Test func laughReachesTheDailyReelWithItsLeadUp() throws {
+    let laugh = try laugh(32)
+    let range = ScanRange(start: 0, end: 60)
+    let play = try #require(FinalsPlayPlanner.plan(cues: [laugh], in: range, selection: laughing).first)
+    let recording = Recording(path: "/tmp/synthetic.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "fixture", fileSize: 1, modified: 1)
+    let report = ReelReport(jobID: UUID(), recordingID: recording.id, sourceFingerprint: recording.fingerprint,
+        detector: "synthetic", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0, scanSeconds: 0,
+        cues: [laugh], segments: [play.segment], artifact: nil, laughterReviewed: true)
+    #expect(!report.needsLaughterReview(for: laughing))
+    let request = DailyMontageRequest(day: "2026-12-04", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                      transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 15)
+    let source = MontageSource(recording: recording, report: report)
+    let clip = try #require(DailyMontagePlanner.plan(request: request, sources: [source], selection: laughing).clips.first)
+    #expect(clip.start <= laugh.firstSeen - 9 && clip.end >= laugh.lastSeen)
+    #expect(DailyMontagePlanner.plan(request: request, sources: [source]).clips.isEmpty)
+}
+
+@Test func frustrationNeedsAComplaintOrRegret() throws {
+    for text in ["I shouldn't have pushed that", "Shouldn't have pushed that", "I probably should've waited", "Fuck, I shouldn’t have pushed that", "We should have won that one",
+                 "Yeah, that's my bad.", "How did I miss that?"] {
+        #expect(FrustrationWording(text) == .regret, "\(text)")
+    }
+    for text in ["How is that fair?", "There's fucking five of them.", "Fuck off, he was behind a wall", "That's so unfair"] {
+        #expect(FrustrationWording(text) == .complaint, "\(text)")
+    }
+    // Swearing alone, praise and calm questions are not frustration.
+    for text in ["Fuck off!", "What the fuck?", "Oh, for fuck's sake.", "Holy shit", "Good shit", "Why is it so dark in here?",
+                 "We should have to go left", "That should have been a door", "I think it should have opened", "Three, two, one"] {
+        #expect(FrustrationWording(text) == nil, "\(text)")
+    }
+}
+
+@Test func frustrationJoinsSplitSentencesAndKeepsWordsPrivate() throws {
+    let moments = HUDCue.frustration(in: [
+        SpokenPhrase(start: 40, end: 41, text: "For fuck's sake."), SpokenPhrase(start: 41.4, end: 42, text: "He heard me."),
+        SpokenPhrase(start: 45, end: 46, text: "That was my bad."), SpokenPhrase(start: 90, end: 91, text: "What the fuck?"),
+    ])
+    let moment = try #require(moments.first)
+    #expect(moments.count == 1 && moment.kind == .frustration && moment.suitableForReel)
+    #expect(moment.firstSeen == 40 && moment.lastSeen == 46 && moment.samples == 2)
+    #expect(moment.evidence == "Regret heard in the recording audio (experimental)")
+}
+
+@Test func frustrationMakesClipsOnlyWhenSelected() throws {
+    let range = ScanRange(start: 0, end: 400)
+    let selection = HighlightSelection(events: HighlightSelection.defaultEvents + [.frustration])
+    let moments = HUDCue.frustration(in: stride(from: 40.0, to: 400, by: 60).map { SpokenPhrase(start: $0, end: $0 + 2, text: "My bad") })
+    #expect(moments.count == 6 && !HighlightSelection().events.contains(.frustration))
+    #expect(FinalsPlayPlanner.plan(cues: moments, in: range).isEmpty && FinalsPlayPlanner.plan(cues: moments, in: range, selection: laughing).isEmpty)
+    let plays = FinalsPlayPlanner.plan(cues: moments, in: range, selection: selection)
+    #expect(plays.count == 4)
+    let play = try #require(plays.first)
+    #expect(play.segment.start == 10 && play.segment.end == 43.5)
+    #expect(play.segment.caption?.story?.title == "A frustrating moment")
+}

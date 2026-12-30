@@ -32,7 +32,7 @@ public actor LibraryStore {
             sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil)
             let version = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1
             sqlite3_finalize(stmt)
-            guard version <= 23, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
+            guard version <= 26, version >= 0 else { throw PlatformError.database("Unsupported database schema version \(version)") }
             if version == 0 {
                 try Self.execute(handle, """
                 BEGIN IMMEDIATE;
@@ -234,6 +234,36 @@ public actor LibraryStore {
                 CREATE TABLE coaching_notes(recording_id TEXT PRIMARY KEY REFERENCES recordings(id), json BLOB NOT NULL);
                 CREATE TABLE coaching_videos(job_id TEXT PRIMARY KEY REFERENCES jobs(id), review_id TEXT NOT NULL REFERENCES jobs(id), json BLOB NOT NULL);
                 PRAGMA user_version=23;
+                COMMIT;
+                """)
+            }
+            if version < 24 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE clip_reviews(job_id TEXT NOT NULL REFERENCES reels(job_id), segment_index INTEGER NOT NULL,
+                    json BLOB NOT NULL, PRIMARY KEY(job_id, segment_index));
+                PRAGMA user_version=24;
+                COMMIT;
+                """)
+            }
+            if version < 25 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE voice_settings(id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);
+                CREATE TABLE voices(id TEXT PRIMARY KEY, json BLOB NOT NULL);
+                CREATE TABLE voice_scans(recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL);
+                CREATE TABLE voice_sightings(voice_id TEXT NOT NULL REFERENCES voices(id) ON DELETE CASCADE,
+                    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE, json BLOB NOT NULL,
+                    PRIMARY KEY(voice_id, recording_id));
+                PRAGMA user_version=25;
+                COMMIT;
+                """)
+            }
+            if version < 26 {
+                try Self.execute(handle, """
+                BEGIN IMMEDIATE;
+                CREATE TABLE voice_people(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, json BLOB NOT NULL);
+                PRAGMA user_version=26;
                 COMMIT;
                 """)
             }
@@ -537,6 +567,9 @@ public actor LibraryStore {
                try activeReel(for: ready.id) == nil {
                 _ = try insertReel(for: ready.id, range: nil, analysisSourceID: nil, selection: highlightSelection())
             }
+            if ready.metadata?.audioTracks ?? 0 > 0, try voiceSettings().enabled {
+                try insertJob(PersistentJob(recordingID: ready.id, priority: -2, type: .voiceScan))
+            }
         }
     }
 
@@ -544,6 +577,251 @@ public actor LibraryStore {
         try query("SELECT json FROM highlight_selection WHERE id=1").first.map {
             try decoder.decode(HighlightSelection.self, from: $0)
         } ?? HighlightSelection()
+    }
+
+    public func voiceSettings() throws -> VoiceSettings {
+        try query("SELECT json FROM voice_settings WHERE id=1").first.map {
+            try decoder.decode(VoiceSettings.self, from: $0)
+        } ?? VoiceSettings()
+    }
+
+    /// Turning voices off stops new scans. Saved voices stay until they are deleted.
+    public func updateVoiceSettings(_ settings: VoiceSettings) throws {
+        try transaction {
+            try write("INSERT OR REPLACE INTO voice_settings(id,json) VALUES(1,?)", [try json(settings)])
+            if !settings.enabled {
+                try cancelQueuedVoiceScans()
+                try write("DELETE FROM voice_people", [])
+            }
+        }
+    }
+
+    /// The scope says who sent the list, so one from an earlier pairing is never shown.
+    public func voicePeople(scope: String) throws -> VoicePeople? {
+        try query("SELECT json FROM voice_people WHERE id=1 AND scope=?", [scope]).first.map {
+            try decoder.decode(VoicePeople.self, from: $0)
+        }
+    }
+
+    public func saveVoicePeople(_ people: VoicePeople, scope: String) throws {
+        try write("INSERT OR REPLACE INTO voice_people VALUES(1,?,?)", [scope, try json(people)])
+    }
+
+    public func deleteVoicePeople() throws { try write("DELETE FROM voice_people", []) }
+
+    private func cancelQueuedVoiceScans() throws {
+        for var job in try jobs() where job.type == .voiceScan && job.state == .queued {
+            job.state = .cancelled
+            job.completedAt = Date()
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+    }
+
+    private func voiceProfiles() throws -> [VoiceProfile] {
+        try query("SELECT json FROM voices").map { try decoder.decode(VoiceProfile.self, from: $0) }.sorted { $0.number < $1.number }
+    }
+
+    private struct VoiceSighting: Codable { let voiceID: UUID; let recordingID: UUID; let voice: DetectedVoice }
+
+    /// The voices changed by the last answer, as they were before it. Only kept in memory.
+    private var voiceUndo: [VoiceProfile]?
+
+    private func voiceSightings() throws -> [VoiceSighting] {
+        try query("SELECT json FROM voice_sightings").map { try decoder.decode(VoiceSighting.self, from: $0) }
+    }
+
+    /// Recordings with sound whose current file has not been checked for voices, newest first.
+    private func recordingsWithoutVoiceScan() throws -> [Recording] {
+        let checked = Set(try voiceScans())
+        return try recordings().filter { $0.state == .ready && $0.metadata?.audioTracks ?? 0 > 0 && !checked.contains($0.id) }
+            .sorted { $0.recordedAt > $1.recordedAt }
+    }
+
+    private func voiceScans() throws -> [UUID] {
+        try query("""
+            SELECT voice_scans.recording_id FROM voice_scans JOIN recordings ON recordings.id=voice_scans.recording_id
+            WHERE recordings.fingerprint=voice_scans.fingerprint
+            """).compactMap { UUID(uuidString: String(decoding: $0, as: UTF8.self)) }
+    }
+
+    public func voiceLibrary(problem: String?, modelInstalled: Bool) throws -> VoiceLibrary {
+        let sightings = Dictionary(grouping: try voiceSightings(), by: \.voiceID)
+        let dates = Dictionary(uniqueKeysWithValues: try recordings().map { ($0.id, $0.recordedAt) })
+        let voices = try voiceProfiles().map { profile in
+            let heard = (sightings[profile.id] ?? []).sorted {
+                (dates[$0.recordingID] ?? .distantPast) > (dates[$1.recordingID] ?? .distantPast)
+            }
+            return VoiceSummary(profile: profile, appearances: heard.map {
+                VoiceAppearance(recordingID: $0.recordingID, seconds: $0.voice.seconds)
+            }, samples: VoiceSample.pick(from: heard.map { ($0.recordingID, $0.voice.segments) }).count)
+        }
+        return try VoiceLibrary(enabled: voiceSettings().enabled, detail: problem, modelInstalled: modelInstalled, voices: voices,
+                                checkedRecordings: voiceScans(), uncheckedRecordings: recordingsWithoutVoiceScan().count,
+                                canUndo: voiceUndo != nil)
+    }
+
+    public func voiceSamples(_ id: UUID) throws -> [VoiceSample] {
+        let dates = Dictionary(uniqueKeysWithValues: try recordings().map { ($0.id, $0.recordedAt) })
+        return VoiceSample.pick(from: try voiceSightings().filter { $0.voiceID == id }.sorted {
+            (dates[$0.recordingID] ?? .distantPast) > (dates[$1.recordingID] ?? .distantPast)
+        }.map { ($0.recordingID, $0.voice.segments) })
+    }
+
+    public func enqueueVoiceScan(recordingID: UUID, expectedVoices: Int? = nil) throws -> PersistentJob {
+        guard try voiceSettings().enabled else { throw PlatformError.invalid("Turn on voice recognition first.") }
+        guard let recording = try recording(recordingID), recording.state == .ready, recording.metadata?.audioTracks ?? 0 > 0 else {
+            throw PlatformError.invalid("Choose an imported recording with sound.")
+        }
+        guard expectedVoices.map(VoiceMatching.expectedVoices.contains) != false else {
+            throw PlatformError.invalid("Choose between 1 and 12 voices.")
+        }
+        if let active = try jobs().first(where: {
+            $0.type == .voiceScan && $0.recordingID == recordingID && [.queued, .running].contains($0.state)
+        }) {
+            guard active.expectedVoices == expectedVoices else {
+                throw PlatformError.invalid("This recording is already being checked for voices.")
+            }
+            return active
+        }
+        var job = PersistentJob(recordingID: recordingID, priority: -2, type: .voiceScan)
+        job.expectedVoices = expectedVoices
+        try insertJob(job)
+        changeContinuation.yield(())
+        return job
+    }
+
+    /// Queues the newest unchecked recordings, a limited number at a time so other work is not buried.
+    public func enqueueMissingVoiceScans(limit: Int = 50) throws -> Int {
+        guard try voiceSettings().enabled else { throw PlatformError.invalid("Turn on voice recognition first.") }
+        let active = Set(try jobs().filter { $0.type == .voiceScan && [.queued, .running].contains($0.state) }.compactMap(\.recordingID))
+        let waiting = try recordingsWithoutVoiceScan().filter { !active.contains($0.id) }.prefix(limit)
+        for recording in waiting { _ = try enqueueVoiceScan(recordingID: recording.id) }
+        return waiting.count
+    }
+
+    /// Matches and saves in one step, so a voice deleted or renamed during the scan is never brought back.
+    public func completeVoiceScan(_ jobID: UUID, fingerprint: String, heard: [DetectedVoice]) throws {
+        try Task.checkCancellation()
+        guard try voiceSettings().enabled else { throw CancellationError() }
+        guard var job = try job(jobID), job.type == .voiceScan, job.state == .running, let recordingID = job.recordingID,
+              try recording(recordingID)?.fingerprint == fingerprint else {
+            throw PlatformError.invalid("The voice scan is no longer running.")
+        }
+        let known = Dictionary(grouping: try voiceSightings(), by: \.voiceID).mapValues { $0.map(\.voice.print) }
+        var number = try voiceProfiles().last?.number ?? 0
+        job.state = .completed
+        job.progress = 1
+        job.completedAt = Date()
+        try transaction {
+            try write("DELETE FROM voice_sightings WHERE recording_id=?", [recordingID.uuidString])
+            for match in VoiceMatching.match(heard, to: known) {
+                let voiceID: UUID
+                if let profile = match.profile { voiceID = profile }
+                else {
+                    number += 1
+                    let profile = VoiceProfile(number: number)
+                    voiceID = profile.id
+                    try write("INSERT INTO voices VALUES(?,?)", [voiceID.uuidString, try json(profile)])
+                }
+                try saveVoiceSighting(VoiceSighting(voiceID: voiceID, recordingID: recordingID, voice: match.voice))
+            }
+            try write("INSERT OR REPLACE INTO voice_scans VALUES(?,?)", [recordingID.uuidString, fingerprint])
+            try write("DELETE FROM voices WHERE json_extract(json,'$.name') IS NULL AND id NOT IN (SELECT voice_id FROM voice_sightings)", [])
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), job.id.uuidString])
+        }
+        voiceUndo = nil
+    }
+
+    private func saveVoiceSighting(_ sighting: VoiceSighting) throws {
+        try write("INSERT INTO voice_sightings VALUES(?,?,?)",
+                  [sighting.voiceID.uuidString, sighting.recordingID.uuidString, try json(sighting)])
+    }
+
+    private func voiceProfile(_ id: UUID) throws -> VoiceProfile {
+        guard let profile = try voiceProfiles().first(where: { $0.id == id }) else { throw PlatformError.missing("Voice not found.") }
+        return profile
+    }
+
+    /// Saves who some voices are. Voices stay separate and only share a person, so any answer can be changed later.
+    public func answerVoices(_ ids: Set<UUID>, _ answer: VoiceAnswer) throws {
+        let profiles = try voiceProfiles()
+        guard !ids.isEmpty, ids.isSubset(of: profiles.map(\.id)) else { throw PlatformError.missing("Voice not found.") }
+        let others = profiles.filter { !ids.contains($0.id) && $0.ignored != true }
+        func same(_ profile: VoiceProfile, _ name: String) -> Bool { profile.name?.caseInsensitiveCompare(name) == .orderedSame }
+        var name: String?
+        var member: DiscordPlayerMember?
+        var changed = ids
+        switch answer {
+        case .name(let input):
+            guard let typed = try VoiceProfile.validatedName(input) else { throw PlatformError.invalid("Type a name first.") }
+            let person = others.first { same($0, typed) }
+            name = person?.name ?? typed
+            member = person?.discord ?? profiles.first { ids.contains($0.id) && same($0, typed) }?.discord
+        case .discord(let tagged):
+            guard let display = try VoiceProfile.validatedName(tagged.displayName) else { throw PlatformError.invalid("Type a name first.") }
+            name = display
+            member = tagged
+            // The same member under an older name, or the same name typed by hand, is the same person.
+            changed.formUnion(others.filter { $0.discord?.id == tagged.id || $0.discord == nil && same($0, display) }.map(\.id))
+        case .sameAs(let id):
+            guard let person = profiles.first(where: { $0.id == id }), person.name != nil, person.ignored != true else {
+                throw PlatformError.missing("That person is no longer on the list.")
+            }
+            name = person.name
+            member = person.discord
+        case .gameAnnouncer, .unknown: break
+        }
+        let before = profiles.filter { changed.contains($0.id) }
+        try transaction {
+            for var profile in before {
+                profile.name = name
+                profile.discord = member
+                profile.ignored = answer == .gameAnnouncer ? true : nil
+                try saveVoiceProfile(profile)
+            }
+        }
+        voiceUndo = before
+        changeContinuation.yield(())
+    }
+
+    private func saveVoiceProfile(_ profile: VoiceProfile) throws {
+        try write("UPDATE voices SET json=? WHERE id=?", [try json(profile), profile.id.uuidString])
+    }
+
+    /// Takes back the last answer. A new scan or a deletion ends that chance.
+    public func undoVoiceAnswer() throws {
+        guard let before = voiceUndo else { throw PlatformError.invalid("There is nothing to undo any more.") }
+        try transaction { for profile in before { try saveVoiceProfile(profile) } }
+        voiceUndo = nil
+        changeContinuation.yield(())
+    }
+
+    /// When each voice talks in one recording, for the names next to a clip.
+    public func recordingVoices(_ recordingID: UUID) throws -> [RecordingVoice] {
+        try voiceSightings().filter { $0.recordingID == recordingID }.map { RecordingVoice(voiceID: $0.voiceID, segments: $0.voice.segments) }
+    }
+
+    public func deleteVoice(_ id: UUID) throws {
+        _ = try voiceProfile(id)
+        try erasingVoices { try write("DELETE FROM voices WHERE id=?", [id.uuidString]) }
+    }
+
+    /// Forgets every voice and which recordings were checked, so a later scan starts again from nothing.
+    public func deleteAllVoices() throws {
+        try erasingVoices {
+            try cancelQueuedVoiceScans()
+            try write("DELETE FROM voices", [])
+            try write("DELETE FROM voice_scans", [])
+        }
+    }
+
+    /// Voiceprints identify people, so deleted ones are overwritten in the database file and its log.
+    private func erasingVoices(_ body: () throws -> Void) throws {
+        voiceUndo = nil
+        try Self.execute(db, "PRAGMA secure_delete=ON")
+        defer { try? Self.execute(db, "PRAGMA secure_delete=OFF") }
+        try transaction(body)
+        try Self.execute(db, "PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     public func finalsContextSettings() throws -> FinalsContextSettings {
@@ -630,8 +908,11 @@ public actor LibraryStore {
            analysisSourceID == nil || analysisSourceID == previous.id || analysisSourceID == previous.analysisSourceID,
            let report = try reel(previous.id), report.sourceFingerprint == recording.fingerprint,
            report.editorVersion == ReelReport.currentEditorVersion,
+           !selection.detectsVoiceReactions || recording.metadata?.audioTracks == 0 || report.voiceReactions != nil,
+           !selection.usesDialogue || report.voiceReactions?.contains(where: { $0.kind == .laughter }) != true || report.dialogueContexts != nil,
            !automaticFinals || report.finalsContext == .matched,
-           !report.needsCashoutContextReview, !report.needsCashoutSequenceReview {
+           !report.needsCashoutContextReview, !report.needsCashoutSequenceReview,
+           !report.needsLaughterReview(for: selection), !report.needsFrustrationReview(for: selection) {
             return previous
         }
         let queued = try insertReel(for: recordingID, range: checkedRange, analysisSourceID: savedScan, selection: selection)
@@ -732,6 +1013,54 @@ public actor LibraryStore {
         }
     }
 
+    private func clipReviews() throws -> [ClipReview] {
+        try query("SELECT json FROM clip_reviews").map { try decoder.decode(ClipReview.self, from: $0) }
+    }
+
+    public func clipPreferences() throws -> ClipPreferences {
+        ClipPreferences(reviews: try clipReviews())
+    }
+
+    public func clipReviewQueue() throws -> [ClipReviewItem] {
+        let reviews = Dictionary(grouping: try clipReviews(), by: \.jobID)
+        var seen = Set<UUID>()
+        var result: [ClipReviewItem] = []
+        for job in try jobs() where job.type == .highlightReel && job.state == .completed &&
+            job.reelRemovedAt == nil && job.reelOutcome == .exported {
+            guard let recordingID = job.recordingID else { continue }
+            let latest = seen.insert(recordingID).inserted
+            guard latest || reviews[job.id] != nil, let report = try reel(job.id), report.artifact != nil else { continue }
+            var offset = 0.0
+            for index in report.segments.indices {
+                let review = reviews[job.id]?.first { $0.index == index }
+                let item = ClipReviewItem(report: report, index: index, offset: offset, review: review)
+                offset = item.playback.end
+                if latest || review != nil { result.append(item) }
+            }
+        }
+        return result
+    }
+
+    public func saveClipReview(jobID: UUID, index: Int, rating: Int, comment: String) throws -> ClipReview {
+        let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...5).contains(rating), text.utf8.count <= 4000 else {
+            throw PlatformError.invalid("Choose a rating from 1 to 5 and keep comments under 4,000 bytes.")
+        }
+        guard let job = try job(jobID), job.state == .completed, job.type == .highlightReel, job.reelRemovedAt == nil,
+              let report = try reel(jobID), report.artifact != nil, report.segments.indices.contains(index) else {
+            throw PlatformError.missing("This highlight play is unavailable.")
+        }
+        let item = ClipReviewItem(report: report, index: index, offset: 0, review: nil)
+        let review = ClipReview(jobID: jobID, index: index, rating: rating, comment: text,
+            patterns: item.patterns, recordingID: report.recordingID, source: item.source)
+        try write("""
+            INSERT INTO clip_reviews(job_id, segment_index, json) VALUES (?,?,?)
+            ON CONFLICT(job_id, segment_index) DO UPDATE SET json=excluded.json
+            """, [jobID.uuidString, String(index), try json(review)])
+        changeContinuation.yield(())
+        return review
+    }
+
     public func reel(_ jobID: UUID) throws -> ReelReport? {
         try query("SELECT json FROM reels WHERE job_id=?", [jobID.uuidString]).first.map {
             try decoder.decode(ReelReport.self, from: $0)
@@ -752,7 +1081,7 @@ public actor LibraryStore {
 
     public func recordingTimeline(_ id: UUID) throws -> RecordingTimeline? {
         guard let recording = try recording(id), let report = try latestRecordingAnalysis(recording) else { return nil }
-        return RecordingTimeline(range: report.range, cues: report.cues)
+        return RecordingTimeline(range: report.range, cues: report.cues, reactions: report.voiceReactions ?? [])
     }
 
     public func recordingMatchCues(_ recording: Recording) throws -> [HUDCue] {

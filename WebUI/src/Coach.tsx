@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, BrainCircuit, Check, ChevronRight, CircleAlert, Film, Flag, LoaderCircle, Target, Sparkles, Send } from 'lucide-react';
+import { ArrowDownToLine, Check, ChevronRight, CircleAlert, Cpu, Film, Flag, LoaderCircle, Target, Sparkles, Send } from 'lucide-react';
+import { CoachIcon } from './CoachIcon';
 import { recordingTitle, request, thumbURL } from './api';
 import type { Job, Recording, DetectedLoadout } from './api';
 import { VideoPlayer } from './VideoPlayer';
@@ -10,7 +11,7 @@ type Review = {jobID:string; recordingID:string; analysisID:string; player:strin
 type ExternalReview = {jobID:string; reviewIDs:string[]; model?:string; createdAt:string; inputTokens:number; outputTokens:number; cachedInputTokens?:number; response:string; sampleAssessment?:{observation:string;recommendation:string;uncertainty:string}; previewAvailable?:boolean};
 type MatchNote = {recordingID:string; text:string; updatedAt:string};
 type CoachingVideo = {jobID:string; reviewID:string; recordingID:string; title:string; voice:string; model:string; artifact:{duration:number; width:number; height:number}; chapterStarts:number[]; chapters:{title:string; sourceRange:{start:number;end:number}; narration:string}[]};
-type Status = {available:boolean; reason?:string; analyzedRecordings:string[]; reviews:Review[]; externalReviews:ExternalReview[]; externalAvailable?:boolean; videos?:CoachingVideo[]; notes?:MatchNote[]};
+export type CoachingStatus = {available:boolean; reason?:string; analyzedRecordings:string[]; reviews:Review[]; externalReviews:ExternalReview[]; externalAvailable?:boolean; videos?:CoachingVideo[]; notes?:MatchNote[]};
 type Estimate = {quoteID:string; expiresAt:string; model?:string; reviewIDs:string[]; estimatedInputTokens:number; estimatedOutputTokens:number; cliAvailable:boolean; usagePercent?:number; visualFrameCount?:number; sampleRange?:{start:number;end:number}; recordingID?:string; notesIncluded?:number; renderVideo?:boolean};
 const chapterLabels: Record<Chapter['kind'], string> = {death:'Death review',positive:'Combat review',objective:'Objective review',overview:'Game sense'};
 function clock(seconds:number) { return `${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`; }
@@ -27,7 +28,7 @@ function download(review:Review) {
 }
 
 export function Coach({recordings,jobs,canManage,refresh,linkedReviewID}: {recordings:Recording[]; jobs:Job[]; canManage:boolean; refresh:()=>Promise<void>; linkedReviewID?:string}) {
-  const [status,setStatus]=useState<Status>();
+  const [status,setStatus]=useState<CoachingStatus>();
   const [selected,setSelected]=useState<string[]>([]);
   const [reviewID,setReviewID]=useState(linkedReviewID??'');
   const [range,setRange]=useState({from:'',to:''});
@@ -52,7 +53,7 @@ export function Coach({recordings,jobs,canManage,refresh,linkedReviewID}: {recor
   useEffect(()=>{
     if(!canManage)return;
     const abort=new AbortController();
-    request<Status>('coach','GET',undefined,abort.signal).then(setStatus).catch(e=>{if(!abort.signal.aborted)setError(String(e));});
+    request<CoachingStatus>('coach','GET',undefined,abort.signal).then(setStatus).catch(e=>{if(!abort.signal.aborted)setError(String(e));});
     return()=>abort.abort();
   },[canManage,completedKey,recordings.length,jobs.filter(j=>j.type==='highlightReel'&&j.state==='completed').length]);
   const available = recordings.filter(r=>status?.analyzedRecordings.includes(r.id)&&(!range.from||day(r.recordedAt)>=range.from)&&(!range.to||day(r.recordedAt)<=range.to));
@@ -131,14 +132,14 @@ export function Coach({recordings,jobs,canManage,refresh,linkedReviewID}: {recor
   }
   if(!canManage)return <p className="media-error">Use a full-access Highlighter session to view and create coaching reviews.</p>;
   return <div className="coach-page">
-    <header className="coach-hero"><div><div className="coach-eyebrow"><BrainCircuit size={19}/> Highlighter coaching</div><h2>Review room</h2><p>Review decisions, watch narrated breakdowns and track your practice priorities across matches.</p></div><span className={`coach-status ${status?.available||status?.externalAvailable?'ready':''}`}>{status?.available||status?.externalAvailable?<Check size={15}/>:<CircleAlert size={15}/>} {status?.available&&status?.externalAvailable?'Apple & Codex ready':status?.available?'Apple ready':status?.externalAvailable?'Codex ready':status?'Models unavailable':'Checking models'}</span></header>
+    <header className="coach-hero"><div><div className="coach-eyebrow"><CoachIcon size={19}/> Highlighter coaching</div><h2>Review room</h2><p>Review decisions, watch narrated breakdowns and track your practice priorities across matches.</p></div><span className={`coach-status ${status?.available||status?.externalAvailable?'ready':''}`}>{status?.available||status?.externalAvailable?<Check size={15}/>:<CircleAlert size={15}/>} {status?.available&&status?.externalAvailable?'Apple & Codex ready':status?.available?'Apple ready':status?.externalAvailable?'Codex ready':status?'Models unavailable':'Checking models'}</span></header>
     {error&&<p className="media-error" role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
     <div className="coach-layout">
       <aside className="coach-sidebar">
         <section className="coach-panel"><div className="coach-heading"><h3>New review</h3><span>{available.length} available</span></div>
           <div className="coach-choice-label">Analysis engine</div>
-          <div className="coach-choices" role="group" aria-label="Analysis engine"><button type="button" className={engine==='apple'?'selected':''} aria-pressed={engine==='apple'} onClick={()=>chooseEngine('apple')}><BrainCircuit size={17}/><span>Apple<small>Local visual review</small></span></button><button type="button" className={engine==='codex'?'selected':''} aria-pressed={engine==='codex'} onClick={()=>chooseEngine('codex')}><Sparkles size={17}/><span>Codex<small>Approved text review</small></span></button></div>
+          <div className="coach-choices" role="group" aria-label="Analysis engine"><button type="button" className={engine==='apple'?'selected':''} aria-pressed={engine==='apple'} onClick={()=>chooseEngine('apple')}><Cpu size={17}/><span>Apple<small>Local visual review</small></span></button><button type="button" className={engine==='codex'?'selected':''} aria-pressed={engine==='codex'} onClick={()=>chooseEngine('codex')}><Sparkles size={17}/><span>Codex<small>Approved text review</small></span></button></div>
           {engine==='apple'&&status?.reason&&<small className="coach-muted">{status.reason}</small>}
           {engine==='codex'&&<label className="coach-model">Model (optional)<input value={model} maxLength={80} disabled={busy||estimateBusy} placeholder="Use Codex default" onChange={e=>setModel(e.target.value)}/></label>}
           <div className="coach-choice-label">Output</div>
@@ -147,7 +148,7 @@ export function Coach({recordings,jobs,canManage,refresh,linkedReviewID}: {recor
           <div className="coach-actions">{engine==='apple'?<button className="text-button" type="button" onClick={()=>setSelected(available.slice(0,20).map(r=>r.id))}>Select all ({Math.min(20,available.length)})</button>:<small className="coach-muted">Choose one recording</small>}<button className="text-button" type="button" onClick={()=>setSelected([])}>Clear</button></div>
           <div className="coach-recordings">{available.map(r=><label key={r.id} className="coach-recording"><input type={engine==='codex'?'radio':'checkbox'} name={engine==='codex'?'codex-recording':undefined} checked={selected.includes(r.id)} disabled={busy||estimateBusy||(!selected.includes(r.id)&&selected.length>=20)} onChange={e=>setSelected(old=>e.target.checked?(engine==='codex'?[r.id]:[...old,r.id]):old.filter(id=>id!==r.id))}/><img src={thumbURL(r.id)} alt="" loading="lazy"/><span><strong>{recordingTitle(r)}</strong><small>{new Date(r.recordedAt).toLocaleDateString()} · {latestReviewByRecording.has(r.id)?'Reviewed':r.metadata?clock(r.metadata.duration):'Ready'}</small></span></label>)}</div>
           {status&&!available.length&&<p>No recordings with completed full HUD scans in this range.</p>}
-          <button className="primary-button coach-full" disabled={!validSelection.length||busy||estimateBusy||!!estimate||(engine==='apple'?!status?.available:!status?.externalAvailable)} onClick={()=>void run()}>{engine==='codex'?<Sparkles size={17}/>:produceVideo?<Film size={17}/>:<BrainCircuit size={17}/>} {engine==='codex'?'Estimate Codex usage':produceVideo?'Review & build video':'Start review'}</button>
+          <button className="primary-button coach-full" disabled={!validSelection.length||busy||estimateBusy||!!estimate||(engine==='apple'?!status?.available:!status?.externalAvailable)} onClick={()=>void run()}>{engine==='codex'?<Sparkles size={17}/>:produceVideo?<Film size={17}/>:<CoachIcon size={17}/>} {engine==='codex'?'Estimate Codex usage':produceVideo?'Review & build video':'Start review'}</button>
           <small className="coach-muted">{engine==='codex'?'Codex uses approved first-person HUD text and saved coaching context.':'Apple reviews verified first-person gameplay locally from HUD cues and stills.'} {produceVideo&&'A local narrated MP4 is produced after the review. The Kokoro voice pack may download once.'}</small>
           {estimate&&<div ref={quoteRef} className="coach-quote"><strong>Approx. {estimate.estimatedInputTokens.toLocaleString()} input + {estimate.estimatedOutputTokens.toLocaleString()} output tokens</strong><p>{estimate.model||'Codex default model'} · {estimate.renderVideo?'Review + video':'Review'}</p><p>{estimate.visualFrameCount?`Approval sends ${estimate.visualFrameCount} disclosed stills and HUD evidence.`:estimate.recordingID?`Approval sends saved HUD text${estimate.notesIncluded?` and ${estimate.notesIncluded} saved match notes`:''}, plus applicable review priorities.`:'Approval sends selected saved review text.'} Source video and audio remain local.</p><small>Actual token usage may differ. Subscription percentage is unavailable.</small>{!estimate.cliAvailable&&<p>Codex CLI is unavailable on this Mac.</p>}<div className="coach-actions"><button className="primary-button" disabled={estimateBusy||!estimate.cliAvailable||new Date(estimate.expiresAt)<new Date()} onClick={()=>void respondToQuote(true)}>Approve & start</button><button className="secondary-button" disabled={estimateBusy} onClick={()=>void respondToQuote(false)}>Decline</button></div></div>}
           <details className="coach-clip-select"><summary>Compare a short clip</summary><p>Select one recording and a 2–20 second range. Highlighter saves three identical stills for comparison.</p><div className="coach-dates"><label>Start (seconds)<input type="number" min={0} step={0.1} value={clipStart} onChange={e=>setClipStart(e.target.value)}/></label><label>End (seconds)<input type="number" min={0} step={0.1} value={clipEnd} onChange={e=>setClipEnd(e.target.value)}/></label></div><button className="secondary-button coach-full" disabled={validSelection.length!==1||busy||!status?.available} onClick={()=>void reviewClip()}>Review clip locally</button></details>

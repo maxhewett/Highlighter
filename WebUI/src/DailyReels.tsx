@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CalendarClock, CalendarDays, ChevronRight, Clapperboard, Download, Film, MessageSquareText, Play, Plus, RotateCcw, Settings2 } from 'lucide-react';
-import { ReelProcessing } from './ReelProcessing';
+import { ArrowLeft, CalendarClock, CalendarDays, ChevronRight, Clapperboard, Download, Film, MessageSquareText, Play, Plus, RotateCcw, Settings2, VolumeX } from 'lucide-react';
+import { Teaser } from './Teaser';
+import { ReelLink, reelLink } from './ReelLink';
+import { TabPill } from './TabPill';
 import { VideoPlayer } from './VideoPlayer';
+import { Talking } from './Talking';
 import { PlaybackDetails } from './PlaybackDetails';
 import { playbackTimeline, playbackTitle } from './playback-events';
 import { DiscordReelButton } from './Publishing';
@@ -18,13 +21,12 @@ const stateNames: Record<Job['state'], string> = {
 };
 const reelsHome = '#daily-reels';
 const newReel = '#daily-reels?view=new';
-const reelLink = (id: string) => `${reelsHome}?reel=${encodeURIComponent(id)}`;
 
-type ReelPeriod = 'session' | 'week' | 'month' | 'season' | 'custom';
+type ReelPeriod = 'session' | 'week' | 'month' | 'season' | 'custom' | 'best';
 type ReelDraft = Omit<DailyMontageRequest, 'title' | 'players'> & {title: string; players: string; period: ReelPeriod};
-type ReelWindow = Pick<DailyMontageRequest, 'day' | 'throughDay' | 'fromTime' | 'throughTime'>;
+type ReelWindow = Pick<DailyMontageRequest, 'day' | 'throughDay' | 'fromTime' | 'throughTime' | 'bestOf'>;
 const cadenceFor: Partial<Record<ReelPeriod, ReelCadence>> = {session: 'daily', week: 'weekly', month: 'monthly', season: 'rankedSeason'};
-const periodTabs = [['session', 'Session'], ['week', 'Weekly'], ['month', 'Monthly'], ['season', 'Ranked season'], ['custom', 'Custom']] as const;
+const periodTabs = [['best', 'Best of'], ['session', 'Session'], ['week', 'Weekly'], ['month', 'Monthly'], ['season', 'Ranked season'], ['custom', 'Custom']] as const;
 
 function clockFor(timeZone: string) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -67,7 +69,8 @@ function isWeek(source: ReelWindow) {
 
 const sessionDate = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
 
-function sessionLabel(source: ReelWindow) {
+export function sessionLabel(source: ReelWindow) {
+  if (source.bestOf) return source.bestOf.days ? `Last ${source.bestOf.days} days` : 'All time';
   if (!source.day) return 'Choose dates';
   const start = dateValue(source.day);
   const end = dateValue(source.throughDay || source.day);
@@ -81,6 +84,7 @@ function sessionLabel(source: ReelWindow) {
 }
 
 function reelKind(source: ReelWindow & {cadence?: ReelCadence}) {
+  if (source.bestOf) return 'Best plays';
   if (source.cadence === 'rankedSeason') return 'Ranked Season Highlights';
   if (source.cadence === 'monthly') return 'Monthly Highlights';
   return isWeek(source) ? 'Weekly Highlights' : source.throughDay && source.throughDay !== source.day ? 'Highlights' : 'Daily Highlights';
@@ -90,7 +94,7 @@ function defaultTitle(source: ReelWindow & {cadence?: ReelCadence}) {
   return `${reelKind(source)} · ${sessionLabel(source)}`;
 }
 
-function reelTitle(job: Job) {
+export function reelTitle(job: Job) {
   const settings = job.montageRequest;
   if (!settings) return 'Highlight reel';
   const rawDates = settings.fromTime && settings.throughTime
@@ -112,81 +116,59 @@ function reelPoster(id: string) {
   return `/api/v1/montages/${encodeURIComponent(id)}/poster`;
 }
 
-function ReelCard({job, clearError}: {job: Job; clearError: () => void}) {
+function ReelCard({job, preview, togglePreview, clearError}: {
+  job: Job; preview: boolean; togglePreview: () => void; clearError: () => void;
+}) {
   const [missingCover, setMissingCover] = useState(false);
-  return <a className="reel-card" href={reelLink(job.id)} onClick={clearError}>
-    <div className="reel-card-cover">
-      {job.state === 'completed' && !missingCover && <img src={reelPoster(job.id)} alt="" loading="lazy"
-        onError={() => setMissingCover(true)}/>}
-      <span className="reel-card-play">{job.state === 'completed' ? <Play size={18} fill="currentColor"/> : <Film size={18}/>}</span>
-      {job.state !== 'completed' && <span className={`reels-state ${job.state}`}>{stateNames[job.state]}</span>}
-    </div>
-    <div className="reel-card-info">
-      <div><strong>{reelTitle(job)}</strong><small>{job.montageRequest
-        ? sessionLabel(job.montageRequest) : new Date(job.createdAt).toLocaleDateString()}</small></div>
-      <ChevronRight size={17} aria-hidden="true"/>
-    </div>
-  </a>;
+  return <article className="reel-card" data-preview={preview}>
+    <ReelLink id={job.id} onClick={clearError}>
+      <div className="reel-card-cover">
+        {job.state === 'completed' && !missingCover && <img src={reelPoster(job.id)} alt="" loading="lazy"
+          onError={() => setMissingCover(true)}/>}
+        <span className="reel-card-play">{job.state === 'completed' ? <Play size={18} fill="currentColor"/> : <Film size={18}/>}</span>
+        {job.state !== 'completed' && <span className={`reels-state ${job.state}`}>{stateNames[job.state]}</span>}
+      </div>
+      <div className="reel-card-info">
+        <div><strong>{reelTitle(job)}</strong><small>{job.montageRequest
+          ? sessionLabel(job.montageRequest) : new Date(job.createdAt).toLocaleDateString()}</small></div>
+        <ChevronRight size={17} aria-hidden="true"/>
+      </div>
+    </ReelLink>
+    {job.state === 'completed' && (preview ?
+      <Teaser src={montageURL(job.id)} title={reelTitle(job)} stop={togglePreview}/> :
+      <button className="reel-tease" type="button" onClick={togglePreview} aria-label={'Preview ' + reelTitle(job)}>
+        <VolumeX size={16}/>Preview
+      </button>)}
+  </article>;
 }
 
-export function DailyReels({recordings, jobs, linkedReelID, creating, canManage, canEdit, refresh, includeChildSources, sourceDate}: {
-  recordings: Recording[]; jobs: Job[]; linkedReelID?: string; creating: boolean; canManage: boolean; canEdit: boolean;
+export function DailyReels({recordings, jobs, creating, watching, canManage, canEdit, refresh, includeChildSources, sourceDate}: {
+  recordings: Recording[]; jobs: Job[]; creating: boolean; watching: boolean; canManage: boolean; canEdit: boolean;
   refresh: () => Promise<void>; includeChildSources: boolean; sourceDate?: string;
 }) {
   const [draft, setDraft] = useState<ReelDraft>();
-  const [submitted, setSubmitted] = useState<Job>();
-  const [report, setReport] = useState<MontageReport>();
-  const [reportError, setReportError] = useState('');
+  const [preview, setPreview] = useState<string>();
+  useEffect(() => { setPreview(undefined); }, [creating, watching]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const byRecording = featuredReels(jobs);
   const available = recordings.filter(item => item.state === 'ready' && byRecording.has(item.id));
-  const savedReels = jobs.filter(job => job.type === 'dailyMontage');
-  const history = submitted && !savedReels.some(item => item.id === submitted.id) ? [submitted, ...savedReels] : savedReels;
-  const selected = linkedReelID ? history.find(item => item.id === linkedReelID) : undefined;
-  const savedSettings = selected?.montageRequest;
+  const history = jobs.filter(job => job.type === 'dailyMontage' && !job.reelRemovedAt);
   const showBuilder = creating && canEdit;
-  const reportID = !showBuilder && selected?.state === 'completed' ? selected.id : undefined;
-  const visibleReport = report?.jobID === reportID ? report : undefined;
   const initial = startingDraft(available);
   const linkedDate = sourceDate ? new Date(sourceDate) : undefined;
   const prefilled = sourceDate && /^\d{4}-\d{2}-\d{2}$/.test(sourceDate) && Number.isFinite(dateValue(sourceDate).getTime()) ? sourceDate
     : linkedDate && !isNaN(linkedDate.getTime()) ? localStamp(clockFor(initial.timeZone), linkedDate).day : undefined;
   const currentDraft = draft ?? (prefilled ? {...initial, day: prefilled} : initial);
 
-  useEffect(() => { window.scrollTo({top: 0, behavior: 'instant'}); }, [creating, linkedReelID]);
+  useEffect(() => { window.scrollTo({top: 0, behavior: 'instant'}); }, [creating]);
 
-  useEffect(() => {
-    setReportError('');
-    if (!reportID) return;
-    const abort = new AbortController();
-    request<MontageReport>(`montages/${reportID}`, 'GET', undefined, abort.signal)
-      .then(result => { if (!abort.signal.aborted) setReport(result); })
-      .catch(reason => { if (!abort.signal.aborted) setReportError(String(reason)); });
-    return () => abort.abort();
-  }, [reportID]);
-
-  async function invoke(path: string) {
+  async function build(payload: DailyMontageRequest) {
     setBusy(true);
     setError('');
     try {
-      await request(path, 'POST');
-      await refresh();
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function build(payload?: DailyMontageRequest, past?: string) {
-    setBusy(true);
-    setError('');
-    try {
-      const path = past ? `montages/${encodeURIComponent(past)}/rebuild` : 'montages';
-      const job = await request<Job>(path, 'POST', payload);
-      setSubmitted(job);
-      location.hash = reelLink(job.id);
+      const job = await request<Job>('montages', 'POST', payload);
+      location.replace(reelLink(job.id));
       await refresh();
     } catch (reason) {
       setError(String(reason));
@@ -203,10 +185,9 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
 
   return <div className="reels-studio">
     <div className="reels-toolbar">
-      {showBuilder || linkedReelID
-        ? <a className="text-button reels-back" href={showBuilder && selected ? reelLink(selected.id) : reelsHome}
-            onClick={() => { setError(''); setDraft(undefined); }}><ArrowLeft size={17}/>
-            {showBuilder && selected ? 'Back to reel' : 'All reels'}</a>
+      {showBuilder
+        ? <a className="text-button reels-back" href={reelsHome}
+            onClick={() => { setError(''); setDraft(undefined); }}><ArrowLeft size={17}/>All reels</a>
         : <p>Saved highlights from your sessions and scheduled runs.</p>}
       {!showBuilder && canEdit && <div className="reels-preview-actions">
         {canManage && <a href="#publishing" className="secondary-button"><CalendarClock size={16}/> Schedule</a>}
@@ -214,41 +195,15 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
       </div>}
     </div>
     {error && <div><p className="error" role="alert">{error}</p>
-      {canManage && <CopyLogs area={includeChildSources ? 'instances' : 'processing'} reference={showBuilder ? undefined : selected?.id}
+      {canManage && <CopyLogs area={includeChildSources ? 'instances' : 'processing'}
         message={error}/>}
     </div>}
     {showBuilder ? <ReelBuilder draft={currentDraft} change={value => { setDraft(value); setError(''); }}
       recordings={recordings} available={available} busy={busy} build={build} includeChildSources={includeChildSources}/>
-    : selected ? <section key={selected.id} className="reels-preview reels-arrive" aria-label="Selected reel">
-      <div className="reels-preview-heading">
-        <div><h2>{reelTitle(selected)}</h2>
-          {savedSettings && <p>{sessionLabel(savedSettings)}{savedSettings.dateBasis === 'imported' && ' · Import dates'}</p>}</div>
-        {selected.state !== 'completed' && <span className={`reels-state ${selected.state}`}>{stateNames[selected.state]}</span>}
-      </div>
-      {visibleReport ? <ReelPlayback report={visibleReport} canManage={canManage}
-        rebuild={canEdit && savedSettings && (canManage || !visibleReport.plan.clips.some(clip => clip.comments?.some(comment => !comment.automatic)))
-          ? () => void build(undefined, selected.id) : undefined} busy={busy}
-        onCommentCopy={job => { setSubmitted(job); location.hash = reelLink(job.id); void refresh(); }}/>
-        : <div className="reels-panel">
-          {reportError && <p className="error" role="alert">{reportError}</p>}
-          {selected.state === 'completed' && !reportError && <p role="status">Opening reel…</p>}
-          {selected.state === 'running' && <ReelProcessing job={selected}/>}
-          {selected.state === 'queued' && <p role="status">Waiting for the media worker.</p>}
-          {selected.error && <div><p className="media-error" role="alert">{selected.error}</p>
-            {canManage && <CopyLogs area="processing" reference={selected.id} message={selected.error}/>}</div>}
-          <div className="reels-preview-actions">
-
-            {canEdit && (selected.state === 'queued' || selected.state === 'running') &&
-              <button className="secondary-button" type="button" disabled={busy}
-                onClick={() => void invoke(`jobs/${selected.id}/cancel`)}>Cancel build</button>}
-            {canEdit && (selected.state === 'failed' || selected.state === 'cancelled') &&
-              <button className="primary-button" type="button" disabled={busy}
-                onClick={() => void invoke(`jobs/${selected.id}/retry`)}>{selected.renderReady ? 'Retry save' : 'Retry build'}</button>}
-          </div>
-        </div>}
-    </section> : linkedReelID ? <section className="empty"><h2>Reel unavailable</h2></section>
       : history.length ? <div className="reels-gallery reels-arrive">
-        {history.map(item => <ReelCard key={item.id} job={item} clearError={() => setError('')}/>)}
+        {history.map(item => <ReelCard key={item.id} job={item} preview={!watching && item.id === preview}
+          togglePreview={() => setPreview(current => current === item.id ? undefined : item.id)}
+          clearError={() => setError('')}/>)}
       </div> : <section className="empty">
         <Film size={30}/><h2>No reels yet</h2>
         <p>{available.length || includeChildSources ? 'Choose a date range to make your first reel.' : 'Build some individual highlights to use in your first reel.'}</p>
@@ -257,8 +212,8 @@ export function DailyReels({recordings, jobs, linkedReelID, creating, canManage,
   </div>;
 }
 
-function ReelPlayback({report, canManage, rebuild, busy, onCommentCopy}: {
-  report: MontageReport; canManage: boolean; rebuild?: () => void; busy: boolean; onCommentCopy: (job: Job) => void;
+export function ReelPlayback({report, canManage, rebuild, busy, onCommentCopy, autoPlay}: {
+  report: MontageReport; canManage: boolean; rebuild?: () => void; busy: boolean; onCommentCopy: (job: Job) => void; autoPlay: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const pending = useRef<number | null>(null);
@@ -281,7 +236,7 @@ function ReelPlayback({report, canManage, rebuild, busy, onCommentCopy}: {
   }
 
   return <div className="reels-playback">
-    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)} poster={reelPoster(report.jobID)} videoRef={video}
+    <VideoPlayer label="Highlight reel video" src={montageURL(report.jobID)} poster={reelPoster(report.jobID)} videoRef={video} autoPlay={autoPlay}
       markers={edited.markers} playStarts={edited.starts} onLoadedMetadata={event => {
         if (pending.current === null) return;
         event.currentTarget.currentTime = pending.current;
@@ -293,6 +248,10 @@ function ReelPlayback({report, canManage, rebuild, busy, onCommentCopy}: {
       {rebuild && <button type="button" className="secondary-button" onClick={rebuild} disabled={busy}
         title="Make a new copy with the current editor and saved analyses"><RotateCcw size={15}/> Rebuild reel</button>}
     </div>
+    {canManage && <Talking video={video} check={report.jobID} jump={jump}
+      clips={withActivity.flatMap((clip, index) => clip.contributor ? [] : [{
+        recordingID: clip.recordingID, start: clip.start, end: clip.end, at: edited.starts[index], streak: clip.streak,
+      }])}/>}
     <ReelCast clips={clips} starts={edited.starts} jump={jump}/>
     <PlaybackDetails chapters={withActivity.map((clip, index) => ({
       id: index, time: duration(edited.starts[index]), jump: () => jump(edited.starts[index]),
@@ -527,14 +486,16 @@ function ReelBuilder({draft, change, recordings, available, busy, build, include
   }, []);
 
   const seasonMode = draft.period === 'season';
+  const best = draft.period === 'best' ? draft.bestOf ?? {} : undefined;
+  const today = localStamp(clockFor(draft.timeZone), new Date()).day;
   const season = schedule?.rankedSeason;
   const timeZone = seasonMode ? schedule?.timeZone ?? draft.timeZone : draft.timeZone;
   const formatter = clockFor(timeZone);
   const usesHours = !seasonMode && draft.fromTime !== undefined;
   const dayOf = (recording: Recording) => localStamp(formatter,
     new Date(seasonMode || draft.dateBasis === 'recorded' ? recording.recordedAt : recording.importedAt));
-  const startDay = seasonMode ? season?.startDay ?? '' : draft.day;
-  const endDay = seasonMode ? season?.endDay ?? '' : draft.throughDay || draft.day;
+  const startDay = best ? best.days ? shiftDay(today, 1 - best.days) : '0001-01-01' : seasonMode ? season?.startDay ?? '' : draft.day;
+  const endDay = best ? today : seasonMode ? season?.endDay ?? '' : draft.throughDay || draft.day;
   const startTime = draft.fromTime ?? '';
   const endTime = draft.throughTime ?? '';
   const rangeValid = Boolean(startDay) && endDay >= startDay &&
@@ -551,10 +512,16 @@ function ReelBuilder({draft, change, recordings, available, busy, build, include
   const useChildren = includeChildSources && draft.includeChildren !== false;
   const canBuild = rangeValid && (included.length > 0 || useChildren);
   const usefulDays = [...new Set(available.map(item => dayOf(item).day))].sort().reverse().slice(0, 4);
-  const scope = {...draft, day: startDay, throughDay: endDay === startDay ? undefined : endDay, timeZone,
+  const scope = {...draft, bestOf: best, day: best ? today : startDay, throughDay: best || endDay === startDay ? undefined : endDay, timeZone,
     cadence: cadenceFor[draft.period]};
-  const fallbackTitle = seasonMode && season ? `${season.name} · Ranked Highlights` : defaultTitle(scope);
-  const today = localStamp(formatter, new Date()).day;
+  const subject = [draft.players.trim(), best?.build, best?.weapon].filter(Boolean).join(' · ');
+  const fallbackTitle = best && subject ? `Best of ${subject}`.slice(0, 72) :
+    seasonMode && season ? `${season.name} · Ranked Highlights` : defaultTitle(scope);
+  const sightings = available.flatMap(item => item.loadoutSightings ?? []);
+  const players = [...new Set([...available.map(item => item.player), ...sightings.map(item => item.player),
+    ...(schedule?.players ?? [])].filter(Boolean))].sort();
+  const weapons = [...new Set(sightings.filter(item => !best?.build || item.loadout.build === best.build)
+    .map(item => item.loadout.weapon).filter(Boolean))].sort();
 
   function update(changes: Partial<ReelDraft>) { change({...draft, ...changes}); }
 
@@ -565,14 +532,16 @@ function ReelBuilder({draft, change, recordings, available, busy, build, include
     const roster = players.split(',').map(player => player.trim()).filter(Boolean);
     void build({...settings, title: title.trim() || fallbackTitle, players: roster.length ? roster : undefined,
       dateBasis: seasonMode ? 'recorded' : settings.dateBasis,
-      maxSeconds: period === 'week' ? 150 : period === 'month' || period === 'season' ? 180 : 90,
+      maxSeconds: period === 'week' ? 150 : period === 'month' || period === 'season' || period === 'best' ? 180 : 90,
       transition: 'stinger', transitionSeconds: 0.45, cueOverlays: true});
   }
 
   function choosePeriod(period: ReelPeriod) {
     if (period === draft.period) return;
     const day = draft.day || today;
-    if (period === 'week') {
+    if (period === 'best') {
+      update({period, bestOf: {}, dateBasis: 'recorded', fromTime: undefined, throughTime: undefined});
+    } else if (period === 'week') {
       const previous = weekOf(shiftDay(weekOf(today).day, -7));
       update({...previous, period, fromTime: undefined, throughTime: undefined});
     } else if (period === 'month') {
@@ -587,12 +556,35 @@ function ReelBuilder({draft, change, recordings, available, busy, build, include
   return <form className="reels-builder reels-arrive" onSubmit={event => { event.preventDefault(); submit(); }}>
     <section className="reels-panel reels-create">
       <h2>New reel</h2>
-      <div className="reels-period" aria-label="Reel period">
+      <div className="reels-period" role="group" aria-label="Reel period">
+        <TabPill active={draft.period}/>
         {periodTabs.map(([value, label]) =>
           <button key={value} type="button" aria-pressed={draft.period === value} onClick={() => choosePeriod(value)}>{label}</button>)}
       </div>
       <div className="reels-window" key={draft.period}>
-        {draft.period === 'week' ? <>
+        {best ? <>
+          <div className="reels-fields">
+            <label>Period<select value={best.days ?? 0} onChange={event =>
+              update({bestOf: {...best, days: Number(event.target.value) || undefined}})}>
+              <option value="0">All time</option><option value="1">Today</option>
+              <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option><option value="365">Last year</option>
+            </select></label>
+            <label>Player<input list="best-players" value={draft.players} placeholder="Everyone"
+              onChange={event => update({players: event.target.value})}/>
+              <datalist id="best-players">{players.map(player => <option value={player} key={player}/>)}</datalist>
+            </label>
+            <label>Class<select value={best.build ?? ''} onChange={event => update({bestOf: {...best,
+              build: (event.target.value || undefined) as typeof best.build, weapon: undefined}})}>
+              <option value="">Any class</option><option>Light</option><option>Medium</option><option>Heavy</option>
+            </select></label>
+            <label>Weapon<input list="best-weapons" value={best.weapon ?? ''} placeholder="Any weapon" maxLength={80}
+              onChange={event => update({bestOf: {...best, weapon: event.target.value || undefined}})}/>
+              <datalist id="best-weapons">{weapons.map(weapon => <option value={weapon} key={weapon}/>)}</datalist>
+            </label>
+          </div>
+          <p className="reels-help">Highlighter ranks plays using the action and your ratings. Class and weapon filters require a confirmed loadout for that play.</p>
+        </> : draft.period === 'week' ? <>
           <div className="reels-fields">
             <label>Week of<input type="date" required value={draft.day} onChange={event => {
               const day = event.target.value;
@@ -646,7 +638,7 @@ function ReelBuilder({draft, change, recordings, available, busy, build, include
 
     <details className="reels-panel reels-more-options">
       <summary><Settings2 size={17}/> Footage options</summary>
-      {!seasonMode && <div className="reels-fields">
+      {!seasonMode && !best && <div className="reels-fields">
         <label>Use date<select value={draft.dateBasis} onChange={event => {
           update({dateBasis: event.target.value === 'imported' ? 'imported' : 'recorded'});
         }}><option value="recorded">Recorded</option><option value="imported">Imported</option></select></label>
@@ -663,9 +655,9 @@ function ReelBuilder({draft, change, recordings, available, busy, build, include
         onChange={event => update({title: event.target.value})}/></label>
       {includeChildSources && <label className="reels-check"><input type="checkbox" checked={useChildren}
         onChange={event => update({includeChildren: event.target.checked ? undefined : false})}/> Include connected Macs</label>}
-      <label>Filter by player<input value={draft.players} placeholder="Separate handles with commas"
-        onChange={event => update({players: event.target.value})}/></label>
-      {Boolean(schedule?.players.length) && <button type="button" className="text-button"
+      {!best && <label>Filter by player<input value={draft.players} placeholder="Separate handles with commas"
+        onChange={event => update({players: event.target.value})}/></label>}
+      {!best && Boolean(schedule?.players.length) && <button type="button" className="text-button"
         onClick={() => update({players: schedule?.players.join(', ') ?? ''})}>Use saved players</button>}
       <p className="reels-help">Dates use {timeZone}.</p>
     </details>

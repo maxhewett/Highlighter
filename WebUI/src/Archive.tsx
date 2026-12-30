@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Clapperboard, Clock3, Film, History, Play } from 'lucide-react';
-import { duration, recordingTitle, reelPosterURL, thumbURL } from './api';
+import { useMemo, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent, WheelEvent } from 'react';
+import { ArrowDown, ArrowRight, ArrowUp, Clapperboard, Clock3, Film, History, Play, Scissors } from 'lucide-react';
+import { duration, recordingTitle, thumbURL } from './api';
 import type { Job, Library, Recording } from './api';
 import { HighlightBadges } from './HighlightBadges';
+import { ReelLink } from './ReelLink';
+import './time-machine.css';
 
 const localStamp = new Intl.DateTimeFormat('en-CA', {year: 'numeric', month: '2-digit', day: '2-digit'});
 const longDay = new Intl.DateTimeFormat(undefined, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
-const monthAndYear = new Intl.DateTimeFormat(undefined, {month: 'long', year: 'numeric'});
 const shortDay = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
-const weekday = new Intl.DateTimeFormat(undefined, {weekday: 'short'});
 const clock = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit'});
 
 function dayKey(date: string) {
@@ -18,15 +18,15 @@ function dayKey(date: string) {
 }
 
 function dayDate(day: string) { return new Date(day + 'T12:00:00'); }
-function montageCover(id: string) { return '/api/v1/montages/' + encodeURIComponent(id) + '/poster'; }
+export function montageCover(id: string) { return '/api/v1/montages/' + encodeURIComponent(id) + '/poster'; }
 const recentFirst = (a: Recording, b: Recording) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt);
 
-function completedMontages(library: Library) {
+export function completedMontages(library: Library) {
   return library.jobs.filter(job => job.type === 'dailyMontage' && job.state === 'completed' && !job.reelRemovedAt)
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
-function Cover({sources, lazy = false}: {sources: (string | undefined)[]; lazy?: boolean}) {
+export function Cover({sources, lazy = false}: {sources: (string | undefined)[]; lazy?: boolean}) {
   const [failed, setFailed] = useState<string[]>([]);
   const url = sources.find(source => source && !failed.includes(source));
   return url ? <img key={url} src={url} alt="" loading={lazy ? 'lazy' : undefined} decoding="async"
@@ -35,7 +35,7 @@ function Cover({sources, lazy = false}: {sources: (string | undefined)[]; lazy?:
 
 type FilmFrame = {id: string; sources: (string | undefined)[]};
 
-function FilmScreen({className, frame}: {className: string; frame: FilmFrame}) {
+export function FilmScreen({className, frame}: {className: string; frame: FilmFrame}) {
   const [splice, setSplice] = useState<{current: FilmFrame; outgoing?: FilmFrame}>({current: frame});
   if (splice.current.id !== frame.id) setSplice({current: frame, outgoing: splice.current});
   return <div className={'cut-screen ' + className} aria-hidden="true">
@@ -49,227 +49,153 @@ function FilmScreen({className, frame}: {className: string; frame: FilmFrame}) {
   </div>;
 }
 
-type DeskFrame = {
-  id: string;
-  kind: string;
-  title: string;
-  date: Date;
-  sources: (string | undefined)[];
-  recording?: Recording;
-  href?: string;
+type ArchiveDay = {recordings: Recording[]; montages: Job[]};
+type ArchiveProps = {
+  library: Library; reels: Map<string, Job>; openRecording: (recording: Recording) => void; canBuildReels: boolean;
 };
 
-export function AfterimageHome({library, reels, openRecording, highlightLink, canBuildReels}: {
-  library: Library; reels: Map<string, Job>; openRecording: (recording: Recording) => void;
-  highlightLink: (id: string) => string; canBuildReels: boolean;
-}) {
-  const [selection, setSelection] = useState<string>();
-  const [direction, setDirection] = useState<'back' | 'forward'>('forward');
-  const recent = library.recordings.filter(item => item.state === 'ready').sort(recentFirst).slice(0, 4);
-  const latest = completedMontages(library)[0];
-  const frames: DeskFrame[] = recent.map(recording => {
-    const highlight = reels.get(recording.id);
-    return {
-      id: recording.id,
-      kind: highlight ? 'Highlight' : 'Recording',
-      title: highlight?.reelTitle || recordingTitle(recording),
-      date: new Date(recording.recordedAt),
-      sources: [highlight?.reelPosterTime !== undefined ? reelPosterURL(highlight.id) : undefined,
-        recording.thumbnail ? thumbURL(recording.id) : undefined],
-      recording,
-      href: highlight ? highlightLink(recording.id) : undefined,
-    };
-  });
-  if (latest) frames.unshift({
-    id: latest.id, kind: 'Reel', title: latest.montageRequest?.title || 'Highlight reel',
-    date: latest.montageRequest?.day ? dayDate(latest.montageRequest.day) : new Date(latest.createdAt),
-    sources: [montageCover(latest.id)], href: '#daily-reels?reel=' + encodeURIComponent(latest.id),
-  });
-  const index = Math.max(0, frames.findIndex(frame => frame.id === selection));
-  const frame = frames[index];
-
-  function choose(next: number) {
-    if (next === index || !frames[next]) return;
-    setDirection(next < index ? 'back' : 'forward');
-    setSelection(frames[next].id);
-  }
-
-  return <section className="afterimage-home" aria-labelledby="replay-desk-title">
-    <div className="desk-station" data-direction={direction}>
-      <div className="desk-copy">
-        <h2 id="replay-desk-title">Replay <span>Desk</span></h2>
-        <div className="desk-slip" key={frame?.id}>
-          {frame ? <>
-            <p className="desk-caption"><time>{longDay.format(frame.date)}</time></p>
-            <h3>{frame.title}</h3>
-            {frame.href
-              ? <a className="primary-button" href={frame.href}><Play size={16}/> Watch {frame.kind.toLowerCase()}</a>
-              : <button className="primary-button" onClick={() => frame.recording && openRecording(frame.recording)}>
-                <Play size={16}/> Play recording
-              </button>}
-          </> : <>
-            <h3>Add your first recording</h3>
-            <a className="primary-button" href="#folders">Add a watch folder <ArrowUpRight size={17}/></a>
-            {canBuildReels && <a className="text-button" href="#daily-reels?view=new">New reel <ArrowUpRight size={14}/></a>}
-          </>}
-        </div>
-      </div>
-      <div className="desk-projector">
-        <div className="desk-frame-label">
-          <span><span className="desk-channel" aria-hidden="true"/> {frame?.kind ?? 'Library'}</span>
-          {frames.length > 1 && <span aria-label={'Frame ' + (index + 1) + ' of ' + frames.length}>{index + 1} / {frames.length}</span>}
-        </div>
-        <FilmScreen className="desk-screen" frame={{id: frame?.id ?? 'empty',
-          sources: [...(frame?.sources ?? []), '/embark/arenas/skyway-stadium.jpg']}}/>
-        <div className="desk-frame-footer">
-          {frames.length > 1 && <div className="desk-transport">
-            <button className="icon-button" onClick={() => choose(index - 1)} disabled={index === 0} aria-label="Previous frame" title="Previous frame"><ArrowLeft size={17}/></button>
-            <button className="icon-button" onClick={() => choose(index + 1)} disabled={index === frames.length - 1} aria-label="Next frame" title="Next frame"><ArrowRight size={17}/></button>
-          </div>}
-          <a href="#time-machine"><History size={16}/> Time Machine <ArrowUpRight size={14}/></a>
-        </div>
-      </div>
-    </div>
-    {frames.length > 0 && <section className="desk-contact" aria-labelledby="contact-sheet-title">
-      <div className="desk-contact-heading">
-        <h3 id="contact-sheet-title">Recent footage</h3>
-        {canBuildReels && <a className="secondary-button" href="#daily-reels?view=new"><Clapperboard size={17}/> New reel</a>}
-      </div>
-      <div className="desk-frames" role="group" aria-label="Choose footage to preview">
-        {frames.map((item, itemIndex) => <button key={item.id} type="button" className="desk-thumb"
-          aria-pressed={itemIndex === index} onClick={() => choose(itemIndex)}>
-          <span className="desk-thumb-picture"><Cover sources={item.sources} lazy/></span>
-          <span className="desk-thumb-copy"><strong>{item.title}</strong><small>{shortDay.format(item.date)} · {item.kind}</small></span>
-        </button>)}
-      </div>
-      <a className="text-button desk-library-link" href="#library?view=recordings">View recordings <ArrowUpRight size={15}/></a>
-    </section>}
-    {library.scanErrors.length > 0 && <a className="text-button" href="#folders">Review watch folder errors <ArrowUpRight size={15}/></a>}
-  </section>;
-}
-
-type ArchiveDay = {recordings: Recording[]; montages: Job[]};
-
-export function TimeMachine({library, reels, highlightLink, openRecording, canBuildReels}: {
-  library: Library; reels: Map<string, Job>; highlightLink: (id: string) => string;
-  openRecording: (recording: Recording) => void; canBuildReels: boolean;
-}) {
-  const [selection, setSelection] = useState<string>();
-  const [direction, setDirection] = useState<'back' | 'forward'>('forward');
-  const strip = useRef<HTMLDivElement>(null);
+function groupDays(library: Library) {
   const archive = new Map<string, ArchiveDay>();
   function slot(day: string) {
-    let entry = archive.get(day);
-    if (!entry) {
-      entry = {recordings: [], montages: []};
-      archive.set(day, entry);
-    }
+    const entry = archive.get(day) ?? {recordings: [], montages: []};
+    archive.set(day, entry);
     return entry;
   }
-  for (const recording of library.recordings.filter(recording => recording.state === 'ready').sort(recentFirst)) {
+  for (const recording of library.recordings.filter(item => item.state === 'ready').sort(recentFirst)) {
     slot(dayKey(recording.recordedAt)).recordings.push(recording);
   }
   for (const montage of completedMontages(library)) {
     slot(montage.montageRequest?.day ?? dayKey(montage.createdAt)).montages.push(montage);
   }
-  const days = [...archive.keys()].sort();
+  return {archive, days: [...archive.keys()].sort()};
+}
+
+function DayWindow({day, entry, front, reels, openRecording, canBuildReels}: Omit<ArchiveProps, 'library'> & {
+  day: string; entry: ArchiveDay; front: boolean;
+}) {
+  const {recordings, montages} = entry;
+  const title = longDay.format(dayDate(day));
+  const poster = montages[0] && montageCover(montages[0].id);
+  const thumbnail = recordings[0]?.thumbnail ? thumbURL(recordings[0].id) : undefined;
+  return <div className="time-window" inert={!front}>
+    <header>
+      <Cover sources={[poster, thumbnail]}/>
+      <time dateTime={day}>{title}</time>
+      <span>{recordings.length} {recordings.length === 1 ? 'recording' : 'recordings'} · {montages.length} {montages.length === 1 ? 'reel' : 'reels'}</span>
+      {canBuildReels && recordings.length > 0 &&
+        <a href={'#daily-reels?view=new&sourceDate=' + day}><Clapperboard size={17}/>Build this day</a>}
+    </header>
+    <div className="time-entries" data-count={recordings.length + montages.length}>
+      {(front ? montages : montages.slice(0, 2)).map(job => <ReelLink className="time-entry" key={job.id} id={job.id}>
+        <span className="time-thumb"><Cover sources={[montageCover(job.id)]} lazy/><Play size={18}/></span>
+        <span><strong>{job.montageRequest?.title || 'Highlight reel'}</strong><small><Clapperboard size={15}/>Reel</small></span>
+      </ReelLink>)}
+      {(front ? recordings : recordings.slice(0, 2)).map(recording => {
+        const reel = reels.get(recording.id);
+        return <div className="time-recording" key={recording.id}>
+          <button className="time-entry" onClick={() => openRecording(recording)} aria-haspopup="dialog">
+            <span className="time-thumb"><Cover sources={[recording.thumbnail ? thumbURL(recording.id) : undefined]} lazy/><Play size={18}/></span>
+            <span><strong>{recordingTitle(recording)}</strong>
+              <small><Clock3 size={14}/>{clock.format(new Date(recording.recordedAt))}
+                {recording.metadata && ' · ' + duration(recording.metadata.duration)}</small>
+              {reel && <HighlightBadges counts={reel.highlightCounts}/>}</span>
+          </button>
+          {reel && <ReelLink className="time-highlight" id={reel.id}><Scissors size={16}/>Highlights</ReelLink>}
+        </div>;
+      })}
+    </div>
+  </div>;
+}
+
+export function TimeMachine({library, ...actions}: ArchiveProps) {
+  const {archive, days} = useMemo(() => groupDays(library), [library]);
+  const [selection, setSelection] = useState<string>();
+  const [previous, setPrevious] = useState<string>();
+  const touch = useRef<{x: number; y: number} | null>(null);
+  const wheel = useRef({delta: 0, last: 0, moved: 0});
   const day = selection && archive.has(selection) ? selection : days.at(-1);
   const index = day ? days.indexOf(day) : -1;
-  const current = day ? archive.get(day) : undefined;
-  const firstVisible = Math.max(0, Math.min(days.length - 7, index - 3));
-  const visible = days.slice(firstVisible, firstVisible + 7);
-  useEffect(() => {
-    const reel = strip.current;
-    const active = reel?.querySelector('[aria-pressed="true"]');
-    if (!reel || !active) return;
-    const frame = reel.getBoundingClientRect();
-    const tab = active.getBoundingClientRect();
-    if (tab.left < frame.left || tab.right > frame.right) {
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      reel.scrollBy({left: (tab.left + tab.right - frame.left - frame.right) / 2,
-        behavior: !selection || reduced ? 'instant' : 'smooth'});
-    }
-  }, [day, selection]);
+  const stack = useRef<HTMLDivElement>(null);
 
-  function sources(entry: ArchiveDay) {
-    const montage = entry.montages[0];
-    const recording = entry.recordings.find(item => item.thumbnail);
-    return [montage && montageCover(montage.id), recording && thumbURL(recording.id)];
-  }
-
-  function select(next: number, moveFocus = false) {
-    if (!days[next] || next === index) return;
-    setDirection(next < index ? 'back' : 'forward');
-    setSelection(days[next]);
-    if (moveFocus) requestAnimationFrame(() => strip.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus());
-  }
-
-  function handleStripKeys(event: KeyboardEvent<HTMLDivElement>) {
-    const move = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: days.length - 1};
-    const next = move[event.key as keyof typeof move];
-    if (next === undefined) return;
-    event.preventDefault();
-    select(next, true);
-  }
-
-  if (!day || !current) return <div className="empty"><History size={28}/><h2>Nothing to rewind yet</h2>
+  if (!day) return <div className="empty"><History size={28}/><h2>Nothing to rewind yet</h2>
     <p>Imported recordings and completed reels will appear here.</p><a className="text-button" href="#library">Open library <ArrowRight size={16}/></a>
   </div>;
 
-  const date = dayDate(day);
-  return <section className="time-machine" aria-label="Browse the archive by date" data-direction={direction}>
-    <div className="time-controls">
-      <h2>{monthAndYear.format(date)}</h2>
-      <label>Jump to date <select value={day} onChange={event => select(days.indexOf(event.target.value))}>
-        {[...days].reverse().map(key => <option key={key} value={key}>{longDay.format(dayDate(key))}</option>)}
-      </select></label>
-    </div>
-    <div className="time-reel">
-      <div className="time-reel-card">
-        <div className="time-reel-copy" key={day}>
-          <time dateTime={day}>{longDay.format(date)}</time>
-          <p>{current.recordings.length} {current.recordings.length === 1 ? 'recording' : 'recordings'} · {current.montages.length} {current.montages.length === 1 ? 'reel' : 'reels'}</p>
-          {canBuildReels && current.recordings.length > 0 &&
-            <a className="primary-button" href={'#daily-reels?view=new&sourceDate=' + day}><Clapperboard size={16}/> Build this day</a>}
-        </div>
-        <FilmScreen className="time-reel-art" frame={{id: day, sources: sources(current)}}/>
-      </div>
-      <div className="time-strip">
-        <button className="time-step" type="button" disabled={index === 0} title="Older" aria-label="Older"
-          onClick={() => select(index - 1)}><ArrowLeft size={20}/></button>
-        <div className="time-dates" role="group" aria-label="Nearby dates" ref={strip} onKeyDown={handleStripKeys}>
-          {visible.map((key, offset) => {
-            const item = archive.get(key);
-            return item && <button key={key} type="button" className="time-date"
-              aria-label={longDay.format(dayDate(key))} aria-pressed={key === day}
-              onClick={() => select(firstVisible + offset)}>
-              <span className="time-date-picture"><Cover sources={sources(item)} lazy/></span>
-              <span>{weekday.format(dayDate(key))} {shortDay.format(dayDate(key))}</span>
-            </button>;
-          })}
-        </div>
-        <button className="time-step" type="button" disabled={index === days.length - 1} title="Newer" aria-label="Newer"
-          onClick={() => select(index + 1)}><ArrowRight size={20}/></button>
-      </div>
-    </div>
-    <div className="time-entries" key={day}>
-      {current.montages.map(job => <a className="archive-row" key={job.id} href={'#daily-reels?reel=' + encodeURIComponent(job.id)}>
-        <span className="archive-row-cover"><Cover sources={[montageCover(job.id)]} lazy/></span>
-        <span><strong>{job.montageRequest?.title ?? 'Highlight reel'}</strong><small>Reel</small></span><Play size={16}/>
-      </a>)}
-      {current.recordings.map(recording => {
-        const reel = reels.get(recording.id);
-        return <div className="time-recording" key={recording.id}>
-          <button className="archive-row" onClick={() => openRecording(recording)}>
-            <span className="archive-row-cover"><Cover sources={[recording.thumbnail ? thumbURL(recording.id) : undefined]} lazy/></span>
-            <span><strong>{recordingTitle(recording)}</strong>
-              <small><Clock3 size={13}/>{clock.format(new Date(recording.recordedAt))}
-                {recording.metadata && ' · ' + duration(recording.metadata.duration)}</small>
-              {reel && <HighlightBadges counts={reel.highlightCounts}/>}</span><Play size={16}/>
-          </button>
-          {reel && <a className="text-button time-highlight-link" href={highlightLink(recording.id)}>Highlights <ArrowUpRight size={15}/></a>}
+  function select(next: number) {
+    if (!days[next] || next === index) return;
+    if (stack.current?.contains(document.activeElement)) stack.current.focus({preventScroll: true});
+    setPrevious(day);
+    setSelection(days[next]);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLInputElement) return;
+    const moves = {ArrowUp: index - 1, ArrowLeft: index - 1, ArrowDown: index + 1, ArrowRight: index + 1, Home: 0, End: days.length - 1};
+    const next = moves[event.key as keyof typeof moves];
+    if (next === undefined) return;
+    event.preventDefault();
+    select(next);
+  }
+
+  function onWheel(event: WheelEvent<HTMLElement>) {
+    if (event.ctrlKey || event.shiftKey) return;
+    const list = (event.target as Element).closest('.time-entries');
+    if (list && list.scrollHeight > list.clientHeight && Math.abs(event.deltaY) > Math.abs(event.deltaX)) return;
+    const state = wheel.current;
+    if (event.timeStamp - state.last > 180) state.delta = 0;
+    state.last = event.timeStamp;
+    const amount = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    state.delta += amount * (event.deltaMode ? 36 : 1);
+    if (Math.abs(state.delta) < 38 || (state.moved && event.timeStamp - state.moved < 440)) return;
+    select(index + Math.sign(state.delta));
+    state.delta = 0;
+    state.moved = event.timeStamp;
+  }
+
+  // Keep the outgoing window mounted for a long jump, without loading the entire library.
+  const visible = days.slice(Math.max(0, index - 5), index + 3);
+  if (previous && archive.has(previous) && !visible.includes(previous)) visible.push(previous);
+  const date = longDay.format(dayDate(day));
+  const ticks = Math.min(days.length - 1, 60);
+  const drift = (index / Math.max(1, days.length - 1) - .5) * 10;
+  return <section className="time-machine" aria-label="Browse the archive by date" onKeyDown={onKeyDown}>
+    <div className="time-sky" aria-hidden="true" style={{'--drift': drift + '%'} as CSSProperties}/>
+    <div className="time-stack" ref={stack} tabIndex={0} role="group" aria-label="Use arrow keys to change dates" onWheel={onWheel}
+      onTouchStart={event => {
+        const point = event.touches[0];
+        touch.current = event.touches.length === 1 ? {x: point.clientX, y: point.clientY} : null;
+      }}
+      onTouchEnd={event => {
+        if (!touch.current) return;
+        const dx = event.changedTouches[0].clientX - touch.current.x;
+        const dy = event.changedTouches[0].clientY - touch.current.y;
+        touch.current = null;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) select(index - Math.sign(dx));
+      }}>
+      {visible.map(key => {
+        const depth = index - days.indexOf(key);
+        return <div key={key} className="time-layer" data-position={depth === 0 ? 'front' : depth > 0 ? 'past' : 'future'}
+          style={{'--depth': Math.min(depth, 7), zIndex: 10 - depth} as CSSProperties}
+          onClick={depth > 0 ? () => select(index - depth) : undefined}>
+          <DayWindow day={key} entry={archive.get(key)!} front={!depth} {...actions}/>
         </div>;
       })}
+    </div>
+    <div className="time-ruler">
+      <button type="button" disabled={index === 0} title="Older" aria-label="Older" onClick={() => select(index - 1)}><ArrowUp/></button>
+      <div className="time-track">
+        <div className="time-marks" aria-hidden="true">
+          {Array.from({length: ticks + 1}, (_, tick) => <i key={tick} data-current={tick === index}>
+            {days.length <= 8 && <span>{shortDay.format(dayDate(days[tick]))}</span>}
+          </i>)}
+        </div>
+        <input aria-label="Archive date" aria-valuetext={date} type="range" min={0} max={days.length - 1}
+          value={index} disabled={days.length === 1} onChange={event => select(event.target.valueAsNumber)}/>
+        <output style={{'--progress': (days.length === 1 ? 50 : index * 100 / (days.length - 1)) + '%'} as CSSProperties}>
+          {shortDay.format(dayDate(day))}
+        </output>
+      </div>
+      <button type="button" disabled={index === days.length - 1} title="Newer" aria-label="Newer" onClick={() => select(index + 1)}><ArrowDown/></button>
     </div>
   </section>;
 }

@@ -1,5 +1,4 @@
 .activity-tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.activity-tabs a[aria-current] { background: var(--colors-surface); color: var(--colors-text); }
 .diagnostics-panel > p { color: var(--colors-secondary-text); }
 .diagnostics-filter { display: flex; align-items: center; gap: 8px; color: var(--colors-secondary-text); }
 .diagnostics-filter select, .copy-logs textarea {

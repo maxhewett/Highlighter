@@ -130,14 +130,7 @@ public struct CoachingNarrationEngine: Sendable {
         self.storage = storage; self.helper = helper; self.archive = archive
     }
 
-    public static var bundledHelper: URL? {
-        guard let executable = Bundle.main.executableURL else { return nil }
-        let macOS = executable.deletingLastPathComponent()
-        let embedded = macOS.deletingLastPathComponent().appendingPathComponent("Helpers/CoachingNarrator/highlighter-narrator")
-        if FileManager.default.isExecutableFile(atPath: embedded.path) { return embedded }
-        let sibling = macOS.appendingPathComponent("highlighter-narrator")
-        return FileManager.default.isExecutableFile(atPath: sibling.path) ? sibling : nil
-    }
+    public static var bundledHelper: URL? { LocalHelper.bundled("highlighter-narrator", folder: "CoachingNarrator") }
 
     private struct Line: Encodable { let name: String; let text: String }
     private static let required = ["kokoro_frontend.mlmodelc/weights/weight.bin", "kokoro_backend.mlmodelc/weights/weight.bin", "voices/af_heart.bin"]
@@ -213,21 +206,7 @@ public struct CoachingNarrationEngine: Sendable {
     }
 
     private func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval) async throws {
-        let process = Process(); process.executableURL = executable; process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-        try process.run()
-        let deadline = Date().addingTimeInterval(timeout)
-        do {
-            while process.isRunning {
-                try Task.checkCancellation()
-                guard Date() < deadline else { throw PlatformError.media("Local narration timed out.") }
-                try await Task.sleep(for: .milliseconds(250))
-            }
-        } catch {
-            if process.isRunning { process.terminate(); if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) } }
-            throw error
-        }
-        guard process.terminationStatus == 0 else { throw PlatformError.media("Local narration failed (\(executable.lastPathComponent), exit \(process.terminationStatus)).") }
+        try await LocalHelper.run(executable, arguments, timeout: timeout, task: "Local narration")
     }
 }
 

@@ -1,0 +1,62 @@
+.viewer.reel-window {
+  width: min(1020px, 96vw, calc(125dvh - 90px));
+  max-height: calc(100dvh - 40px);
+  border-radius: 24px;
+  border: 1px solid var(--glass-edge);
+  background: var(--colors-secondary-background);
+  box-shadow: 0 28px 100px #0007;
+  overscroll-behavior: contain;
+  scroll-padding-top: 76px;
+  scrollbar-width: thin;
+}
+.viewer.reel-window[open] { animation: reel-open 320ms var(--tab-ease); }
+.reel-window::backdrop { background: #090c13a8; backdrop-filter: blur(9px); }
+.viewer .reel-window-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 13px 20px;
+  background: var(--colors-secondary-background);
+  box-shadow: inset 0 -1px var(--colors-border);
+  gap: 8px;
+}
+.reel-window-header > div:first-child { min-width: 0; margin-right: auto; }
+.viewer .reel-window-header h2 {
+  font: italic 800 clamp(22px, 2.4vw, 32px)/1.1 'Barlow Condensed', sans-serif;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.reel-window-header small { color: var(--colors-secondary-text); font-size: 12px; }
+.reel-window-header .icon-button { border-radius: 50%; flex: none; min-height: 40px; min-width: 40px; }
+.reel-window-header > button { background: var(--colors-surface); }
+.reel-window-step { display: flex; gap: 2px; }
+.reel-window-content { padding: 16px 20px 22px; }
+.reel-window-content .video-player { border-radius: 15px; }
+.reel-window-content .reel-result-title { margin: 0 0 10px; justify-content: end; }
+.reel-window-content .reels-watch-actions { gap: 9px; flex-wrap: wrap; }
+.reel-window-content .secondary-button { border-radius: 20px; }
+.reel-window-content .reels-playback { gap: 12px; }
+.reel-window-content .reel-result { margin-top: 0; }
+@keyframes reel-open {
+  from { opacity: 0; transform: translateY(22px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 760px) {
+  .viewer.reel-window {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(22px, env(safe-area-inset-top)));
+    margin: auto auto 0;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .viewer .reel-window-header { padding: 10px 12px; gap: 4px; }
+  .viewer .reel-window-header h2 { font-size: 22px; }
+  .reel-window-content { padding: 10px 12px 18px; }
+  .reel-window-content .reels-watch-actions { gap: 6px; }
+  .reel-window-content .reels-watch-actions .secondary-button { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .viewer.reel-window[open] { animation: none; }
+}

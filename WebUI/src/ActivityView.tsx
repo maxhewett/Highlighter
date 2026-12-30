@@ -5,6 +5,16 @@ import { recordingTitle, request } from './api';
 import type { Job, Recording } from './api';
 import { useState } from 'react';
 
+export function unresolvedFailures(jobs: Job[]) {
+  const latestForSource = new Set<string>();
+  return jobs.filter(job => {
+    const key = `${job.type}/${job.recordingID ?? job.montageRequest?.day ?? job.id}`;
+    if (latestForSource.has(key)) return false;
+    latestForSource.add(key);
+    return job.state === 'failed';
+  });
+}
+
 export function ActivityView({jobs, recordings, refresh, canManage}: {
   jobs: Job[]; recordings: Recording[]; refresh: () => Promise<void>; canManage: boolean;
 }) {
@@ -12,13 +22,7 @@ export function ActivityView({jobs, recordings, refresh, canManage}: {
   const [error, setError] = useState('');
   const queue = jobs.filter(job => job.state === 'queued' || job.state === 'running');
   const history = jobs.filter(job => !queue.includes(job));
-  const latestForSource = new Set<string>();
-  const failed = jobs.filter(job => {
-    const key = `${job.type}/${job.recordingID ?? job.montageRequest?.day ?? job.id}`;
-    if (latestForSource.has(key)) return false;
-    latestForSource.add(key);
-    return job.state === 'failed';
-  });
+  const failed = unresolvedFailures(jobs);
 
   async function change(job: Job, action: 'retry' | 'cancel') {
     setError('');
@@ -38,7 +42,7 @@ export function ActivityView({jobs, recordings, refresh, canManage}: {
     const title = job.reelTitle ?? (job.type === 'dailyMontage'
       ? job.montageRequest?.title || `Daily reel · ${job.montageRequest?.day ?? ''}`
       : job.type === 'coachingExternal' ? 'Codex review' : recording ? recordingTitle(recording) : 'Recording');
-    const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' : job.type === 'coachingReview' ? 'Coaching review' : job.type === 'coachingExternal' ? 'Codex coaching' : job.type === 'coachingVideo' ? 'Narrated coaching video' :
+    const operation = job.type === 'mediaImport' ? 'Import' : job.type === 'dailyMontage' ? 'Daily reel' : job.type === 'coachingReview' ? 'Coaching review' : job.type === 'coachingExternal' ? 'Codex coaching' : job.type === 'coachingVideo' ? 'Narrated coaching video' : job.type === 'voiceScan' ? 'Voice check' :
       job.analysisSourceID ? 'Re-edit' : 'Highlight reel';
     const active = job.state === 'queued' || job.state === 'running';
     const Icon = job.state === 'running' ? LoaderCircle : job.state === 'completed' ? Check : Clock3;

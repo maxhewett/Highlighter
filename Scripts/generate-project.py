@@ -77,6 +77,9 @@ fi
   phases.append(add('EmbedNarrator',isa='PBXShellScriptBuildPhase',name='Build and Embed Local Narrator',buildActionMask='2147483647',
                     alwaysOutOfDate='1',files=[],outputPaths=['$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Contents/Helpers/CoachingNarrator/highlighter-narrator'],
                     runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='/bin/bash "$SRCROOT/Scripts/build-coaching-narrator.sh"\n'))
+  phases.append(add('EmbedVoiceFinder',isa='PBXShellScriptBuildPhase',name='Build and Embed Voice Finder',buildActionMask='2147483647',
+                    alwaysOutOfDate='1',files=[],outputPaths=['$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Contents/Helpers/VoiceFinder/highlighter-voices'],
+                    runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='/bin/bash "$SRCROOT/Scripts/build-voice-finder.sh"\n'))
  dependencies=[]
  for dep in deps+(['Server'] if isapp else []):
   proxy=add(name+dep+'Proxy',isa='PBXContainerItemProxy',containerPortal=uid('Project'),proxyType='1',remoteGlobalIDString=uid(dep+'Target'),remoteInfo=dep)
@@ -94,7 +97,7 @@ fi
                    CODE_SIGNING_ALLOWED='YES', CODE_SIGN_STYLE='Automatic', DEVELOPMENT_TEAM='FHXMYC956U',
                    ENABLE_USER_SCRIPT_SANDBOXING='NO',
                    LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks',
-                   MARKETING_VERSION='1.0.27', CURRENT_PROJECT_VERSION='191220262237')
+                   MARKETING_VERSION='1.0.32', CURRENT_PROJECT_VERSION='301220262241')
    if mode=='Release': settings.update(ENABLE_HARDENED_RUNTIME='YES',ENABLE_USER_SCRIPT_SANDBOXING='NO')
   configs.append(add(name+mode,isa='XCBuildConfiguration',name=mode,buildSettings=settings))
  cl=add(name+'Configs',isa='XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Debug')

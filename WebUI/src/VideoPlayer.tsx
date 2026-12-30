@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactEventHandler, RefObject } from 'react';
-import { ChevronDown, CircleDollarSign, Crosshair, Flag, Handshake, HeartPulse, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
+import { AudioLines, ChevronDown, CircleDollarSign, Crosshair, Flag, Frown, Handshake, HeartPulse, Laugh, LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, ShieldCheck, Skull, UsersRound, Volume2, VolumeX } from 'lucide-react';
 import { cueNames } from './api';
-import type { HUDCue } from './api';
+import type { HUDCue, ScanRange } from './api';
 import type { PlaybackMarker } from './playback-events';
 import './video-player.css';
 
@@ -14,6 +14,7 @@ type VideoPlayerProps = {
   videoRef?: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata?: ReactEventHandler<HTMLVideoElement>;
   playStarts?: number[];
+  playbackRange?: ScanRange;
   markers?: PlaybackMarker[];
   showMarkersByDefault?: boolean;
 };
@@ -38,7 +39,7 @@ function timeLabel(seconds: number) {
 
 const markerIcons = {
   elimination: Crosshair, assist: Handshake, death: Skull, teamWipe: UsersRound, cashoutComplete: CircleDollarSign,
-  cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse,
+  cashoutSteal: Flag, stealStopped: ShieldCheck, revive: HeartPulse, revivePrompt: HeartPulse, laughter: Laugh, frustration: Frown, reaction: AudioLines,
 };
 
 function PlaybackEventIcon({kind}: {kind: HUDCue['kind']}) {
@@ -46,7 +47,7 @@ function PlaybackEventIcon({kind}: {kind: HUDCue['kind']}) {
   return <Icon className={`event-symbol ${kind}`} size={16} aria-hidden="true"/>;
 }
 
-export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts, markers,
+export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMetadata, playStarts, markers, playbackRange,
   showMarkersByDefault = true }: VideoPlayerProps) {
   const root = useRef<HTMLDivElement>(null);
   const internalVideo = useRef<HTMLVideoElement>(null);
@@ -111,13 +112,14 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
     };
   }, [expanded]);
 
+  const start = playbackRange?.start ?? 0;
   function syncDuration(video: HTMLVideoElement) {
-    setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+    setDuration(Number.isFinite(video.duration) ? Math.max(0, Math.min(video.duration, playbackRange?.end ?? video.duration) - start) : 0);
   }
 
   function syncBuffered(video: HTMLVideoElement) {
     const ranges = video.buffered;
-    setBuffered(Array.from({ length: ranges.length }, (_, index) => ({ start: ranges.start(index), end: ranges.end(index) })));
+    setBuffered(Array.from({ length: ranges.length }, (_, index) => ({ start: ranges.start(index) - start, end: ranges.end(index) - start })));
   }
 
   async function togglePlayback() {
@@ -133,6 +135,7 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
       video.load();
     }
     try {
+      if (playbackRange && video.currentTime >= playbackRange.end - 0.05) video.currentTime = start;
       await video.play();
     } catch (error) {
       if (!video.error && !(error instanceof DOMException && error.name === 'AbortError')) {
@@ -145,12 +148,12 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
     const video = media.current;
     if (!video || !duration || video.readyState === 0) return;
     const next = Math.min(duration, Math.max(0, seconds));
-    video.currentTime = next;
+    video.currentTime = start + next;
     setPosition(next);
   }
 
   function skip(seconds: number) {
-    if (media.current) seek(media.current.currentTime + seconds);
+    if (media.current) seek(media.current.currentTime - start + seconds);
   }
 
   function seekEvent(seconds: number) {
@@ -226,17 +229,25 @@ export function VideoPlayer({ src, label, poster, autoPlay, videoRef, onLoadedMe
           if (video.videoWidth && video.videoHeight) setAspect(video.videoWidth / video.videoHeight);
           syncDuration(video);
           syncBuffered(video);
+          if (playbackRange) video.currentTime = start;
           onLoadedMetadata?.(event);
-          setPosition(video.currentTime);
+          setPosition(video.currentTime - start);
         }}
         onDurationChange={event => syncDuration(event.currentTarget)}
         onProgress={event => syncBuffered(event.currentTarget)}
-        onTimeUpdate={event => setPosition(event.currentTarget.currentTime)}
+        onTimeUpdate={event => {
+          const video = event.currentTarget;
+          if (playbackRange && video.currentTime >= playbackRange.end) {
+            video.pause();
+            if (video.currentTime > playbackRange.end) video.currentTime = playbackRange.end;
+          }
+          setPosition(Math.max(0, video.currentTime - start));
+        }}
         onSeeking={event => {
           if (event.currentTarget.currentTime > 0) setPreviewed(true);
         }}
         onSeeked={event => {
-          setPosition(event.currentTarget.currentTime);
+          setPosition(Math.max(0, event.currentTarget.currentTime - start));
           setWaiting(false);
         }}
         onPlay={() => { setPaused(false); setPreviewed(true); }}

@@ -1,0 +1,162 @@
+:root {
+  --tab-ease: cubic-bezier(.22, .84, .26, 1);
+}
+
+/* One moving selection layer per group. The native links and buttons stay above it. */
+:is(.activity-tabs, .home-switch, .reels-period, .view-toggle) {
+  isolation: isolate;
+  position: relative;
+  --pill-fill: var(--colors-surface);
+  --pill-rim: var(--colors-border);
+}
+.tab-pill {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--pill-fill);
+  box-shadow: inset 0 0 0 1px var(--pill-rim), 0 3px 8px #11121b18;
+  border-radius: 999px;
+  transition: translate 320ms var(--tab-ease), width 290ms var(--tab-ease), height 290ms var(--tab-ease);
+}
+.settings-navigation { isolation: isolate; }
+.settings-navigation .tab-pill { border-radius: var(--radii-small); }
+[data-theme="afterimage"] .settings-navigation { --pill-fill: var(--colors-secondary-background); }
+.home-switch { --pill-fill: var(--home-hover); --pill-rim: var(--home-rim); }
+.reels-period { border-radius: 24px; }
+[data-theme="afterimage"] .reels-period { --pill-fill: var(--colors-secondary-background); }
+.activity-tabs .secondary-button, .reels-period button {
+  border-radius: 999px;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+.activity-tabs .secondary-button, [data-theme="afterimage"] .activity-tabs .secondary-button {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.activity-tabs {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  gap: 3px;
+  border-radius: 26px;
+  background: var(--colors-secondary-background);
+}
+.activity-tabs .secondary-button { color: var(--colors-secondary-text); }
+.activity-tabs .secondary-button:hover { color: var(--colors-text); }
+.activity-tabs .secondary-button[aria-current] { color: var(--colors-text); }
+@media (max-width: 420px) {
+  .activity-tabs .secondary-button { padding-inline: 9px; font-size: 12px; }
+}
+
+/* Each response is local to the surface that changed. */
+@media (prefers-reduced-motion: no-preference) {
+  .arena-scene { animation: arena-reveal 850ms ease-out both, arena-pan 24s ease-in-out infinite alternate; }
+  @keyframes arena-reveal { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes arena-pan {
+    from { transform: translate3d(-2%, 1%, 0) scale(1.02); }
+    to { transform: translate3d(3%, -3%, 0) scale(1.15); }
+  }
+  .primary-nav > a[aria-current]::after, .more-nav[open] > summary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 30%, #ffc5c5c4 48%, transparent 68%);
+    transform: translateX(100%);
+    pointer-events: none;
+    animation: pass-light 530ms ease-out;
+  }
+  @keyframes pass-light { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  .primary-nav > a[aria-current] svg { animation: nav-pop 380ms var(--nav-ease); }
+  @keyframes nav-pop { 0% { transform: scale(.78); } 60% { transform: scale(1.22); } 100% { transform: scale(1.08); } }
+  .page-title::before { transform-origin: bottom; animation: title-mark 390ms var(--tab-ease); }
+  @keyframes title-mark { from { transform: skewX(-13deg) scaleY(.12); } }
+  .home-transport span { animation: roll-in 320ms var(--tab-ease); }
+  @keyframes roll-in { from { opacity: 0; transform: translateY(8px); } }
+  .home-screen .cut-incoming img { animation: poster-glide 16s ease-in-out infinite alternate; }
+  @keyframes poster-glide { from { scale: 1; } to { scale: 1.1; } }
+  .home-screen .cut-incoming[data-splice="true"] { animation: splice 620ms var(--tab-ease) both; }
+  @keyframes splice {
+    from { clip-path: polygon(0 0, 0 0, -20% 100%, 0 100%); }
+    to { clip-path: polygon(0 0, 120% 0, 100% 100%, 0 100%); }
+  }
+  .home-screen .cut-gate {
+    background: linear-gradient(90deg, transparent 46%, #ff324d 46% 49%, #fff 49% 50%, transparent 50%);
+    transform-origin: center;
+    animation: gate-sweep 620ms var(--tab-ease) both;
+  }
+  @keyframes gate-sweep {
+    from { transform: translateX(calc(-53% * var(--cut-direction, 1))) skewX(-16deg); }
+    to { transform: translateX(calc(57% * var(--cut-direction, 1))) skewX(-16deg); }
+  }
+  .app .page-enter:not([data-page="dashboard"], [data-page="time-machine"]) { animation: page-change 430ms var(--tab-ease); }
+  @keyframes page-change { from { opacity: .35; translate: 0 16px; } }
+  .app :is(.game-card, .media-card, .reel-card) { transition: box-shadow 280ms ease; }
+  .app :is(.game-card, .media-card, .reel-card):is(:hover, :focus-within) {
+    box-shadow: 0 13px 36px #08091047, inset 0 0 0 1px #ff4d65b0;
+  }
+  .game-card .game-perspectives { animation: surface-in 260ms var(--tab-ease); }
+  .game-card .game-card-actions svg { transition: transform 200ms; }
+  .game-card .game-card-actions button[aria-expanded="true"] svg { transform: rotate(-12deg); }
+  .game-cover-copy h2 { transition: transform 280ms var(--tab-ease); }
+  .game-card:is(:hover, :focus-within) .game-cover-copy h2 { transform: translateX(4px); }
+  .app .reel-library .reel-recording { transition: background-color 180ms, box-shadow 180ms; }
+  .app .reel-recording img { transition: scale 300ms var(--tab-ease); }
+  .app .reel-recording:hover img { scale: 1.07; }
+  .app .reel-recording[aria-pressed="true"] img { animation: frame-pop 400ms var(--nav-ease); }
+  @keyframes frame-pop { from { scale: .88; } 60% { scale: 1.06; } }
+  .reel-tease, .teaser-control { animation: roll-in 260ms var(--tab-ease); }
+  .reel-tease { transition: background-color 160ms, transform 250ms var(--tab-ease); }
+  .reel-tease:hover { transform: translateY(-2px); }
+  .app .coach-hero::before { animation: poster-glide 15s ease-in-out infinite alternate; }
+  .app .coach-hero h2 { animation: home-title-in 600ms var(--tab-ease); }
+  .app .review-ratings label.selected { animation: frame-pop 300ms var(--nav-ease); }
+  .app .search { transition: box-shadow 230ms; }
+  .app .search:focus-within { box-shadow: 0 7px 24px #11112140, inset 0 0 0 1px var(--colors-accent); }
+  .app .view-toggle svg { transition: transform 270ms var(--nav-ease); }
+  .app .view-toggle [aria-pressed=true] svg { transform: scale(1.16); }
+  .app .settings-navigation .tab-pill { transition: translate 290ms var(--tab-ease); }
+  .home-stage, .home-panel { animation: surface-in 340ms var(--tab-ease) both; }
+  .home-performance { animation-delay: 45ms; }
+  .home-system { animation-delay: 80ms; }
+  .home-strip > :is(a, button) { animation: surface-in 240ms var(--tab-ease) both; }
+  .home-strip > :nth-child(2) { animation-delay: 35ms; }
+  .home-strip > :nth-child(3) { animation-delay: 70ms; }
+  @keyframes surface-in {
+    from { opacity: .65; translate: 0 8px; }
+    to { opacity: 1; translate: none; }
+  }
+  .refresh-button[aria-busy="true"] svg { animation: spin 760ms linear infinite; }
+  .home-dock .home-new svg, .home-play svg, .more-nav > summary svg {
+    transition: transform 230ms var(--tab-ease);
+  }
+  .home-dock .home-new:hover svg { transform: rotate(90deg); }
+  .home-play:hover svg { transform: translateX(2px); }
+  .more-nav[open] > summary svg { transform: rotate(90deg); }
+  .more-nav[open] .more-menu { animation: unfold-menu 380ms var(--tab-ease); }
+  @keyframes unfold-menu {
+    from { clip-path: inset(0 0 100% 0); opacity: .5; }
+    to { clip-path: inset(0); opacity: 1; }
+  }
+  .more-nav[open] .more-menu :is(a, .more-appearance) { animation: menu-row 320ms var(--tab-ease) backwards; }
+  .more-menu a:nth-child(2n) { animation-delay: 42ms; }
+  .more-menu .more-appearance { animation-delay: 75ms; }
+  @keyframes menu-row { from { opacity: .2; translate: 0 -8px; } }
+  @media (max-width: 760px) {
+    .more-nav[open] .more-menu { animation-name: rise-menu; }
+    @keyframes rise-menu { from { clip-path: inset(100% 0 0); opacity: .5; } to { clip-path: inset(0); opacity: 1; } }
+  }
+  .primary-button, .secondary-button, .icon-button, .text-button {
+    transition: background-color 160ms, border-color 160ms, color 160ms, scale 180ms var(--tab-ease);
+  }
+  :is(.primary-button, .secondary-button, .icon-button, .text-button):active:not(:disabled) { scale: .97; }
+  .game-art img { transition: scale 420ms var(--tab-ease); }
+  .game-card:is(:hover, :focus-within) .game-art img { scale: 1.045; }
+  .coach-choices button svg, .reel-card-play { transition: scale 200ms var(--tab-ease), color 160ms; }
+  .coach-choices button.selected svg, .reel-card:is(:hover, :focus-visible) .reel-card-play { scale: 1.12; }
+  .settings-group:not([hidden]) { animation: surface-in 230ms var(--tab-ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-pill, .primary-nav svg, .nav-label, .theme-switch::after { transition: none; }
+  .home-feature-body h2 { animation: none; }
+}

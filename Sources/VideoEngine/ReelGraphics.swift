@@ -284,7 +284,7 @@ enum ReelGraphics {
     }
 
     private enum MetricIcon: CaseIterable {
-        case target, assist, squad, cash, revive, clock
+        case target, assist, squad, cash, revive, clock, reaction, laugh, frown
 
         init?(cue: HUDCueKind) {
             switch cue {
@@ -293,6 +293,9 @@ enum ReelGraphics {
             case .teamWipe: self = .squad
             case .cashoutComplete, .cashoutSteal, .stealStopped: self = .cash
             case .revive: self = .revive
+            case .reaction: self = .reaction
+            case .laughter: self = .laugh
+            case .frustration: self = .frown
             case .death, .revivePrompt: return nil
             }
         }
@@ -301,14 +304,16 @@ enum ReelGraphics {
             switch self {
             case .target, .clock: NSColor(DesignTokens.text).cgColor
             case .assist, .revive: NSColor(DesignTokens.success).cgColor
-            case .squad: NSColor(DesignTokens.accent).cgColor
-            case .cash: NSColor(DesignTokens.eventsCashoutSteal).cgColor
+            case .squad, .laugh, .frown: NSColor(DesignTokens.accent).cgColor
+            case .cash, .reaction: NSColor(DesignTokens.eventsCashoutSteal).cgColor
             }
         }
     }
 
-    static func addActivityCounter(_ cues: [ReelActivityCue], to parent: CALayer, canvas: CGSize, until end: Double,
-                                   framed: Bool = false, typeface: CGFont? = nil, style: ReelFrameStyle? = nil) {
+    static func addActivityCounter(_ cues: [ReelActivityCue], to parent: CALayer, canvas: CGSize,
+                                   from start: Double = 0, until end: Double,
+                                   framed: Bool = false, typeface: CGFont? = nil, style: ReelFrameStyle? = nil,
+                                   hasPlayerCard: Bool = false) {
         let unit = canvas.width / 1920
         let layout = style.map(FrameLayout.init)
         let events = cues.filter { $0.time < end }
@@ -316,7 +321,9 @@ enum ReelGraphics {
             let times = events.filter { MetricIcon(cue: $0.kind) == icon }.map(\.time).sorted()
             return times.isEmpty ? nil : (icon, times)
         }
-        for (slot, entry) in (framed ? Array(counters.prefix(4)) : counters).enumerated() {
+        let standalone = counters.count == 1 && counters.first?.0 == .reaction
+        let visible = framed ? Array(counters.prefix(4)) : counters
+        for (slot, entry) in visible.enumerated() {
             let (icon, times) = entry
             for (index, time) in times.enumerated() {
                 let isLast = index == times.count - 1
@@ -329,9 +336,55 @@ enum ReelGraphics {
                              width: 158 * badgeUnit, height: 64 * badgeUnit)
                     : CGRect(x: canvas.width - (202 + CGFloat(slot) * 170) * unit,
                              y: canvas.height - 244 * unit, width: 158 * unit, height: 64 * unit)
-                addCounterStep(icon, count: index + 1, to: parent, frame: frame, unit: badgeUnit,
-                               begin: time, duration: span, last: isLast, typeface: typeface)
+                if icon == .reaction {
+                    let samples = events.first { $0.kind == .reaction && $0.time == time }?.waveform ?? []
+                    let begin = max(start, time - 0.75)
+                    var waveFrame = frame
+                    if standalone, !hasPlayerCard, let layout, layout.style != .scorebar {
+                        let width = min(420, layout.player.width)
+                        let height = width * 64 / 158
+                        waveFrame = CGRect(x: layout.player.midX - width / 2, y: layout.player.midY - height / 2,
+                                           width: width, height: height).applying(CGAffineTransform(scaleX: unit, y: unit))
+                    }
+                    addWaveform(samples, to: parent, frame: waveFrame, unit: waveFrame.width / 158, begin: begin,
+                                duration: min(end, time + 0.75) - begin)
+                } else {
+                    addCounterStep(icon, count: index + 1, to: parent, frame: frame, unit: badgeUnit,
+                                   begin: time, duration: span, last: isLast, typeface: typeface)
+                }
             }
+        }
+    }
+
+    private static func addWaveform(_ samples: [UInt8], to parent: CALayer, frame: CGRect,
+                                    unit: CGFloat, begin: Double, duration: Double) {
+        let values = Array(samples.prefix(30))
+        guard duration > 0, values.count >= 2 else { return }
+        let card = CALayer()
+        card.frame = frame
+        card.backgroundColor = charcoal.copy(alpha: 0.94)
+        card.cornerRadius = frame.height / 2
+        card.borderColor = MetricIcon.reaction.counterColor
+        card.borderWidth = 2 * unit
+        card.opacity = 0
+        parent.addSublayer(card)
+        card.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, 0.09, 0.88, 1],
+                           begin: begin, duration: duration), forKey: "pulse")
+        let keys = values.indices.map { NSNumber(value: Double($0) / Double(values.count - 1)) }
+        for bar in 0..<17 {
+            let line = CALayer()
+            line.frame = CGRect(x: (CGFloat(bar) * 7.5 + 17) * unit, y: 9 * unit, width: 4.5 * unit, height: 46 * unit)
+            line.cornerRadius = 2 * unit
+            line.backgroundColor = bar == 8 ? arenaInk : MetricIcon.reaction.counterColor
+            card.addSublayer(line)
+            let heights = values.indices.map { index -> CGFloat in
+                let sample = index + bar - 8
+                guard values.indices.contains(sample) else { return 0.1 }
+                let taper = 1 - CGFloat(abs(bar - 8)) * 0.07
+                return max(0.1, CGFloat(values[sample]) / 255 * taper)
+            }
+            line.add(animation("transform.scale.y", values: heights, keys: keys, begin: begin, duration: duration),
+                     forKey: "audio")
         }
     }
 
@@ -740,6 +793,27 @@ enum ReelGraphics {
         case .revive:
             trace([CGPoint(x: size * 0.11, y: size * 0.50), CGPoint(x: size * 0.89, y: size * 0.50)])
             trace([CGPoint(x: size * 0.50, y: size * 0.11), CGPoint(x: size * 0.50, y: size * 0.89)])
+        case .reaction:
+            for (index, height) in [0.25, 0.6, 0.95, 0.5, 0.3].enumerated() {
+                let x = size * (0.1 + CGFloat(index) * 0.2)
+                let half = CGFloat(height) * size / 2
+                trace([CGPoint(x: x, y: size / 2 - half), CGPoint(x: x, y: size / 2 + half)])
+            }
+        case .laugh:
+            path.addEllipse(in: CGRect(x: size * 0.08, y: size * 0.08, width: size * 0.84, height: size * 0.84))
+            for x in [CGFloat(0.34), 0.66] {
+                trace([CGPoint(x: size * (x - 0.09), y: size * 0.58), CGPoint(x: size * x, y: size * 0.68),
+                       CGPoint(x: size * (x + 0.09), y: size * 0.58)])
+            }
+            trace([CGPoint(x: size * 0.28, y: size * 0.44), CGPoint(x: size * 0.72, y: size * 0.44)])
+            path.move(to: CGPoint(x: size * 0.28, y: size * 0.44))
+            path.addQuadCurve(to: CGPoint(x: size * 0.72, y: size * 0.44), control: CGPoint(x: size * 0.50, y: size * 0.04))
+        case .frown:
+            path.addEllipse(in: CGRect(x: size * 0.08, y: size * 0.08, width: size * 0.84, height: size * 0.84))
+            trace([CGPoint(x: size * 0.25, y: size * 0.70), CGPoint(x: size * 0.42, y: size * 0.60)])
+            trace([CGPoint(x: size * 0.75, y: size * 0.70), CGPoint(x: size * 0.58, y: size * 0.60)])
+            path.move(to: CGPoint(x: size * 0.30, y: size * 0.27))
+            path.addQuadCurve(to: CGPoint(x: size * 0.70, y: size * 0.27), control: CGPoint(x: size * 0.50, y: size * 0.55))
         }
         return path
     }

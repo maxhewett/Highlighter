@@ -107,12 +107,78 @@ public struct HighlightPipeline: Sendable {
         let selection: HighlightSelection
         if let saved = job.highlightSelection { selection = saved }
         else { selection = try await store.highlightSelection() }
+        var laughterReviewed = scan.laughterReviewed
+        if scan.needsLaughterReview(for: selection) {
+            do {
+                reviewedCues += try await LaughterDetector.laughs(source: source, within: scan.range)
+                reviewedCues.sort { $0.firstSeen < $1.firstSeen }
+                laughterReviewed = true
+            } catch {
+                try Task.checkCancellation()
+                // The HUD highlights still stand. The next build tries the audio again.
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Couldn’t check the recording for laughter. \(error.localizedDescription)"), repeatAfter: 60)
+            }
+        }
+        var frustrationReviewed = scan.frustrationReviewed
+        if scan.needsFrustrationReview(for: selection) {
+            do {
+                reviewedCues += try await VoiceTranscriber.frustration(source: source, within: scan.range)
+                reviewedCues.sort { $0.firstSeen < $1.firstSeen }
+                frustrationReviewed = true
+            } catch {
+                try Task.checkCancellation()
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Couldn’t check the recording for frustrated moments. \(error.localizedDescription)"), repeatAfter: 60)
+            }
+        }
         let plays = FinalsPlayPlanner.plan(cues: reviewedCues, in: scan.range, selection: selection)
         let quietCuts = try await QuietCutAudio.cuts(source: source, windows: plays.map(\.audioCutWindow),
                                                    preferred: plays.map { $0.segment.end })
         let leadCuts = try await QuietCutAudio.leadingCuts(source: source, windows: plays.map(\.audioLeadWindow),
                                                          preferred: plays.map { $0.segment.start })
-        let cuts = zip(plays, zip(quietCuts, leadCuts)).map { $0.cutting(at: $1.0, startingAt: $1.1) }
+        let reactions: [VoiceReaction]?
+        if !selection.detectsVoiceReactions || scan.voiceReactions != nil {
+            reactions = scan.voiceReactions
+        } else {
+            do {
+                reactions = try await VoiceReactionAnalyzer.analyze(source: source, within: scan.range)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Voice reaction analysis unavailable. The HUD edit can still render. \(error.localizedDescription)"))
+                reactions = nil
+            }
+        }
+        let dialogue: [DialogueContext]?
+        if !selection.usesDialogue || (scan.dialogueContexts != nil && scan.editorVersion == ReelReport.currentEditorVersion) {
+            dialogue = scan.dialogueContexts
+        } else if let reactions, reactions.contains(where: { $0.kind == .laughter }) {
+            do {
+                dialogue = try await VoiceTranscriber.contexts(source: source, within: scan.range, reactions: reactions)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: job.id.uuidString,
+                    message: "Local speech recognition unavailable. Using the audio and HUD timings. \(error.localizedDescription)"))
+                dialogue = nil
+            }
+        } else {
+            dialogue = nil
+        }
+        let speech = selection.usesDialogue ? dialogue ?? [] : []
+        let hudCuts = zip(plays, zip(quietCuts, leadCuts)).map { $0.cutting(at: $1.0, startingAt: $1.1) }
+        let preferences = try await store.clipPreferences()
+        // The dedicated laughter detector and the broader voice detector may hear the same laugh.
+        let waveforms = (reactions ?? []).filter { reaction in
+            guard selection.events.contains(.laughter), reaction.kind == .laughter else { return true }
+            return !reviewedCues.contains { $0.kind == .laughter && reaction.time >= $0.firstSeen - 1 && reaction.time <= $0.lastSeen + 1 }
+        }
+        let combined = FinalsPlayPlanner.includingReactions(selection.detectsVoiceReactions ? waveforms : [],
+                                                        in: hudCuts, within: scan.range, cues: reviewedCues, preferences: preferences, dialogue: speech)
+        let cuts = FinalsPlayPlanner.contextualEdits(combined, cues: reviewedCues, reactions: reactions ?? [],
+            range: scan.range, recording: recording.id, selection: selection, preferences: preferences, dialogue: speech)
         let objectives = reviewedCues.filter { cue in
             cue.kind.isObjective && cue.suitableForReel && cue.roundSecondsRemaining == nil && cuts.contains {
                 $0.cues.contains(cue.id) && $0.start <= cue.firstSeen && cue.firstSeen < $0.end
@@ -162,7 +228,7 @@ public struct HighlightPipeline: Sendable {
                 if finals.contains(caption.timestamp) { caption.matchRank = finals.matchRank }
                 segment.caption = caption
             }
-            segment.arena = ReelArena.at(segment.caption?.timestamp ?? (cut.start + cut.end) / 2,
+            segment.arena = ReelArena.at(segment.caption?.timestamp ?? cut.activity?.first?.time ?? (cut.start + cut.end) / 2,
                                          in: timeline, linked: linkedMatch, fallbackMode: mode)
             return segment
         }
@@ -202,9 +268,13 @@ public struct HighlightPipeline: Sendable {
             rendered = nil
         }
         var posterTime: Double?
-        if rendered != nil, let poster, let (cue, segment) = Self.posterCue(scan.cues, within: segments) {
+        if rendered != nil, let poster, let (cue, segment) = Self.posterCue(cues, within: segments) {
             posterTime = try? await VideoProcessor().highlightPoster(url: source,
                 within: ScanRange(start: segment.start, end: segment.end), near: cue.firstSeen, destination: poster)
+        } else if rendered != nil, let poster, let segment = segments.first,
+                  let reaction = segment.activity?.first(where: { $0.kind == .reaction }) {
+            posterTime = try? await VideoProcessor().highlightPoster(url: source,
+                within: ScanRange(start: segment.start, end: segment.end), near: reaction.time, destination: poster)
         }
         try Task.checkCancellation()
         let report = ReelReport(
@@ -214,7 +284,9 @@ public struct HighlightPipeline: Sendable {
             scanSeconds: scan.scanSeconds, cues: cues, segments: segments, artifact: rendered,
             posterTime: posterTime, identity: identity, graphicsVersion: rendered == nil ? nil : MontageExporter.graphicsVersion(for: frameStyle),
             cashoutContextReviewed: true, cashoutSequenceReviewed: true, pointBreakHUD: pointBreakHUD,
-            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings
+            finalsContext: finals?.state, presentation: rendered == nil ? nil : presentation, loadoutSightings: sightings,
+            voiceReactions: reactions, dialogueContexts: dialogue,
+            laughterReviewed: laughterReviewed, frustrationReviewed: frustrationReviewed
         )
         if let rendered, let identity {
             let checkpoint = try await outputs.retainRender(rendered, jobID: job.id, title: identity.title,

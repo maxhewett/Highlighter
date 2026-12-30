@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import Speech
 @testable import VideoEngine
 import Testing
 import SharedModels
@@ -1060,6 +1061,16 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     )
     try await store.completeReel(report)
     var legacyJob = try #require(await store.job(job.id))
+    let queue = try await store.clipReviewQueue()
+    #expect(queue.map(\.playback) == [ScanRange(start: 0, end: 4), ScanRange(start: 4, end: 7)])
+    _ = try await store.saveClipReview(jobID: job.id, index: 1, rating: 1, comment: "Cut too early")
+    _ = try await store.saveClipReview(jobID: job.id, index: 1, rating: 5, comment: "Good recovery")
+    let restoredReviews = try await LibraryStore(path: database).clipReviewQueue()
+    #expect(restoredReviews.compactMap(\.review).count == 1)
+    #expect(restoredReviews[1].review?.comment == "Good recovery")
+    #expect(try await store.clipPreferences().adjustment(for: [.support]) > 0)
+    await #expect(throws: PlatformError.self) { _ = try await store.saveClipReview(jobID: job.id, index: 1, rating: 6, comment: "") }
+    await #expect(throws: PlatformError.self) { _ = try await store.saveClipReview(jobID: job.id, index: 8, rating: 2, comment: "") }
     let counts = try #require(legacyJob.highlightCounts)
     #expect(counts.eliminations == 1)
     #expect(counts.teamWipes == 1)
@@ -1388,4 +1399,234 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
                            perspective: .spectator, player: "OtherPlayer")
     witnessed.samples = 3
     #expect(CoachingCandidate.select(cues: [witnessed], duration: 19, player: "TestPlayer", requireFirstPersonEvidence: true).isEmpty)
+}
+
+@Test func voiceReactionsRequireVoiceEvidenceAndCollapseOverlappingWindows() {
+    // Synthetic classifier outputs and energy bins, independent of the installed Apple model.
+    func sound(_ start: Double, speech: Double = 0, laugh: Double = 0, raised: Double = 0,
+               competing: Double = 0) -> VoiceReactionAnalyzer.Observation {
+        .init(start: start, speech: speech, laughter: laugh, raised: raised, competing: competing)
+    }
+    let observations = [
+        sound(0, speech: 0.9), sound(0.5, speech: 0.9), sound(1, speech: 0.9), sound(1.5, speech: 0.9),
+        sound(4, competing: 0.99), sound(5, raised: 0.74, competing: 0.9),
+        sound(7, speech: 0.95), sound(12, laugh: 0.65), sound(12.5, laugh: 0.93),
+        sound(17, raised: 0.86), sound(20, laugh: 0.99),
+    ]
+    var energy = Array(repeating: 0.0005, count: 440)
+    for index in 80..<180 { energy[index] = 0.02 }
+    for index in 400..<440 { energy[index] = 0 }
+    let detected = VoiceReactionAnalyzer.detect(observations, energy: energy, origin: 10)
+    #expect(detected.map(\.kind) == [.raisedVoice, .laughter, .raisedVoice])
+    #expect(detected.map(\.time) == [17.75, 23.25, 27.75])
+    #expect(detected.allSatisfy { $0.waveform.count == 30 && $0.waveform.contains(255) })
+}
+
+@Test func reactionOnlyPlaysSurviveDailyEditsWithoutInventingHUDStats() throws {
+    #expect(try HighlightSelection(events: [], voiceReactions: true).validated().detectsVoiceReactions)
+    #expect(throws: PlatformError.self) { try HighlightSelection(events: [], voiceReactions: false).validated() }
+    let range = ScanRange(start: 0, end: 50)
+    let reaction = VoiceReaction(time: 12, kind: .laughter, strength: 0.9, waveform: [0, 127, 255])
+    let nearFight = VoiceReaction(time: 32, kind: .raisedVoice, strength: 0.8, waveform: [255, 64])
+    let fight = ReelSegment(start: 27, end: 38, cues: [UUID()], activity: [.init(time: 30, kind: .elimination)])
+    let segments = FinalsPlayPlanner.includingReactions([reaction, nearFight], in: [fight], within: range)
+    #expect(segments.count == 2 && segments[0].cues.isEmpty)
+    #expect(segments[0].start == 5 && segments[0].end == 16)
+    #expect(segments[1].activity?.map(\.kind) == [.elimination, .reaction])
+    #expect(HighlightCounts(cues: [], segments: segments).eliminations == 0)
+    let source = recording(URL(fileURLWithPath: "/tmp"))
+    let report = ReelReport(jobID: UUID(), recordingID: source.id, sourceFingerprint: source.fingerprint,
+        detector: "synthetic fixture", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0,
+        scanSeconds: 0, cues: [], segments: [segments[0]], artifact: nil, voiceReactions: [reaction])
+    let saved = try JSONCoding.decoder().decode(ReelReport.self, from: JSONCoding.encoder().encode(report))
+    #expect(RecordingTimeline(range: range, cues: [], reactions: saved.voiceReactions ?? []).markers.first?.kind == .reaction)
+    let request = DailyMontageRequest.automatic(day: "2026-12-29", throughDay: nil, timeZone: "UTC")
+    let input = MontageSource(recording: source, report: saved)
+    let plan = DailyMontagePlanner.plan(request: request, sources: [input])
+    #expect(plan.clips.first?.activity?.first?.waveform == reaction.waveform)
+    #expect(DailyMontagePlanner.plan(request: request, sources: [input], selection: .init(voiceReactions: false)).clips.isEmpty)
+}
+
+@Test func reactionContextPreservesTheLeadInAndRespectsDeathsAndFeedback() throws {
+    let reaction = VoiceReaction(time: 21.25, kind: .laughter, strength: 0.48, waveform: [100, 220])
+    let fight = ReelSegment(start: 20, end: 37, cues: [UUID()], activity: [.init(time: 29.8, kind: .elimination)])
+    let range = ScanRange(start: 0, end: 60)
+    let joined = FinalsPlayPlanner.includingReactions([reaction], in: [fight], within: range)
+    #expect(joined.count == 1 && joined[0].start == 14.25 && joined[0].end == 37)
+    var death = HUDCue(kind: .death, timestamp: 18, evidence: "Fixture", ocrConfidence: 1)
+    death.samples = 3
+    let bounded = FinalsPlayPlanner.includingReactions([reaction], in: [], within: range, cues: [death])
+    #expect(bounded.first?.start == 18)
+    let ratings = (0..<3).map { index in
+        ClipReview(jobID: UUID(), index: index, rating: 1, comment: "", patterns: [.voiceOnly],
+                   recordingID: UUID(), source: range)
+    }
+    let taste = ClipPreferences(reviews: ratings)
+    #expect(FinalsPlayPlanner.includingReactions([reaction], in: [], within: range, preferences: taste).isEmpty)
+    #expect(FinalsPlayPlanner.includingReactions([reaction], in: [fight], within: range, preferences: taste).count == 1)
+}
+
+@Test func busyVoiceChatKeepsTheBestStandaloneReactionAndPreservesTheFight() {
+    let range = ScanRange(start: 0, end: 160)
+    let reactions = [
+        VoiceReaction(time: 10, kind: .raisedVoice, strength: 0.61, waveform: [1]),
+        VoiceReaction(time: 40, kind: .laughter, strength: 0.76, waveform: [2]),
+        VoiceReaction(time: 80, kind: .raisedVoice, strength: 0.58, waveform: [3]),
+        VoiceReaction(time: 120, kind: .raisedVoice, strength: 0.84, waveform: [4])
+    ]
+    let fight = ReelSegment(start: 79, end: 92, cues: [UUID()], activity: [.init(time: 83, kind: .elimination)])
+    let segments = FinalsPlayPlanner.includingReactions(reactions, in: [fight], within: range)
+    #expect(segments.count == 2)
+    #expect(segments.first?.activity?.first?.time == 40)
+    #expect(segments.last?.activity?.map(\.kind) == [.reaction, .elimination])
+    #expect(RecordingTimeline(range: range, cues: [], reactions: reactions).markers.count == 4)
+}
+
+@Test func speechSetupAbsorbsAnEarlierPeakAndKeepsTheReplyWithoutSavingWords() throws {
+    let laugh = VoiceReaction(time: 67, kind: .laughter, strength: 0.85, waveform: [33])
+    let peak = VoiceReaction(time: 54, kind: .raisedVoice, strength: 0.88, waveform: [44])
+    let speech = [
+        SpokenPhrase(start: 39, end: 46, text: "Scotty, the powerhouses are back"),
+        SpokenPhrase(start: 48, end: 51, text: "This is a synthetic fixture"),
+        SpokenPhrase(start: 53, end: 57, text: "Try the voice changer"),
+        SpokenPhrase(start: 59, end: 60, text: "Okay, here it goes"),
+        SpokenPhrase(start: 62, end: 63, text: "Ah, yeah", confidence: 0.33),
+        SpokenPhrase(start: 69, end: 72, text: "That sounds very strange")
+    ]
+    let context = try #require(DialogueContext.around(laugh, in: speech))
+    #expect(context.topic == .voiceEffect && context.start == 48 && context.end == 72)
+    #expect(!String(decoding: try JSONCoding.encoder().encode(context), as: UTF8.self).contains("synthetic fixture"))
+    let cuts = FinalsPlayPlanner.includingReactions([peak, laugh], in: [], within: .init(start: 0, end: 90), dialogue: [context])
+    #expect(cuts.count == 1 && cuts[0].start <= 48 && cuts[0].end >= 72)
+    #expect(cuts[0].activity?.count == 2)
+    #expect(DialogueContext.around(laugh, in: [.init(start: 65, end: 66, text: "Here we go, Scotty")]) == nil)
+    #expect(DialogueContext.around(peak, in: speech) == nil)
+    #expect(try !HighlightSelection(dialogueLeadIn: false).validated().usesDialogue)
+}
+
+@Test func spokenResponseCanExtendAFightWithoutRepeatingFootage() throws {
+    let laugh = VoiceReaction(time: 24, kind: .laughter, strength: 0.7, waveform: [10])
+    let speech = try #require(DialogueContext.around(laugh, in: [
+        .init(start: 19, end: 21, text: "Where did that go?"),
+        .init(start: 25, end: 29, text: "You almost got it")
+    ]))
+    let fight = ReelSegment(start: 5, end: 22, cues: [UUID()], activity: [.init(time: 18, kind: .elimination)])
+    let next = ReelSegment(start: 31, end: 45, cues: [UUID()])
+    let cuts = FinalsPlayPlanner.includingReactions([laugh], in: [fight, next], within: .init(start: 0, end: 50), dialogue: [speech])
+    #expect(cuts.count == 2 && cuts.first?.end == 30 && cuts.last?.start == 31)
+    #expect(cuts.first?.activity?.map(\.kind) == [.elimination, .reaction])
+}
+
+@Test func reviewedEditsKeepAnObjectiveEndingAndDropIsolatedShouts() {
+    let id = UUID()
+    let bounds = ScanRange(start: 0, end: 100)
+    let preferences = ClipPreferences(reviews: [.init(jobID: UUID(), index: 0, rating: 2, comment: "",
+        patterns: [.voiceOnly], recordingID: id, source: .init(start: 0, end: 12))])
+    var kill = HUDCue(kind: .elimination, timestamp: 30, evidence: "Fixture", ocrConfidence: 1)
+    kill.samples = 3
+    var paid = HUDCue(kind: .cashoutComplete, timestamp: 39, evidence: "Fixture", ocrConfidence: 1)
+    paid.samples = 3
+    let shout = VoiceReaction(time: 7, kind: .raisedVoice, strength: 0.9, waveform: [100])
+    let cuts = [ReelSegment(start: 0, end: 12, cues: [], activity: [ReelActivityCue(shout)]),
+                ReelSegment(start: 23, end: 35, cues: [kill.id], activity: [ReelActivityCue(kill)])]
+    let result = FinalsPlayPlanner.contextualEdits(cuts, cues: [kill, paid], reactions: [shout], range: bounds,
+        recording: id, selection: .init(), preferences: preferences)
+    #expect(result.count == 1)
+    #expect(result.first?.end == 42)
+    #expect(result.first?.activity?.map(\.kind) == [.elimination, .cashoutComplete])
+    var death = HUDCue(kind: .death, timestamp: 37, evidence: "Fixture", ocrConfidence: 1)
+    death.samples = 3
+    #expect(FinalsPlayPlanner.contextualEdits(cuts, cues: [kill, death, paid], reactions: [shout], range: bounds,
+        recording: id, selection: .init(), preferences: preferences).isEmpty)
+}
+
+@Test func bestOfFiltersByPlayerAndPlayLoadoutAndRetainsItsWindow() throws {
+    let item = recording(URL(fileURLWithPath: "/tmp"))
+    let focus = MontageFocus(days: 7, build: .medium, weapon: "model 1887")
+    let request = DailyMontageRequest(day: "2026-12-30", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+        transition: .cut, transitionSeconds: 0, title: nil, maxSeconds: 90, players: ["Max"], bestOf: focus)
+    let validated = try request.validated()
+    #expect(validated.window.duration == 7 * 86400)
+    #expect(validated.request.refreshingEdit().bestOf == focus)
+    let cues = [10.0, 13, 40, 43].map { time in
+        var event = HUDCue(kind: .elimination, timestamp: time, evidence: "Fixture", ocrConfidence: 1,
+                           perspective: .firstPerson, player: "max")
+        event.samples = 3
+        return event
+    }
+    let segments = [0, 2].map { index in
+        var caption = ReelCaption(cue: cues[index])
+        caption.loadout = .init(build: .medium, weapon: index == 0 ? "Model 1887" : "FCAR")
+        return ReelSegment(start: cues[index].firstSeen - 5, end: cues[index].firstSeen + 10,
+            cues: [cues[index].id, cues[index+1].id], caption: caption)
+    }
+    let report = ReelReport(jobID: UUID(), recordingID: item.id, sourceFingerprint: item.fingerprint,
+        detector: "fixture", detectorVersion: 1, range: .init(start: 0, end: 60), decodedFrames: 0,
+        sampledFrames: 0, scanSeconds: 0, cues: cues, segments: segments, artifact: nil)
+    let plan = DailyMontagePlanner.plan(request: validated.request, sources: [.init(recording: item, report: report)])
+    #expect(plan.clips.count == 1)
+    #expect(plan.clips.first?.caption?.loadout?.weapon == "Model 1887")
+    #expect(!focus.matches(player: "Jon", loadout: segments[0].caption?.loadout, players: ["max"]))
+    #expect(!focus.matches(nil))
+}
+
+@Test func laughterDetectorReadsTheSelectedAudioOnTheRecordingClock() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // A synthetic stereo tone checks decoding, timing and rejection. It is not evidence that real laughter is recognized.
+    let tone = directory.appendingPathComponent("synthetic-tone.wav")
+    try {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000 * 12))
+        buffer.frameLength = buffer.frameCapacity
+        let channels = try #require(buffer.floatChannelData)
+        for frame in 0..<Int(buffer.frameLength) {
+            let value = Float(sin(2 * Double.pi * 440 * Double(frame) / 48_000) * 0.4)
+            channels[0][frame] = value
+            channels[1][frame] = value
+        }
+        try AVAudioFile(forWriting: tone, settings: format.settings).write(from: buffer)
+    }()
+    let range = ScanRange(start: 4, end: 10)
+    let windows = try await LaughterDetector.windows(source: tone, within: range)
+    let first = try #require(windows.first), last = try #require(windows.last)
+    #expect(zip(windows, windows.dropFirst()).allSatisfy { $1.start - $0.start < 0.2 })
+    #expect(abs(first.start - 4) < 0.1 && abs(first.end - first.start - 1.5) < 0.1)
+    #expect(last.end > 9 && last.end <= 10.1)
+    #expect(windows.allSatisfy { (0...1).contains($0.confidence) })
+    #expect(try await LaughterDetector.windows(source: tone, within: range) == windows)
+    #expect(try await LaughterDetector.laughs(source: tone, within: range).isEmpty)
+
+    let silent = directory.appendingPathComponent("synthetic-no-audio.mp4")
+    try await writeSolidVideo(to: silent, width: 320, height: 180, pixel: 0xFF20_2020)
+    #expect(try await LaughterDetector.windows(source: silent, within: .init(start: 0, end: 0.5)).isEmpty)
+}
+
+private func canTranscribe() async -> Bool {
+    guard #available(macOS 26, *) else { return false }
+    return await SpeechTranscriber.installedLocales.contains { $0.language.languageCode == .english }
+}
+
+@Test(.enabled("Needs macOS 26 and an installed English speech model") { await canTranscribe() })
+func transcriberKeepsTheRecordingClock() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // Synthetic speech checks timing and wiring. It is not evidence of accuracy on real voice chat.
+    let speech = directory.appendingPathComponent("synthetic-speech.aiff")
+    let say = Process()
+    say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+    say.arguments = ["-v", "Samantha", "-o", speech.path, "[[slnc 4000]] I should not have pushed that. [[slnc 1000]]"]
+    try say.run()
+    say.waitUntilExit()
+    try #require(say.terminationStatus == 0)
+    let duration = try await AVURLAsset(url: speech).load(.duration).seconds
+    for start in [0.0, 2.0] {
+        let moment = try #require(try await VoiceTranscriber.frustration(source: speech, within: .init(start: start, end: duration)).first)
+        #expect(abs(moment.firstSeen - 4) < 0.7 && moment.lastSeen <= duration + 0.1)
+    }
+    let silent = directory.appendingPathComponent("synthetic-no-audio.mp4")
+    try await writeSolidVideo(to: silent, width: 320, height: 180, pixel: 0xFF20_2020)
+    #expect(try await VoiceTranscriber.phrases(source: silent, within: .init(start: 0, end: 0.5)).isEmpty)
 }

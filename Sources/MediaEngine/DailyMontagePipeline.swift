@@ -30,6 +30,9 @@ public struct DailyMontagePipeline: Sendable {
                                instances: InstanceHub? = nil, roster: [String] = [],
                                rebuilding: Bool = false, priorPlan: DailyMontagePlan? = nil) async throws -> PersistentJob {
         var plan = try await plan(input, in: store, instances: instances, roster: roster)
+        if input.bestOf != nil && plan.clips.isEmpty {
+            throw PlatformError.invalid("No standout plays matched these filters. Try a longer period or a different player, class or weapon.")
+        }
         if input.rankedOnly && plan.clips.isEmpty {
             throw PlatformError.invalid("No finished highlights had a confirmed Ranked mode in this season.")
         }
@@ -96,7 +99,8 @@ public struct DailyMontagePipeline: Sendable {
                 sources.append(.init(recording: source.recording, report: source.report, sessionRange: range, rankedRanges: ranked))
             }
         }
-        let initial = DailyMontagePlanner.plan(request: request, sources: sources, selection: selection, presentation: presentation)
+        let initial = DailyMontagePlanner.plan(request: request, sources: sources, selection: selection,
+                                               presentation: presentation, preferences: try await store.clipPreferences())
         let sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.recording.id, $0) })
         var decorated: [MontageClip] = []
         for var clip in initial.clips {
@@ -119,7 +123,7 @@ public struct DailyMontagePipeline: Sendable {
         let remote = try await instances.childClips(request: request, window: window, selection: selection,
                                                     localFingerprints: Set(local.clips.map(\.sourceFingerprint)), roster: roster)
         var angles = remote.angles
-        if role == .parent, request.includeChildren != false, !remote.summaries.isEmpty {
+        if role == .parent, request.bestOf == nil, request.includeChildren != false, !remote.summaries.isEmpty {
             let players = Set(request.players ?? [])
             for source in try await store.montageAngleSources(in: window, dateBasis: request.dateBasis) {
                 // The accepted-play report may differ from the latest analysis for this recording.

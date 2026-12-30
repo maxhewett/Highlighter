@@ -26,7 +26,8 @@
   text-decoration: none;
   transition: background var(--durations-fast), color var(--durations-fast);
 }
-.settings-navigation a[aria-current], .settings-navigation a:hover {
+.settings-navigation a[aria-current] { color: var(--colors-text); }
+.settings-navigation a:hover:not([aria-current]) {
   color: var(--colors-text);
   background: var(--colors-surface);
 }
@@ -102,3 +103,22 @@
 }
 .instance-children small, .instance-addresses { display: block; overflow-wrap: anywhere; color: var(--colors-secondary-text); }
 .instance-key input { font-family: monospace; }
+.settings-group.settings-voices { grid-template-columns: minmax(0, 620px); }
+.settings-voices :is(select, input:not([type=checkbox])) {
+  min-width: 0; min-height: 44px; padding: 8px 10px;
+  color: var(--colors-text); background: var(--colors-background);
+  border: 1px solid var(--colors-border); border-radius: var(--radii-small);
+}
+.settings-voices small { color: var(--colors-secondary-text); }
+.settings-voices form { display: flex; gap: 8px; }
+.settings-voices form > :is(input:not([type=number]), select) { flex: 1; }
+.settings-voices .text-button { min-height: 44px; }
+.voice-setup { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-voices .voice-recheck input { width: 88px; }
+.voice-recheck + p { margin-top: 10px; }
+@media (max-width: 660px) {
+  .settings-voices button { min-height: 44px; }
+  .voice-recheck { flex-wrap: wrap; }
+  .settings-voices form.voice-recheck select { flex: 1 0 100%; }
+  .voice-recheck button { flex: 1; }
+}
