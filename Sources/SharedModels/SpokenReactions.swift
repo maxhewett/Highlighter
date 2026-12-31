@@ -20,10 +20,14 @@ public struct DialogueContext: Codable, Sendable, Equatable {
     public let end: Double
     public let topic: Topic
 
-    /// Join nearby turns around laughter. A high transcription confidence alone cannot identify a speaker.
+    /// Join nearby turns around a reaction. A high transcription confidence alone cannot identify a speaker.
     public static func around(_ laugh: VoiceReaction, in phrases: [SpokenPhrase]) -> Self? {
         guard laugh.kind == .laughter else { return nil }
-        let time = laugh.time
+        return conversation(around: laugh, in: phrases)
+    }
+
+    public static func conversation(around reaction: VoiceReaction, in phrases: [SpokenPhrase]) -> Self? {
+        let time = reaction.time
         let lines = phrases.filter {
             $0.start.isFinite && $0.end.isFinite && $0.end > $0.start && $0.confidence >= 0.35 &&
             $0.start >= time - 30 && $0.start <= time + 8 && !$0.text.isEmpty
@@ -47,7 +51,11 @@ public struct DialogueContext: Codable, Sendable, Equatable {
         let reliable = (lead + reply).filter { $0.confidence >= 0.45 }
         let words = reliable.map { $0.text.lowercased() }.joined(separator: " ")
         let topic: Topic
-        if words.contains("voice changer") || words.contains("voice filter") { topic = .voiceEffect }
+        if reaction.kind == .raisedVoice {
+            // A shout alone is weak evidence. Require an earlier intelligible turn.
+            guard lead.contains(where: { $0.end <= time - 1 && $0.confidence >= 0.5 && $0.text.split(separator: " ").count >= 3 }) else { return nil }
+            topic = .conversation
+        } else if words.contains("voice changer") || words.contains("voice filter") { topic = .voiceEffect }
         else if words.contains("just joking") || words.contains("just kidding") { topic = .banter }
         else if lead.contains(where: { $0.confidence >= 0.5 && $0.text.split(separator: " ").count >= 3 }) {
             topic = .conversation

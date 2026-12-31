@@ -290,6 +290,17 @@ public struct MontageCommentEdit: Codable, Sendable {
     }
 }
 
+/// Evidence used while planning a camera change. Source and export times differ for child reels.
+public struct MontageTiming: Codable, Sendable, Equatable {
+    public let clock: RecordingMatchClock
+    public let observations: [RecordingAngleObservation]
+
+    public init(clock: RecordingMatchClock, observations: [RecordingAngleObservation]) {
+        self.clock = clock
+        self.observations = observations
+    }
+}
+
 public struct MontageClip: Codable, Sendable, Equatable {
     public let recordingID: UUID
     public let sourceFingerprint: String
@@ -304,6 +315,7 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public let childRecording: ChildMontageRecording?
     public var playerCard: MontagePlayerCard?
     public var angleCues: [MontageAngleCue]?
+    public var timing: MontageTiming?
     public var alternateAngle: Bool?
     /// This shot continues the preceding shot on the same game timeline.
     public let cameraCut: Bool?

@@ -27,7 +27,11 @@ public enum DailyMontagePlanner {
             switch source.report.editorVersion {
             case ReelReport.currentEditorVersion:
                 segments = source.report.segments
-            case 6, 7, 8:
+            case 9 where selection.detectsVoiceReactions && request.bestOf == nil && players.isEmpty:
+                let deaths = source.report.cues.filter { $0.kind == .death && $0.samples >= 2 }.map(\.firstSeen)
+                segments = FinalsPlayPlanner.joinedReactions(source.report.segments, deaths: deaths,
+                    dialogue: selection.usesDialogue ? source.report.dialogueContexts ?? [] : [])
+            case 6, 7, 8, 9:
                 segments = source.report.segments
             case 5 where source.report.voiceReactions != nil:
                 // Preserve the saved cut points when upgrading reaction-heavy exports.
@@ -63,7 +67,7 @@ public enum DailyMontagePlanner {
                 let adjustment = preferences.adjustment(for: patterns)
                 let rating = preferences.rating(for: source.recording.id, source: .init(start: segment.start, end: segment.end))
                 if request.bestOf != nil, rating == 1 || rating == 2 { return nil }
-                if allEvidence.isEmpty {
+                func voiceCandidate() -> Candidate? {
                     guard !reactions.isEmpty, players.isEmpty, request.bestOf == nil else { return nil }
                     let clip = MontageClip(recordingID: source.recording.id, sourceFingerprint: source.recording.fingerprint,
                         sourceReelID: source.report.jobID, recordingTitle: source.recording.displayTitle,
@@ -72,6 +76,7 @@ public enum DailyMontagePlanner {
                     return Candidate(clip: clip, recordedAt: source.recording.recordedAt, score: contextScore + adjustment * 2,
                         cues: [], qualifying: [], participation: [], keepEnd: false, rankedPlayers: [], savedCaption: nil)
                 }
+                if allEvidence.isEmpty { return voiceCandidate() }
                 let matchesCaption = segment.caption?.player.map { players.contains($0.lowercased()) } == true
                 let matched = players.isEmpty ? allEvidence : allEvidence.filter { cue in
                     cue.player.map { players.contains($0.lowercased()) } ?? (matchesCaption && (cue.kind.isObjective || cue.kind.isHeard))
@@ -102,7 +107,7 @@ public enum DailyMontagePlanner {
                 )
                 guard let moment = HighlightScoring.moment(in: scoped, selection: selection, streak: segment.streak?.within(
                     ScanRange(start: start, end: end)
-                ), participation: participation) else { return nil }
+                ), participation: participation) else { return voiceCandidate() }
                 if let focus = request.bestOf {
                     let card = segment.caption
                     let owner = moment.primary.player ?? card?.player
@@ -116,7 +121,7 @@ public enum DailyMontagePlanner {
                         (cue.kind != .cashoutComplete || selection.includeRoutineCashouts == true ||
                          moment.story.requiredActivity.contains(ReelActivityCue(cue)))
                 }
-                if evidence.count < allEvidence.count, let first = evidence.first, let last = evidence.last {
+                if reactions.isEmpty, evidence.count < allEvidence.count, let first = evidence.first, let last = evidence.last {
                     // A legacy cut built around a routine payout may have a long idle lead-out.
                     start = max(start, min(first.firstSeen - 9, moment.story.requiredWindow?.start ?? first.firstSeen))
                     end = min(end, max(last.firstSeen + 6, last.lastSeen + 3))
@@ -161,6 +166,8 @@ public enum DailyMontagePlanner {
             }
             var start = clip.start, end = clip.end
             if clip.duration > remaining {
+                // A cut through a conversation can lose the setup or the reply.
+                guard clip.activity?.contains(where: { $0.kind == .reaction }) != true else { continue }
                 // Trim spare context only. Keep the first and last cue of the play together.
                 guard remaining >= 4 else { continue }
                 if let first = candidate.cues.first, let last = candidate.cues.last {
@@ -275,7 +282,11 @@ public enum DailyMontagePlanner {
             return DailyMontagePlan(request: local.request, clips: selected, presentation: local.presentation, frameStyle: local.frameStyle)
         }
         let pool = priority.map { picks[$0].clip } + angles
-        let edited = arrangePerspectives(selected, pool: pool, budget: budget)
+        let edited = arrangePerspectives(selected, pool: pool, budget: budget).map { clip in
+            var output = clip
+            output.timing = nil
+            return output
+        }
         return DailyMontagePlan(request: local.request, clips: edited, presentation: local.presentation, frameStyle: local.frameStyle)
     }
 
@@ -337,12 +348,22 @@ public enum DailyMontagePlanner {
         var remaining = Set(clips.indices)
         var edited: [MontageClip] = []
         var free = max(0, budget - clips.reduce(0) { $0 + $1.duration })
-        var extraSlots = 24 - clips.count
+        // A camera switch is part of the selected play. Reserve room for switches
+        // even when the 24-play selection is full.
+        var extraSlots = 48 - clips.count
         for index in clips.indices where remaining.remove(index) != nil {
             let play = clips[index]
             let paired = remaining.sorted().lazy.compactMap { other -> (Int, [MontageClip])? in
                 let next = clips[other]
-                guard let (here, there) = sharedEvent(play, next) else { return nil }
+                let commonEvent = sharedEvent(play, next)
+                if commonEvent == nil, let offset = synchronizedOffset(play, next) {
+                    guard let cut = interleave(play, next, offset: offset) else { return nil }
+                    guard cut.count - 2 <= extraSlots, duration(of: cut) <= play.duration + next.duration + free + 0.001 else {
+                        return nil
+                    }
+                    return (other, cut)
+                }
+                guard let (here, there) = commonEvent else { return nil }
                 let keepFirst = editorialScore(play) >= editorialScore(next)
                 let main = keepFirst ? play : next
                 let second = keepFirst ? next : play
@@ -366,6 +387,13 @@ public enum DailyMontagePlanner {
                 continue
             }
             let cut = extraSlots > 0 ? pool.lazy.compactMap { source -> [MontageClip]? in
+                if sharedEvent(play, source) == nil, let offset = synchronizedOffset(play, source),
+                   !clips.contains(where: {
+                       $0.sourceFingerprint == source.sourceFingerprint && synchronizedOffset(play, $0) != nil
+                   }), let cut = insertAngle(play, source, offset: offset),
+                   cut.count - 1 <= extraSlots, duration(of: cut) <= play.duration + free + 0.001 {
+                    return cut
+                }
                 guard let (here, there) = sharedEvent(play, source),
                       !clips.contains(where: {
                           $0.sourceFingerprint == source.sourceFingerprint && sharedEvent(play, $0) != nil
@@ -387,6 +415,152 @@ public enum DailyMontagePlanner {
 
     private static func duration(of clips: [MontageClip]) -> Double {
         clips.reduce(0) { $0 + $1.duration }
+    }
+
+    private struct Reading {
+        let time: Double
+        let captures: [Date]
+        let clock: Int?
+        let payout: Int?
+        let target: String
+    }
+
+    private static func readings(_ clip: MontageClip) -> [Reading] {
+        let linked = (clip.angleCues ?? []).map {
+            Reading(time: $0.time, captures: [$0.captureTime], clock: $0.roundSecondsRemaining,
+                    payout: $0.kind == .cashoutComplete ? $0.cashGain : nil, target: $0.target)
+        }
+        guard let timing = clip.timing, timing.clock.duration.isFinite, timing.clock.duration > 0,
+              let player = clip.playerCard.flatMap({ WatchRoster.handle($0.name) }) else { return linked }
+        let clock = timing.clock
+        let observations = timing.observations.prefix(96).compactMap { observation -> Reading? in
+            let time = observation.displayTime ?? observation.time
+            guard time >= clip.start, time < clip.end, observation.time >= 0, observation.time < clock.duration,
+                  observation.clock != nil || (observation.kind == .cashoutComplete && (observation.cashGain ?? 0) > 0),
+                  WatchRoster.handle(observation.player) == player, !linked.contains(where: { $0.time == time }) else { return nil }
+            let timestamp = clock.timestamp.addingTimeInterval(observation.time)
+            return Reading(time: time, captures: [timestamp, timestamp.addingTimeInterval(-clock.duration)],
+                           clock: observation.clock, payout: observation.kind == .cashoutComplete ? observation.cashGain : nil,
+                           target: observation.target)
+        }
+        return linked + observations
+    }
+
+    /// A clock reading identifies a point in a round, even when the players hit different opponents.
+    /// A shared payout confirms the fight when one recording has no personal match history.
+    private static func synchronizedOffset(_ first: MontageClip, _ second: MontageClip) -> Double? {
+        guard first.sourceFingerprint != second.sourceFingerprint,
+              let a = first.playerCard.flatMap({ WatchRoster.handle($0.name) }),
+              let b = second.playerCard.flatMap({ WatchRoster.handle($0.name) }), a != b,
+              first.caption?.perspective != .spectator, second.caption?.perspective != .spectator,
+              first.streak?.fastForwards.isEmpty != false, second.streak?.fastForwards.isEmpty != false else { return nil }
+        if let map = first.arena?.map, let other = second.arena?.map, map.caseInsensitiveCompare(other) != .orderedSame {
+            return nil
+        }
+        let left = first.angleCues ?? [], right = second.angleCues ?? []
+        let rounds = Set(left.compactMap(\.roundID)), others = Set(right.compactMap(\.roundID))
+        let sameRound = rounds.count == 1 && rounds == others
+        if !rounds.isEmpty && !others.isEmpty && rounds.isDisjoint(with: others) { return nil }
+        if !sameRound && !left.isEmpty && !right.isEmpty && Set(left.map(\.matchID)).isDisjoint(with: right.map(\.matchID)) {
+            return nil
+        }
+        let one = readings(first), two = readings(second)
+        let matchingMap = first.arena?.map != nil && first.arena?.map?.caseInsensitiveCompare(second.arena?.map ?? "") == .orderedSame
+        var payments: [Double] = []
+        var countdowns: [Double] = []
+        for x in one {
+            for y in two {
+                let delta = y.time - x.time
+                guard x.captures.contains(where: { date in
+                    y.captures.contains { abs(date.timeIntervalSince($0)) <= 15 }
+                }) else { continue }
+                let payout = x.payout == y.payout && (x.payout ?? 0) > 0
+                if payout {
+                    let agrees = one.contains { a in
+                        two.contains { b in
+                            guard let l = a.clock, let r = b.clock, (0...3600).contains(l), (0...3600).contains(r),
+                                  abs(a.time - x.time) <= 35, abs(b.time - y.time) <= 35 else { return false }
+                            return abs((b.time - a.time) + Double(r - l) - delta) <= 1.5
+                        }
+                    }
+                    if agrees { payments.append(delta) }
+                } else if sameRound || (matchingMap && x.target.count >= 3 && x.target == y.target),
+                          let l = x.clock, let r = y.clock,
+                          (0...3600).contains(l), (0...3600).contains(r),
+                          abs(l - r) <= 5, x.payout == nil, y.payout == nil {
+                    countdowns.append(delta + Double(r - l))
+                }
+            }
+        }
+        // The banner is a more precise cut point than the integer countdown.
+        let offsets = payments.isEmpty ? countdowns : payments
+        guard let low = offsets.min(), let high = offsets.max(), high - low <= 1.5 else { return nil }
+        let offset = (low + high) / 2
+        let overlap = min(first.end, second.end - offset) - max(first.start, second.start - offset)
+        return overlap >= 2 ? offset : nil
+    }
+
+    /// Keep the stronger play as the backbone. Show the other camera's actions in its gaps,
+    /// then continue on that camera if it has a distinct ending.
+    private static func interleave(_ first: MontageClip, _ second: MontageClip, offset: Double) -> [MontageClip]? {
+        let keepFirst = editorialScore(first) >= editorialScore(second)
+        let primary = keepFirst ? first : second
+        let alternate = keepFirst ? second : first
+        let shift = keepFirst ? offset : -offset
+        let arena = ReelArena(map: primary.arena?.map ?? alternate.arena?.map,
+                              mode: primary.arena?.mode ?? alternate.arena?.mode)
+        var result: [MontageClip] = []
+        var position = primary.start
+        func append(_ source: MontageClip, _ start: Double, _ end: Double, alternate: Bool) {
+            guard end - start >= 1 else { return }
+            result.append(shot(source, keeping: .init(start: start, end: end), cameraCut: !result.isEmpty,
+                               alternate: alternate, arena: arena))
+        }
+        let protected = (primary.activity ?? []).map(\.time).sorted()
+        let story = primary.caption?.story?.requiredWindow
+        if let lead = independentShot(alternate, within: .init(start: alternate.start, end: primary.start + shift)) {
+            result.append(lead)
+        }
+        for action in (alternate.activity ?? []).sorted(by: { $0.time < $1.time }) {
+            let time = action.time - shift
+            guard time >= position + 2, time < primary.end, action.kind != .cashoutComplete else { continue }
+            let before = protected.last(where: { $0 <= time }) ?? -.infinity
+            let after = protected.first(where: { $0 > time }) ?? .infinity
+            let start = max(position + 1, alternate.start - shift, before + 1, time - 2)
+            var end = min(primary.end, alternate.end - shift, after - 0.8, start + 6)
+            if after == .infinity && alternate.end - shift >= primary.end { end = alternate.end - shift }
+            guard start <= time - 0.5, end >= time + 0.75, end - start >= 2,
+                  end >= primary.end || primary.end - end >= 1,
+                  story.map({ $0.end <= start || $0.start >= end }) ?? true else { continue }
+            append(primary, position, start, alternate: false)
+            append(alternate, start + shift, end + shift, alternate: true)
+            position = end
+        }
+        append(primary, position, primary.end, alternate: false)
+        if position <= primary.end, alternate.end - shift >= primary.end + 1,
+           alternate.activity?.contains(where: { $0.time >= primary.end + shift }) == true {
+            append(alternate, primary.end + shift, alternate.end, alternate: true)
+        }
+        return result.contains { $0.alternateAngle == true } ? result : nil
+    }
+
+    private static func insertAngle(_ play: MontageClip, _ source: MontageClip, offset: Double) -> [MontageClip]? {
+        let actions = readings(source).filter { $0.payout == nil && $0.clock != nil }
+        for action in actions {
+            let time = action.time - offset
+            let start = max(play.start + 1, source.start - offset, time - 1.5)
+            let next = play.activity?.filter { $0.time > time }.map(\.time).min() ?? .infinity
+            let end = min(play.end - 1, source.end - offset, start + 5, next - 0.8)
+            guard start <= time - 0.5, end >= time + 0.75,
+                  play.activity?.contains(where: { $0.time >= start - 0.8 && $0.time < end + 0.8 }) != true,
+                  play.caption?.story?.requiredWindow.map({ $0.end <= start || $0.start >= end }) ?? true else { continue }
+            return [
+                shot(play, keeping: .init(start: play.start, end: start)),
+                shot(source, keeping: .init(start: start + offset, end: end + offset), cameraCut: true, alternate: true, arena: play.arena),
+                shot(play, keeping: .init(start: end, end: play.end), cameraCut: true)
+            ]
+        }
+        return nil
     }
 
     private static func independentShot(_ source: MontageClip, within range: ScanRange) -> MontageClip? {

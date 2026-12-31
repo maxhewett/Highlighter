@@ -154,7 +154,7 @@ public struct HighlightPipeline: Sendable {
         let dialogue: [DialogueContext]?
         if !selection.usesDialogue || (scan.dialogueContexts != nil && scan.editorVersion == ReelReport.currentEditorVersion) {
             dialogue = scan.dialogueContexts
-        } else if let reactions, reactions.contains(where: { $0.kind == .laughter }) {
+        } else if let reactions, !reactions.isEmpty {
             do {
                 dialogue = try await VoiceTranscriber.contexts(source: source, within: scan.range, reactions: reactions)
             } catch is CancellationError {

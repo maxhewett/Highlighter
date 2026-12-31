@@ -385,6 +385,14 @@ Run only one build/test command at a time using `python3 Scripts/xcode.py`. The 
 
 Runtime JSON reports in ignored var/ contain local measurements and library state. Source transfer archives intentionally omit those reports, media, configuration, node_modules and build caches.
 
+## Automatic reels and voice context — 2026-12-31
+
+The Server scheme passed 97 Core tests and 42 Server tests. The paired scheduler test exercised automatic selection, rendering and delivery to a test transport. The reaction fixture kept a fight, shout and laugh together and split them at a death. The daily planner joined a saved version 9 fight and reaction, preserved the voice marker and respected the voice opt-out. A replay of the Dec 30 selected clip metadata retained the three perspective changes in the SYS$HORIZON fight. The child’s remaining reaction-only exports lack source timestamps, so the replay could not establish that they were continuous. These checks did not include a new render of the real recordings or a live Discord post.
+
+## Camera alignment — 2026-12-31
+
+The Server scheme passed 96 Core tests and 42 Server tests. The regression uses the Dec 30 SYS$HORIZON timing with fixture identities. It covers a missing local match, inconsistent countdowns, conflicting rounds and an alternate recording without a qualifying highlight. An offline replay of the seven selected shots from the real reel produced one continuous edit of the fight with three camera changes. The planned footage fell from 140.90 to 112.03 seconds before the opener and transitions. This check used saved timestamps and the paired session manifest. The revised video still needs a playback review.
+
 ## Contributor balance and original recording angles
 
 The Server suite uses synthetic cues to verify that a child’s stronger plays survive a tight reel budget alongside local clips. It also checks that a contributor with a long streak and two shorter plays can contribute both shorter plays within their share. A paired server test renders a daily reel with a child’s exported highlight and an alternate angle from a different child recording that produced no export. Both angles use evidence from the same match. The test exercises the actual HTTP video route and rejects a stale recording fingerprint. Confirmation against live gameplay still depends on usable match timing and recognized opponent names from each camera.

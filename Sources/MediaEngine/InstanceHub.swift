@@ -1,3 +1,4 @@
+import ClipEngine
 import CryptoKit
 import Darwin
 import Foundation
@@ -467,7 +468,15 @@ public actor InstanceHub {
         let cues = Dictionary(source.report.cues.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var offset = 0.0
         var plays: [SharedHighlightPlay] = []
-        for segment in source.report.segments {
+        // Only continuous original ranges can become one play in an already-rendered export.
+        let segments: [ReelSegment]
+        if source.report.editorVersion == 9 {
+            let deaths = source.report.cues.filter { $0.kind == .death && $0.samples >= 2 }.map(\.firstSeen)
+            segments = FinalsPlayPlanner.joinedReactions(source.report.segments, deaths: deaths, dialogue: [], exported: true)
+        } else {
+            segments = source.report.segments
+        }
+        for segment in segments {
             let seconds = segment.streak?.elapsed(at: segment.end, from: segment.start) ?? segment.duration
             guard seconds.isFinite, seconds > 0 else { return nil }
             defer { offset += seconds }
@@ -491,7 +500,7 @@ public actor InstanceHub {
                 let continuous = segment.streak?.fastForwards.contains { $0.start < range.end && $0.end > range.start } != true
                 let angles = continuous ? angleCues(source.report.cues, range: range, timeline: timeline,
                                                     mapTime: displayTime).filter { $0.time < end } : []
-                let pending = continuous && angles.isEmpty ? source.report.cues.lazy.filter {
+                let pending = continuous ? source.report.cues.lazy.filter {
                     $0.firstSeen >= range.start && $0.firstSeen < range.end
                 }.compactMap { RecordingAngleObservation(cue: $0, displayTime: displayTime($0.firstSeen)) }.prefix(16).map { $0 } : []
                 let arena = ReelArena.at(segment.caption?.timestamp ?? (range.start + range.end) / 2, in: timeline,
@@ -766,7 +775,9 @@ public actor InstanceHub {
             }
             let previousCount = clips.count
             for highlight in response.highlights {
-                let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection,
+                let clock = sharedRecordings.first { $0.recordingID == highlight.recordingID &&
+                    $0.recordingFingerprint == highlight.recordingFingerprint }?.captureClock
+                let picks = Self.candidates(highlight, from: link.child, players: players, selection: selection, clock: clock,
                                             timeline: timelines[highlight.recordingID] ?? [])
                     .filter { !request.rankedOnly || $0.arena?.isRanked == true }
                     .filter { clip in
@@ -817,10 +828,15 @@ public actor InstanceHub {
               let player = WatchRoster.handle(card.name), players.isEmpty || players.contains(player) else { return nil }
         let projected = (recording.observations ?? []).prefix(96).compactMap { $0.angle(in: timeline, displayTime: $0.time) }
         let cues = validAngleCues((recording.cues.isEmpty ? projected : recording.cues).prefix(48), within: range)
-        guard !cues.isEmpty else { return nil }
-        return MontageClip(recordingID: recording.recordingID, sourceFingerprint: recording.recordingFingerprint,
+        let observations = Array((recording.observations ?? []).prefix(96))
+        guard !cues.isEmpty || (recording.captureClock != nil && !observations.isEmpty) else { return nil }
+        var clip = MontageClip(recordingID: recording.recordingID, sourceFingerprint: recording.recordingFingerprint,
             sourceReelID: recording.analysisID, recordingTitle: String(recording.title.prefix(160)),
             start: range.start, end: range.end, playerCard: card, angleCues: cues, childRecording: child)
+        if let clock = recording.captureClock, !observations.isEmpty {
+            clip.timing = MontageTiming(clock: clock, observations: observations)
+        }
+        return clip
     }
 
     private static func validAngleCues(_ cues: ArraySlice<MontageAngleCue>, within range: ScanRange) -> [MontageAngleCue] {
@@ -855,6 +871,7 @@ public actor InstanceHub {
 
     private static func candidates(_ highlight: SharedHighlight, from child: InstanceChild,
                                    players: Set<String>, selection: HighlightSelection,
+                                   clock: RecordingMatchClock? = nil,
                                    timeline: [RecordingMatchSpan] = []) -> [MontageClip] {
         guard (1...maximumHighlightBytes).contains(highlight.bytes), highlight.duration.isFinite,
               highlight.duration > 0, validDigest(highlight.sha256),
@@ -889,11 +906,15 @@ public actor InstanceHub {
             let verified = (play.angleObservations ?? []).first.flatMap {
                 ReelArena.at($0.time, in: timeline)
             }
-            return MontageClip(recordingID: highlight.recordingID, sourceFingerprint: highlight.recordingFingerprint,
+            var clip = MontageClip(recordingID: highlight.recordingID, sourceFingerprint: highlight.recordingFingerprint,
                                sourceReelID: highlight.reelID, recordingTitle: title, start: play.start, end: play.end,
                                activity: events, child: media, playerCard: card, angleCues: angles,
                                capturedAt: play.capturedAt,
                                arena: ReelArena(map: verified?.map ?? play.arena?.map, mode: verified?.mode ?? play.arena?.mode))
+            if let clock, let observations = play.angleObservations, !observations.isEmpty {
+                clip.timing = MontageTiming(clock: clock, observations: Array(observations.prefix(16)))
+            }
+            return clip
         }
     }
 

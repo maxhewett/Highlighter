@@ -909,7 +909,7 @@ public actor LibraryStore {
            let report = try reel(previous.id), report.sourceFingerprint == recording.fingerprint,
            report.editorVersion == ReelReport.currentEditorVersion,
            !selection.detectsVoiceReactions || recording.metadata?.audioTracks == 0 || report.voiceReactions != nil,
-           !selection.usesDialogue || report.voiceReactions?.contains(where: { $0.kind == .laughter }) != true || report.dialogueContexts != nil,
+           !selection.usesDialogue || report.voiceReactions?.isEmpty != false || report.dialogueContexts != nil,
            !automaticFinals || report.finalsContext == .matched,
            !report.needsCashoutContextReview, !report.needsCashoutSequenceReview,
            !report.needsLaughterReview(for: selection), !report.needsFrustrationReview(for: selection) {

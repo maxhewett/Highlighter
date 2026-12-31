@@ -879,7 +879,7 @@ public struct ReelIdentity: Codable, Sendable, Equatable {
 }
 
 public struct ReelReport: Codable, Sendable {
-    public static let currentEditorVersion = 9
+    public static let currentEditorVersion = 10
     public let jobID: UUID
     public let recordingID: UUID
     public let sourceFingerprint: String

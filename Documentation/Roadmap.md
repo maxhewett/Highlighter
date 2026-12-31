@@ -64,6 +64,7 @@
 - [x] H08d Shortlist up to two substantial plays per recording, protect contextual payouts and suppress isolated shouts in feedback-informed edits.
 - [x] H08e Build Best of reels across a selected period or all time with optional player, class and weapon filters.
 - [x] H08f Use on-device English speech timings to protect the lead-in and response around laughter, with an opt-out and a local diagnostic.
+- [x] H08h Keep connected voice reactions and nearby action in one source sequence, including locally recognized replies to raised voices.
 - [ ] H08g Validate game-announcer filtering and conversation boundaries on more reviewed recordings.
 - [ ] H08b Calibrate reaction thresholds on annotated voice chat, game dialogue and crowd noise across multiple recording setups.
 - [x] H09 Re-edit saved analyses, show play boundaries, and give downloaded highlights descriptive names.
@@ -194,6 +195,7 @@
 - [x] U04c Balance the session reel by contributor and include verified alternate angles from recordings that produced no export.
 - [x] U04d Browse recent games with connected camera coverage and group corroborated plays using round clock and payout evidence.
 - [ ] U04e Calibrate round-start and scoreboard alignment across game modes with reviewed, synchronized recordings.
+- [x] U04f Align overlapping plays with a shared payout and consistent round clocks when one player's match history is missing. Use the second camera for distinct actions inside the fight.
 - [x] U05 Persist recent operational diagnostics and copy contextual logs from errors in the WebUI.
 - [x] U06 Show recent reels, highlights, coaching, saved Finals ID scores, job progress and Discord delivery status on Home. Keep primary destinations visible and group secondary tools.
 

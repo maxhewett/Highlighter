@@ -30,18 +30,18 @@ public enum FinalsPlayPlanner {
                                           within range: ScanRange, cues: [HUDCue] = [],
                                           preferences: ClipPreferences = .init(), dialogue: [DialogueContext] = []) -> [ReelSegment] {
         var segments = cuts
+        let deaths = cues.filter { $0.kind == .death && $0.samples >= 2 }.map(\.firstSeen)
         for reaction in reactions.sorted(by: { $0.time < $1.time }) {
             let time = reaction.time
             guard time >= range.start, time < range.end else { continue }
             // A respawn separates unrelated fights. Keep the death itself if it explains the reaction.
-            let deaths = cues.filter { $0.kind == .death && $0.samples >= 2 }.map(\.firstSeen)
             let priorDeath = deaths.filter { $0 < time - 2 }.max() ?? range.start
             let nextDeath = deaths.filter { $0 > time }.min() ?? range.end
             let context = cues.filter {
-                $0.visibleOnRecordingTimeline && $0.firstSeen >= max(priorDeath, time - 9) &&
-                    $0.firstSeen <= min(nextDeath, time + 10)
+                $0.visibleOnRecordingTimeline && $0.firstSeen >= max(priorDeath, time - 15) &&
+                    $0.firstSeen <= min(nextDeath, time + 12)
             }
-            let action = context.filter { $0.suitableForReel && !$0.deathOverlay }
+            let action = context.filter { $0.suitableForReel && !$0.deathOverlay && !$0.kind.isHeard }
             let speech = dialogue.first { $0.reactionTime == time }
             let lead = max(range.start, priorDeath, min(time - 7, (action.map(\.firstSeen).min() ?? time) - 3,
                                                         (speech?.start ?? time) - 0.65))
@@ -50,31 +50,26 @@ public enum FinalsPlayPlanner {
             let index = segments.firstIndex { $0.end > time } ?? segments.count
             let before = index > 0 ? segments[index - 1].end : range.start
             let after = index < segments.count ? segments[index].start : range.end
-            // Merge a spoken setup already covered by an earlier voice peak or by the end of the fight.
-            if let speech, index > 0, speech.start <= before + 2, time - before <= 10, time < after,
-               before >= priorDeath, min(after, tail) > time + 0.5 {
+            // Attach a response to the preceding play before considering a new cut.
+            if index > 0, time < after, before >= priorDeath, min(after, tail) > time + 0.5 {
                 let previous = segments[index - 1]
-                let start = previous.cues.isEmpty ? max(index > 1 ? segments[index - 2].end : range.start,
-                                                        min(previous.start, lead)) : previous.start
-                let activity = ((previous.activity ?? []) + [ReelActivityCue(reaction)]).sorted { $0.time < $1.time }
-                segments[index - 1] = ReelSegment(start: start, end: min(after, tail), cues: previous.cues,
-                    caption: previous.caption, endReason: previous.endReason, activity: activity, streak: previous.streak, arena: previous.arena)
-                continue
+                let connectedSpeech = speech.map { $0.start <= before + 2 && time - before <= 10 } ?? false
+                let followsAction = !previous.cues.isEmpty && time - before <= 7 &&
+                    previous.endReason != .deathCard && previous.endReason != .perspectiveChange
+                let continuesVoice = previous.cues.isEmpty && time - before <= 7.5 &&
+                    min(after, tail) - previous.start <= 40
+                if connectedSpeech || followsAction || continuesVoice {
+                    let start = max(index > 1 ? segments[index - 2].end : range.start, min(previous.start, lead))
+                    segments[index - 1] = addingReaction(reaction, to: previous, start: start, end: min(after, tail), speech: speech)
+                    continue
+                }
             }
             if index < segments.count, segments[index].start <= time ||
                 (segments[index].start <= time + 4 && segments[index].start <= tail) {
                 let original = segments[index]
                 let limit = index + 1 < segments.count ? segments[index + 1].start : range.end
-                var segment = ReelSegment(start: min(original.start, max(before, lead)),
-                    end: max(original.end, min(limit, tail)), cues: original.cues, caption: original.caption,
-                    endReason: original.endReason, activity: original.activity, streak: original.streak, arena: original.arena)
-                segment.activity = ((segment.activity ?? []) + [ReelActivityCue(reaction)]).sorted { $0.time < $1.time }
-                if let streak = segment.streak {
-                    let gaps = streak.fastForwards.filter { $0.end < (speech?.start ?? time) - 1 || $0.start > (speech?.end ?? time) + 1 }
-                    segment.streak = ReelStreak(eliminations: streak.eliminations, fastForwards: gaps,
-                        killNumbers: streak.killNumbers, lifeStart: streak.lifeStart)
-                }
-                segments[index] = segment
+                segments[index] = addingReaction(reaction, to: original, start: min(original.start, max(before, lead)),
+                    end: max(original.end, min(limit, tail)), speech: speech)
                 continue
             }
             let start = max(before, lead)
@@ -84,16 +79,61 @@ public enum FinalsPlayPlanner {
             let patterns = ClipReviewItem.patterns(segment: standalone, nearby: context)
             // A single poor rating can demote a category, but cannot suppress it.
             if speech == nil && preferences.adjustment(for: patterns) < -0.7 && reaction.strength < 0.8 { continue }
-            if index > 0, segments[index - 1].cues.isEmpty, time - before < 2,
-               end - segments[index - 1].start <= 20 {
-                let previous = segments[index - 1]
-                segments[index - 1] = ReelSegment(start: previous.start, end: end, cues: [],
-                    activity: (previous.activity ?? []) + [ReelActivityCue(reaction)])
-            } else {
-                segments.insert(standalone, at: index)
-            }
+            segments.insert(standalone, at: index)
         }
+        segments = joinedReactions(segments, deaths: deaths, dialogue: dialogue)
         return limitingIsolatedReactions(segments, reactions: reactions, within: range, cues: cues, preferences: preferences, dialogue: dialogue)
+    }
+
+    private static func addingReaction(_ reaction: VoiceReaction, to original: ReelSegment, start: Double,
+                                       end: Double, speech: DialogueContext?) -> ReelSegment {
+        let marker = ReelActivityCue(reaction)
+        var activity = original.activity ?? []
+        if !activity.contains(marker) { activity.append(marker) }
+        let streak = original.streak.map { streak in
+            let gaps = streak.fastForwards.filter {
+                $0.end < (speech?.start ?? reaction.time) - 1 || $0.start > (speech?.end ?? reaction.time) + 1
+            }
+            return ReelStreak(eliminations: streak.eliminations, fastForwards: gaps,
+                              killNumbers: streak.killNumbers, lifeStart: streak.lifeStart)
+        }
+        return ReelSegment(start: start, end: end, cues: original.cues, caption: original.caption,
+                           endReason: original.endReason, activity: activity.sorted { $0.time < $1.time },
+                           streak: streak, arena: original.arena)
+    }
+
+    /// Work in source time. An exported reel can place unrelated recordings back to back.
+    public static func joinedReactions(_ segments: [ReelSegment], deaths: [Double], dialogue: [DialogueContext],
+                                      exported: Bool = false) -> [ReelSegment] {
+        var result: [ReelSegment] = []
+        for next in segments {
+            guard let previous = result.last, previous.cues.isEmpty || next.cues.isEmpty,
+                  previous.endReason != .deathCard, previous.endReason != .perspectiveChange,
+                  next.start <= previous.end + 2, next.end - previous.start <= 45,
+                  !exported || (abs(next.start - previous.end) < 0.001 &&
+                    previous.streak?.fastForwards.isEmpty != false && next.streak?.fastForwards.isEmpty != false),
+                  !deaths.contains(where: { $0 >= previous.start && $0 <= next.end }),
+                  previous.arena?.map == nil || next.arena?.map == nil || previous.arena?.map == next.arena?.map else {
+                result.append(next)
+                continue
+            }
+            let markers = (previous.activity ?? []) + (next.activity ?? [])
+            let voice = previous.cues.isEmpty ? previous : next
+            guard voice.activity?.contains(where: { $0.kind == .reaction }) == true,
+                  next.start <= previous.end ||
+                  dialogue.contains(where: { $0.start <= previous.end && $0.end >= next.start }) else {
+                result.append(next)
+                continue
+            }
+            let play = previous.cues.isEmpty ? next : previous
+            let activity = markers.sorted { $0.time < $1.time }.reduce(into: [ReelActivityCue]()) { unique, marker in
+                if !unique.contains(marker) { unique.append(marker) }
+            }
+            result[result.count - 1] = ReelSegment(start: previous.start, end: max(previous.end, next.end),
+                cues: play.cues, caption: play.caption, endReason: next.endReason, activity: activity,
+                streak: play.streak, arena: play.arena ?? previous.arena ?? next.arena)
+        }
+        return result
     }
 
     /// Treat a payout after a fight as an ending, without implying the player stole it.

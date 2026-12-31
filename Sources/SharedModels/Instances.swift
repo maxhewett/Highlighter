@@ -231,7 +231,7 @@ public struct SharedRecordingAngles: Codable, Sendable {
     }
 }
 
-public struct RecordingAngleObservation: Codable, Sendable {
+public struct RecordingAngleObservation: Codable, Sendable, Equatable {
     public let time: Double
     public let kind: HUDCueKind
     public let player: String

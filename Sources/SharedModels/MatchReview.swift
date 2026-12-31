@@ -366,7 +366,7 @@ public enum RecordingMatchTimeline {
     }
 }
 
-public struct RecordingMatchClock: Codable, Sendable {
+public struct RecordingMatchClock: Codable, Sendable, Equatable {
     public enum Source: String, Codable, Sendable { case embeddedDate, fileModified }
     public var timestamp: Date
     public var source: Source

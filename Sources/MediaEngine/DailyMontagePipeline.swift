@@ -114,6 +114,16 @@ public struct DailyMontagePipeline: Sendable {
                 clip.playerCard = InstanceHub.playerCard(source, caption: clip.caption, range: range, timeline: timeline)
                 let anchors = InstanceHub.angleCues(source.report.cues, range: range, timeline: timeline)
                 clip.angleCues = anchors.isEmpty ? nil : anchors
+                if role == .parent, request.includeChildren != false, request.bestOf == nil {
+                    let observations = source.report.cues.compactMap { cue -> RecordingAngleObservation? in
+                        guard cue.firstSeen >= range.start, cue.firstSeen < range.end else { return nil }
+                        return RecordingAngleObservation(cue: cue, displayTime: cue.firstSeen)
+                    }
+                    if !observations.isEmpty {
+                        clip.timing = MontageTiming(clock: RecordingMatchClock(recording: source.recording),
+                                                    observations: observations)
+                    }
+                }
                 clip.capturedAt = timeline.first?.captureStart.addingTimeInterval(clip.start)
             }
             decorated.append(clip)

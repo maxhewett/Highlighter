@@ -4,25 +4,28 @@ import Speech
 
 /// Local recognition of short windows from the same audio track as the exported reel.
 public enum VoiceTranscriber {
-    /// Analyze only the most useful laughter windows, combining bursts into one read.
+    /// Bound speech recognition to eight reaction windows, combining bursts into one read.
     public static func contexts(source: URL, within range: ScanRange, reactions: [VoiceReaction]) async throws -> [DialogueContext] {
-        let laughs = reactions.filter { $0.kind == .laughter && $0.time >= range.start && $0.time < range.end }
+        let peaks = reactions.filter { $0.time >= range.start && $0.time < range.end }
             .sorted { $0.time < $1.time }
         var groups: [[VoiceReaction]] = []
-        for laugh in laughs {
-            if let last = groups.last, let first = last.first, laugh.time - first.time <= 10 {
-                groups[groups.count - 1].append(laugh)
+        for peak in peaks {
+            if let last = groups.last, let first = last.first, peak.time - first.time <= 10 {
+                groups[groups.count - 1].append(peak)
             } else {
-                groups.append([laugh])
+                groups.append([peak])
             }
         }
         var result: [DialogueContext] = []
-        for group in groups.sorted(by: { ($0.map(\.strength).max() ?? 0) > ($1.map(\.strength).max() ?? 0) }).prefix(8) {
+        func priority(_ group: [VoiceReaction]) -> Double {
+            group.map { $0.strength + ($0.kind == .laughter ? 1 : 0) }.max() ?? 0
+        }
+        for group in groups.sorted(by: { priority($0) > priority($1) }).prefix(8) {
             try Task.checkCancellation()
             guard let first = group.first, let last = group.last else { continue }
             let window = ScanRange(start: max(range.start, first.time - 30), end: min(range.end, last.time + 9))
             let lines = try await phrases(source: source, within: window)
-            result.append(contentsOf: group.compactMap { DialogueContext.around($0, in: lines) })
+            result.append(contentsOf: group.compactMap { DialogueContext.conversation(around: $0, in: lines) })
         }
         return result.sorted { $0.reactionTime < $1.reactionTime }
     }

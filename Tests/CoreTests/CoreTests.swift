@@ -177,6 +177,71 @@ import ClipEngine
     #expect(abs(plan.clips[1].end + 15 - plan.clips[2].start) < 0.001)
 }
 
+@Test func dailyReelAlignsDifferentActionsByCountdownAndSharedPayment() throws {
+    // Timing fixture from the Dec 30 SYS$HORIZON round. The parent's match history was empty.
+    let request = DailyMontageRequest(day: "2026-12-30", timeZone: "Pacific/Auckland", dateBasis: .recorded,
+                                     transition: .stinger, transitionSeconds: 0.45, title: nil, maxSeconds: 150)
+    let origin = Date(timeIntervalSince1970: 1_798_632_050)
+    let player = UUID(), teammate = UUID()
+    var recording = Recording(path: "/tmp/fixture.mp4", folder: WatchedFolder(id: "fixture", path: "/tmp"),
+                              fingerprint: "local", fileSize: 1, modified: origin.timeIntervalSince1970)
+    recording.metadata = MediaMetadata(duration: 900.063, width: 1920, height: 1080, frameRate: 60, codec: "avc1")
+    func observation(_ time: Double, clock: Int?, payout: Int? = nil) throws -> RecordingAngleObservation {
+        var cue = HUDCue(kind: payout == nil ? .elimination : .cashoutComplete, timestamp: time, evidence: "Fixture",
+                         ocrConfidence: 1, perspective: .firstPerson, player: "Alice", cashGain: payout)
+        cue.samples = 2
+        cue.roundSecondsRemaining = clock
+        return try #require(RecordingAngleObservation(cue: cue))
+    }
+    var local = MontageClip(recordingID: player, sourceFingerprint: "local", sourceReelID: player, recordingTitle: "Local",
+        start: 675.9, end: 706.8, activity: [.init(time: 685.18, kind: .elimination), .init(time: 695.06, kind: .elimination),
+        .init(time: 696.8, kind: .teamWipe)], playerCard: .init(name: "Alice"), arena: .init(map: "SYS$HORIZON", mode: "Cashout"))
+    local.timing = try MontageTiming(clock: RecordingMatchClock(recording: recording),
+        observations: [observation(685.18, clock: 485), observation(695.06, clock: 475), observation(703.8, clock: nil, payout: 25000)])
+    let child = MontageClip(recordingID: teammate, sourceFingerprint: "remote", sourceReelID: teammate, recordingTitle: "Child",
+        start: 81.03, end: 116.4, activity: [.init(time: 93.03, kind: .elimination), .init(time: 99.3, kind: .assist),
+        .init(time: 101.45, kind: .reaction), .init(time: 106.9, kind: .cashoutComplete)],
+        playerCard: .init(name: "Bob"), angleCues: [.init(matchID: "fixture", roundID: "final", captureTime: origin.addingTimeInterval(-186),
+        time: 106.9, target: "", kind: .cashoutComplete, roundSecondsRemaining: 467, cashGain: 25000)],
+        arena: .init(map: "SYS$HORIZON", mode: "Ranked"))
+    func edit(_ a: MontageClip, _ b: MontageClip) -> [MontageClip] {
+        DailyMontagePlanner.combine(.init(request: request, clips: [a]), localDates: [:], remote: [(b, origin)]).clips
+    }
+    let shots = edit(local, child)
+    #expect(shots.map(\.recordingID) == [player, teammate, player, teammate])
+    #expect(shots.dropFirst().allSatisfy { $0.cameraCut == true })
+    #expect(shots.flatMap { $0.activity ?? [] }.map(\.kind) == [.elimination, .elimination, .elimination, .teamWipe, .reaction, .cashoutComplete])
+    let positions = shots.map { $0.recordingID == player ? 0.0 : 703.8 - 106.9 }
+    for i in shots.indices.dropFirst() {
+        #expect(abs(shots[i-1].end + positions[i-1] - shots[i].start - positions[i]) < 0.001)
+    }
+    var conflict = child
+    conflict.angleCues = [.init(matchID: "fixture", roundID: "final", captureTime: origin.addingTimeInterval(-186),
+        time: 106.9, target: "", kind: .cashoutComplete, roundSecondsRemaining: 310, cashGain: 25000)]
+    #expect(edit(local, conflict).count == 2)
+    var differentRound = local
+    differentRound.angleCues = [.init(matchID: "fixture", roundID: "earlier", captureTime: origin.addingTimeInterval(-196),
+        time: 703.8, target: "", kind: .cashoutComplete, cashGain: 25000)]
+    #expect(edit(differentRound, child).count == 2)
+
+    // The second camera has a recording, but no qualifying highlight. Its source
+    // clock shows an elimination between Alice's two kills and the same payout.
+    let original = MontageClip(recordingID: teammate, sourceFingerprint: "remote", sourceReelID: teammate,
+        recordingTitle: "Original", start: 0, end: 900, playerCard: .init(name: "Bob"),
+        angleCues: [
+            .init(matchID: "fixture", roundID: "final", captureTime: origin.addingTimeInterval(-200),
+                  time: 690.33, target: "", kind: .elimination, roundSecondsRemaining: 481),
+            .init(matchID: "fixture", roundID: "final", captureTime: origin.addingTimeInterval(-186),
+                  time: 704.2, target: "", kind: .cashoutComplete, roundSecondsRemaining: 467, cashGain: 25000)
+        ], childRecording: .init(instanceID: UUID(), name: "Child fixture", duration: 900))
+    let single = DailyMontagePlanner.combine(.init(request: request, clips: [local]), localDates: [:],
+                                             remote: [], angles: [original])
+    let incoming = try #require(single.clips.first { $0.alternateAngle == true })
+    #expect(incoming.start < 690.33 && incoming.end > 690.33 && incoming.duration <= 6)
+    #expect(single.clips.flatMap { $0.activity ?? [] } == local.activity)
+    #expect(abs(single.clips.reduce(0) { $0 + $1.duration } - local.duration) < 0.001)
+}
+
 @Test func dailyReelSwitchesToTheFinisherBeforeTheSharedElimination() {
     let instant = Date(timeIntervalSince1970: 100)
     let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
@@ -1464,6 +1529,47 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
     let taste = ClipPreferences(reviews: ratings)
     #expect(FinalsPlayPlanner.includingReactions([reaction], in: [], within: range, preferences: taste).isEmpty)
     #expect(FinalsPlayPlanner.includingReactions([reaction], in: [fight], within: range, preferences: taste).count == 1)
+}
+
+@Test func reactionSequenceKeepsTheFightTheResponseAndTheReplyTogether() throws {
+    let range = ScanRange(start: 0, end: 100)
+    let fight = ReelSegment(start: 17, end: 32, cues: [UUID()], activity: [.init(time: 27, kind: .elimination)])
+    let shout = VoiceReaction(time: 37, kind: .raisedVoice, strength: 0.9, waveform: [2, 3])
+    let laugh = VoiceReaction(time: 45, kind: .laughter, strength: 0.8, waveform: [4, 5])
+    let response = try #require(DialogueContext.conversation(around: shout, in: [
+        .init(start: 30, end: 33, text: "That was the wrong door"),
+        .init(start: 35, end: 38, text: "Wait for me"),
+        .init(start: 40, end: 42, text: "Here we go")
+    ]))
+    let cuts = FinalsPlayPlanner.includingReactions([shout, laugh], in: [fight], within: range, dialogue: [response])
+    #expect(cuts.count == 1 && cuts.first?.start == 17 && cuts.first?.end == 49)
+    #expect(cuts.first?.activity?.map(\.time) == [27, 37, 45])
+    var death = HUDCue(kind: .death, timestamp: 34, evidence: "Fixture", ocrConfidence: 1)
+    death.samples = 2
+    let separate = FinalsPlayPlanner.includingReactions([shout], in: [fight], within: range, cues: [death], dialogue: [response])
+    #expect(separate.count == 2 && separate.last?.start == 34)
+    let voice = ReelSegment(start: 32, end: 43, cues: [], activity: [ReelActivityCue(shout)])
+    #expect(FinalsPlayPlanner.joinedReactions([fight, voice], deaths: [], dialogue: [], exported: true).count == 1)
+    let unrelated = ReelSegment(start: 56, end: 67, cues: [], activity: [.init(time: 63, kind: .reaction)])
+    #expect(FinalsPlayPlanner.joinedReactions([fight, unrelated], deaths: [], dialogue: [], exported: true).count == 2)
+
+    // A saved clip with one kill is below the default combat threshold. It can
+    // still supply the context for a reaction in an automatic daily edit.
+    let source = recording(URL(fileURLWithPath: "/tmp"))
+    var kill = HUDCue(kind: .elimination, timestamp: 27, evidence: "Fixture", ocrConfidence: 1,
+                      perspective: .firstPerson, player: "Alice")
+    kill.samples = 3
+    let savedFight = ReelSegment(start: 17, end: 32, cues: [kill.id], activity: [ReelActivityCue(kill)])
+    let report = ReelReport(jobID: UUID(), recordingID: source.id, sourceFingerprint: source.fingerprint,
+        detector: "synthetic fixture", detectorVersion: 1, range: range, decodedFrames: 0, sampledFrames: 0,
+        scanSeconds: 0, cues: [kill], segments: [savedFight, voice], artifact: nil, editorVersion: 9,
+        voiceReactions: [shout])
+    let input = MontageSource(recording: source, report: report)
+    let request = DailyMontageRequest.automatic(day: "2026-12-30", throughDay: nil, timeZone: "UTC")
+    let plan = DailyMontagePlanner.plan(request: request, sources: [input])
+    #expect(plan.clips.count == 1 && plan.clips.first?.start == 17 && plan.clips.first?.end == 43)
+    #expect(plan.clips.first?.activity?.map(\.kind) == [.reaction])
+    #expect(DailyMontagePlanner.plan(request: request, sources: [input], selection: .init(voiceReactions: false)).clips.isEmpty)
 }
 
 @Test func busyVoiceChatKeepsTheBestStandaloneReactionAndPreservesTheFight() {
