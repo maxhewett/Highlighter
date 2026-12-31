@@ -594,6 +594,18 @@ import JobEngine
         arena: .init(map: nil, mode: "Cashout"))
     let shots = DailyMontagePipeline.carryMatchThroughCuts([original, incoming, clips[1]])
     #expect(shots[1].matchID == "settled-fixture" && shots[2].matchID == nil)
+    let reaction = MontageClip(recordingID: incoming.recordingID, sourceFingerprint: incoming.sourceFingerprint,
+        sourceReelID: incoming.sourceReelID, recordingTitle: "Fixture", start: 1, end: 8,
+        activity: [.init(time: 4, kind: .reaction)], child: child, cameraCut: true)
+    var anchor = incoming
+    anchor.angleCues = [.init(matchID: "settled-fixture", roundID: nil, captureTime: start, time: 5, target: "")]
+    let identified = DailyMontagePipeline.carryMatchThroughCuts([original, reaction, anchor])
+    #expect(identified[1].playerCard?.confirmedEmbarkID == "Owner#0042")
+    var conflict = anchor
+    conflict.playerCard = remote
+    #expect(DailyMontagePipeline.carryMatchThroughCuts([original, reaction, anchor, conflict])[1].playerCard == nil)
+    anchor.matchID = "other"
+    #expect(DailyMontagePipeline.carryMatchThroughCuts([original, reaction, anchor])[1].playerCard == nil)
     let linked = try await hub.cardsWithRankContext(shots, window: DateInterval(start: start, end: end))
     #expect(linked[0]?.matchRank?.delta == -460 && linked[1]?.matchRank?.scoreAtStart == 19_500)
     #expect(linked[2]?.matchRank == nil)

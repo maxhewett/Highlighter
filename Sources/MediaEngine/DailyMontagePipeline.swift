@@ -439,6 +439,23 @@ public struct DailyMontagePipeline: Sendable {
             }
             start = end
         }
+        // Reaction-only shots may have no HUD events of their own. Use a confirmed
+        // camera from the same export and match, provided no other player appears.
+        for index in clips.indices {
+            let clip = clips[index]
+            guard clip.cameraCut == true, clip.playerCard == nil, let media = clip.child,
+                  let match = clip.matchID, clip.activity?.isEmpty == false,
+                  clip.activity?.allSatisfy({ $0.kind == .reaction }) == true else { continue }
+            let peers = input.filter {
+                $0.child == media && $0.recordingID == clip.recordingID && $0.sourceReelID == clip.sourceReelID &&
+                $0.sourceFingerprint == clip.sourceFingerprint && $0.playerCard != nil
+            }
+            let ids = Set(peers.compactMap { $0.playerCard?.confirmedEmbarkID?.lowercased() })
+            guard ids.count == 1, peers.allSatisfy({ $0.playerCard?.confirmedEmbarkID != nil }),
+                  let anchor = peers.first(where: { $0.matchReferences == [match] && $0.angleCues?.isEmpty == false }),
+                  let player = anchor.playerCard, let id = player.confirmedEmbarkID else { continue }
+            clips[index].playerCard = MontagePlayerCard(name: player.name, embarkID: id)
+        }
         return clips
     }
 
