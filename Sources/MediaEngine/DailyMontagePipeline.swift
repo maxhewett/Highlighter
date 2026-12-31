@@ -446,13 +446,14 @@ public struct DailyMontagePipeline: Sendable {
                                  knownPlayers: [String], originalName: String?) async throws -> MontagePlayerCard? {
         let range = try ScanRange(start: clip.start, end: clip.end).validated(for: media.duration)
         let viewport = export.framed ? MontageExporter.normalizedGameplayViewport(graphicsVersion: media.graphicsVersion) : nil
-        let sightings = try await FrameAnalyzer.observedLoadouts(source: export.url, within: range, player: clip.playerCard?.name,
+        let context = try await FrameAnalyzer.cameraContext(source: export.url, within: range, player: clip.playerCard?.name,
             actionTimes: (clip.activity ?? []).map(\.time), gameplayViewport: viewport, alternatePlayer: originalName)
+        let sightings = context.loadouts
         var card = clip.playerCard
         if card == nil {
-            let observed = Set(sightings.map(\.player))
+            let observed = Set(sightings.map(\.player) + [context.player].compactMap { $0 })
             // Each sighting already checks two frames. A stable equipment label corroborates the active view.
-            let confirmed = Set(sightings.map(\.time)).count >= 2 || sightings.contains { $0.loadout.weapon != nil }
+            let confirmed = context.player != nil || Set(sightings.map(\.time)).count >= 2 || sightings.contains { $0.loadout.weapon != nil }
             guard confirmed, observed.count == 1, let player = observed.first else { return nil }
             let matches = knownPlayers.filter { WatchRoster.handle($0) == player }
             guard matches.count == 1, let id = matches.first, let name = id.split(separator: "#").first else { return nil }

@@ -200,6 +200,7 @@
 - [ ] U04e Calibrate round-start and scoreboard alignment across game modes with reviewed, synchronized recordings.
 - [x] U04f Align overlapping plays with a shared payout and consistent round clocks when one player's match history is missing. Use the second camera for distinct actions inside the fight.
 - [x] U04g Align reaction-only child angles with a local cashout steal using a unique shared balance increase and two stable team balances. Animate the incoming player on camera changes.
+- [x] U04i Check the first-person HUD before a qualification banner hides the incoming player. Require repeated readings and an unambiguous player ID.
 - [ ] U04h Verify automatic cuts on more recordings with obscured scores, consecutive steals and different layouts. The current comparison covers up to six candidate windows and preserves manual comment edits.
 - [x] U05 Persist recent operational diagnostics and copy contextual logs from errors in the WebUI.
 - [x] U06 Show recent reels, highlights, coaching, saved Finals ID scores, job progress and Discord delivery status on Home. Keep primary destinations visible and group secondary tools.

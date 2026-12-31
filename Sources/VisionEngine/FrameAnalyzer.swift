@@ -690,12 +690,13 @@ extension FrameAnalyzer {
                 samples.append((timestamp, recordingPlayer, .firstPerson))
             }
         }
-        return try await readLoadouts(source: source, within: range, samples: samples)
+        return try await readLoadouts(source: source, within: range, samples: samples).loadouts
     }
 
     /// Check selected child footage against the named HUD inside its gameplay viewport.
-    public static func observedLoadouts(source: URL, within range: ScanRange, player: String?, actionTimes: [Double],
-                                        gameplayViewport: CGRect?, alternatePlayer: String? = nil) async throws -> [LoadoutSighting] {
+    public static func cameraContext(source: URL, within range: ScanRange, player: String?, actionTimes: [Double],
+                                     gameplayViewport: CGRect?, alternatePlayer: String? = nil)
+        async throws -> (loadouts: [LoadoutSighting], player: String?) {
         let eligible = actionTimes.filter { $0 >= range.start + 0.15 && $0 < range.end - 0.53 }.sorted()
         let anchors = eligible.isEmpty ? [] : [eligible[0], eligible[eligible.count / 2], eligible[eligible.count - 1]]
         let leadIn = eligible.first.map { [$0 - 1] } ?? []
@@ -706,12 +707,13 @@ extension FrameAnalyzer {
     }
 
     private static func readLoadouts(source: URL, within range: ScanRange, samples: [(Double, String?, HUDPerspective)],
-                                     gameplayViewport: CGRect? = nil, alternatePlayer: String? = nil) async throws -> [LoadoutSighting] {
+                                     gameplayViewport: CGRect? = nil, alternatePlayer: String? = nil)
+        async throws -> (loadouts: [LoadoutSighting], player: String?) {
         let regions = TheFinalsHUDTracker.profile.regions
         guard range.duration >= 2,
               let active = regions.first(where: { $0.id == TheFinalsHUDTracker.activePlayer }),
               let footer = regions.first(where: { $0.id == TheFinalsHUDTracker.spectator }),
-              let death = regions.first(where: { $0.id == TheFinalsHUDTracker.death }) else { return [] }
+              let death = regions.first(where: { $0.id == TheFinalsHUDTracker.death }) else { return ([], nil) }
         let playerWeapon = HUDRegion(id: "equipped-weapon", x: 0.786, y: 0.801, width: 0.139, height: 0.043)
         // These first-person captures show the weapon label above the controller equipment row.
         let controllerWeapon = HUDRegion(id: "controller-equipped-weapon", x: 0.792, y: 0.697, width: 0.122, height: 0.049)
@@ -776,7 +778,23 @@ extension FrameAnalyzer {
             found.append(.init(time: timestamp, player: first.player, perspective: perspective,
                                loadout: .init(build: first.loadout.build, weapon: weapon)))
         }
-        return found
+        guard found.isEmpty, samples.first?.1 == nil else { return (found, nil) }
+        // A qualification banner can hide the HUD less than a second into a shot.
+        // Confirm the player before it appears, independently of the weapon label.
+        var names: [String] = []
+        for offset in [0.10, 0.24, 0.40, 0.56] {
+            try Task.checkCancellation()
+            let time = range.start + offset
+            guard time < range.end,
+                  let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)),
+                  let image = gameplay(in: frame.image),
+                  let hud = try reading(image, active), let name = TheFinalsHUDTracker.firstPersonPlayer(hud),
+                  TheFinalsHUDTracker.coachingPerspective(active: hud, footer: try reading(image, footer),
+                      death: try reading(image, death), player: name) == .firstPerson,
+                  let handle = WatchRoster.handle(name) else { continue }
+            names.append(handle)
+        }
+        return (found, names.count >= 2 && Set(names).count == 1 ? names.first : nil)
     }
 
     /// A bounded probe independent of cue selection so saved analyses can acquire a mode on re-edit.
