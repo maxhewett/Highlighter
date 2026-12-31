@@ -19,6 +19,7 @@ public struct VoiceProfile: Codable, Sendable, Identifiable, Equatable {
     public var name: String?
     /// The Discord member this voice was tagged with, if it was not named by hand.
     public var discord: DiscordPlayerMember?
+    public var embarkID: String?
     /// One of the game's announcers. It is still recognized, so it does not come back as a new voice.
     public var ignored: Bool?
 
@@ -42,6 +43,7 @@ public struct VoiceProfile: Codable, Sendable, Identifiable, Equatable {
 public enum VoiceAnswer: Sendable, Equatable {
     case name(String)
     case discord(DiscordPlayerMember)
+    case player(embarkID: String, member: DiscordPlayerMember?)
     /// The person another voice was already given.
     case sameAs(UUID)
     case gameAnnouncer
@@ -71,6 +73,7 @@ public struct VoiceSummary: Codable, Sendable, Identifiable, Equatable {
     public let number: Int
     public let name: String?
     public let discord: DiscordPlayerMember?
+    public let embarkID: String?
     public let ignored: Bool
     public let appearances: [VoiceAppearance]
     public let samples: Int
@@ -80,6 +83,7 @@ public struct VoiceSummary: Codable, Sendable, Identifiable, Equatable {
         number = profile.number
         name = profile.name
         discord = profile.discord
+        embarkID = profile.embarkID
         ignored = profile.ignored == true
         self.appearances = appearances
         self.samples = samples
@@ -134,7 +138,10 @@ public struct VoicePeople: Codable, Sendable, Equatable {
             guard member.id.range(of: #"^[0-9]{16,22}$"#, options: .regularExpression) != nil, !name.isEmpty,
                   seen.insert(member.id).inserted else { return nil }
             let username = member.username.flatMap { $0.range(of: #"^[a-z0-9_.]{2,32}$"#, options: .regularExpression) == nil ? nil : $0 }
-            return DiscordPlayerMember(id: member.id, displayName: name, username: username)
+            let avatar = member.avatarHash.flatMap {
+                $0.range(of: #"^(a_)?[a-f0-9]{32}$"#, options: .regularExpression) == nil ? nil : $0
+            }
+            return DiscordPlayerMember(id: member.id, displayName: name, username: username, avatarHash: avatar)
         }.sorted { ($0.displayName.lowercased(), $0.id) < ($1.displayName.lowercased(), $1.id) })
     }
 }
@@ -146,9 +153,28 @@ public struct VoicePeopleStatus: Codable, Sendable, Equatable {
     public let source: Source?
     public let members: [DiscordPlayerMember]
 
-    public init(source: Source?, members: [DiscordPlayerMember] = []) {
+    public let players: [String]
+    public let links: [DiscordPlayerLinks.Link]
+    public var avatars: [String: Data] = [:]
+
+    public init(source: Source?, members: [DiscordPlayerMember] = [], players: [String] = [],
+                links: [DiscordPlayerLinks.Link] = []) {
         self.source = source
         self.members = members
+        self.players = players
+        self.links = links
+    }
+}
+
+public struct SpeakingPerson: Sendable {
+    public let name: String
+    public let segments: [ScanRange]
+    public let avatar: Data?
+
+    public init(name: String, segments: [ScanRange], avatar: Data? = nil) {
+        self.name = name
+        self.segments = segments
+        self.avatar = avatar
     }
 }
 

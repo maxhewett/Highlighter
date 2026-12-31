@@ -61,7 +61,9 @@ public struct DailyMontagePipeline: Sendable {
             let score = current?.scoreAtStart ?? previous.scoreAtStart
             let change = current?.delta ?? previous.delta
             let league = current?.scoreAtStart != nil ? current?.leagueAtStart : previous.leagueAtStart
-            card.matchRank = .init(embarkID: id, scoreAtStart: score, delta: change, leagueAtStart: league)
+            guard current?.matchID == nil || previous.matchID == nil || current?.matchID == previous.matchID else { return clip }
+            card.matchRank = .init(embarkID: id, scoreAtStart: score, delta: change, leagueAtStart: league,
+                                   matchID: current?.matchID ?? previous.matchID)
             var retained = clip
             retained.playerCard = card
             return retained
@@ -108,7 +110,10 @@ public struct DailyMontagePipeline: Sendable {
                 let range = ScanRange(start: clip.start, end: clip.end)
                 let timeline = timelines[clip.recordingID] ?? []
                 let linked = try await store.recordingMatch(clip.recordingID)
-                let arena = ReelArena.at(clip.caption?.timestamp ?? (clip.start + clip.end) / 2,
+                let time = clip.caption?.timestamp ?? (clip.start + clip.end) / 2
+                let matches = timeline.filter { $0.range.start <= time && time < $0.range.end }
+                if matches.count == 1 { clip.matchID = matches.first?.id }
+                let arena = ReelArena.at(time,
                     in: timeline, linked: linked, fallbackMode: source.recording.gameMode ?? source.report.identity?.mode)
                 clip.arena = ReelArena(map: arena?.map ?? clip.arena?.map, mode: arena?.mode ?? clip.arena?.mode)
                 clip.playerCard = InstanceHub.playerCard(source, caption: clip.caption, range: range, timeline: timeline)
@@ -166,6 +171,9 @@ public struct DailyMontagePipeline: Sendable {
         var paths: [UUID: URL] = [:]
         var thumbnails: [UUID: Data?] = [:]
         var inputs: [MontageInput] = []
+        let localIDs = Set(plan.clips.filter { $0.contributorID == nil }.map(\.recordingID))
+        let speakers = plan.presentation == .fullFrame || plan.request.cueOverlays == false
+            ? [:] : await discord?.speakers(in: localIDs) ?? [:]
         for clip in plan.clips {
             try Task.checkCancellation()
             let thumbnail: Data?
@@ -224,7 +232,7 @@ public struct DailyMontagePipeline: Sendable {
                                        activity: plan.request.cueOverlays == false ? nil : clip.activity,
                                        streak: clip.streak, playerCard: clip.playerCard, alternateAngle: clip.alternateAngle == true,
                                        cameraCut: clip.cameraCut == true, arena: clip.arena, thumbnail: thumbnail,
-                                       comments: clip.comments))
+                                       comments: clip.comments, speakers: speakers[recording.id] ?? []))
         }
 
         let local = try outputs.beginRender(job.id)
@@ -268,11 +276,63 @@ public struct DailyMontagePipeline: Sendable {
         return exports
     }
 
+    /// The staged child MP4 can contain useful HUD evidence that wasn't included
+    /// in its highlight manifest. Inspect only a few candidate windows per reel.
+    private func alignStealReactions(_ clips: [MontageClip], exports: [String: ChildExport]) async throws -> [MontageClip] {
+        var edited = clips
+        var remaining = 6
+        for play in clips where play.child == nil && play.childRecording == nil {
+            guard remaining > 0, let caption = play.caption, caption.kind == .cashoutSteal,
+                  let gain = caption.cashGain, gain > 0,
+                  let index = edited.firstIndex(of: play), let recording = try await store.recording(play.recordingID),
+                  recording.fingerprint == play.sourceFingerprint else { continue }
+            let candidates = edited.indices.filter { i in
+                let clip = edited[i]
+                return clip.child != nil && clip.cameraCut != true && clip.activity?.isEmpty == false &&
+                    clip.activity?.allSatisfy { $0.kind == .reaction } == true &&
+                    (clip.arena?.map == nil || play.arena?.map == clip.arena?.map)
+            }
+            guard !candidates.isEmpty else { continue }
+            let source = try await validateSource(recording)
+            let local = try await FrameAnalyzer.scoreboardSamples(source: source,
+                times: (-4...4).map { caption.timestamp + Double($0) / 2 }.filter { $0 >= play.start && $0 < play.end })
+            var matches: [(index: Int, offset: Double)] = []
+            for candidate in candidates {
+                guard remaining > 0 else { break }
+                let other = edited[candidate]
+                guard let media = other.child, let export = exports[media.sha256],
+                      let reaction = other.activity?.first else { continue }
+                remaining -= 1
+                let viewport = export.framed ? MontageExporter.normalizedGameplayViewport(graphicsVersion: media.graphicsVersion) : nil
+                let times = (-8...3).map { reaction.time + Double($0) / 2 }.filter { $0 >= other.start && $0 < other.end }
+                let remote = try await FrameAnalyzer.scoreboardSamples(source: export.url, times: times, gameplayViewport: viewport)
+                if let offset = DailyMontagePlanner.stealOffset(primary: local, alternate: remote, gain: gain) {
+                    matches.append((candidate, offset))
+                }
+            }
+            if matches.count == 1, let match = matches.first {
+                edited = DailyMontagePlanner.joinSteal(edited, primary: index, alternate: match.index, offset: match.offset)
+            }
+        }
+        return edited
+    }
+
     private func preparedContext(for input: DailyMontagePlan, jobID: UUID,
                                  childExports: [String: ChildExport]) async throws -> DailyMontagePlan {
         guard input.presentation != .fullFrame else { return input }
         var clips = input.clips
-        let roster = (try? await discord?.finalsRoster().players) ?? []
+        if !input.hasManualComments && !childExports.isEmpty {
+            do { clips = try await alignStealReactions(clips, exports: childExports) }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: jobID.uuidString,
+                    message: "Couldn’t compare the cashout scoreboards. Keeping the original cuts."), repeatAfter: 60)
+            }
+        }
+        var roster = (try? await discord?.finalsRoster().players) ?? []
+        if clips.contains(where: { $0.cameraCut == true && $0.playerCard == nil }) {
+            roster += (try? await discord?.voicePeople().players) ?? []
+        }
         let resolved = MontagePlayerCard.resolvingIdentities(in: clips, roster: roster)
         for (index, card) in zip(clips.indices, resolved) { clips[index].playerCard = card }
         let knownPlayers = WatchRoster.lookupIDs(roster + resolved.compactMap { $0?.featureKey })
@@ -286,7 +346,7 @@ public struct DailyMontagePipeline: Sendable {
                 childAttempts += 1
                 do {
                     clips[index].playerCard = try await childPlayerCard(for: clip, export: export, media: media,
-                        knownPlayers: knownPlayers, originalName: input.clips[index].playerCard?.name)
+                        knownPlayers: knownPlayers, originalName: input.clips.first { $0.sourceReelID == clip.sourceReelID }?.playerCard?.name)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
@@ -330,8 +390,14 @@ public struct DailyMontagePipeline: Sendable {
         }
         if let instances {
             do {
+                clips = Self.carryMatchThroughCuts(clips)
                 let cards = try await instances.cardsWithRankContext(clips, window: input.request.validated().window)
-                for (index, card) in zip(clips.indices, cards) { clips[index].playerCard = card }
+                for (index, card) in zip(clips.indices, cards) {
+                    clips[index].playerCard = card
+                    if card?.matchRank != nil {
+                        clips[index].arena = ReelArena(map: clips[index].arena?.map, mode: "Ranked")
+                    }
+                }
             } catch is CancellationError { throw CancellationError() }
             catch {
                 try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: jobID.uuidString,
@@ -359,6 +425,21 @@ public struct DailyMontagePipeline: Sendable {
             }
         }
         return try await store.prepareMontagePlan(result, jobID: jobID)
+    }
+
+    static func carryMatchThroughCuts(_ input: [MontageClip]) -> [MontageClip] {
+        var clips = input
+        var start = 0
+        while start < clips.count {
+            var end = start + 1
+            while end < clips.count && clips[end].cameraCut == true { end += 1 }
+            let references = clips[start..<end].reduce(into: Set<String>()) { $0.formUnion($1.matchReferences) }
+            if references.count == 1 {
+                for index in start..<end { clips[index].matchID = references.first }
+            }
+            start = end
+        }
+        return clips
     }
 
     private func childPlayerCard(for clip: MontageClip, export: ChildExport, media: ChildMontageMedia,

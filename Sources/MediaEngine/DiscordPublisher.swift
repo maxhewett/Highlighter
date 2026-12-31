@@ -263,12 +263,69 @@ public actor DiscordPublisher {
         childrenWantPeople = await instances.sharePeople(people)
     }
 
-    public func voicePeople() async throws -> VoicePeopleStatus {
-        if try await instances?.status().role == .child {
-            return try await .init(source: .parent, members: store.voicePeople(scope: InstanceHub.peopleScope)?.members ?? [])
+    public func voicePeople(includeAvatars: Bool = false) async throws -> VoicePeopleStatus {
+        let child = try await instances?.status().role == .child
+        let pairing = child ? nil : try swiftBotPairing()
+        let scope = child ? InstanceHub.peopleScope : pairing?.scope
+        let profiles = try await store.voiceProfiles()
+        let accounts = try await playerLinks()
+        var links = accounts.links + [accounts.automatic].compactMap { $0 }
+        for profile in profiles {
+            guard scope != nil, let id = profile.embarkID, let member = profile.discord,
+                  !links.contains(where: { $0.embarkID.caseInsensitiveCompare(id) == .orderedSame || $0.member.id == member.id })
+            else { continue }
+            links.append(.init(embarkID: id, member: member))
         }
-        guard let pairing = try swiftBotPairing() else { return .init(source: nil) }
-        return try await .init(source: .swiftBot, members: store.voicePeople(scope: pairing.scope)?.members ?? [])
+        let club = (try? await finalsLookup?.clubPlayerIDs()) ?? []
+        let players = WatchRoster.lookupIDs(accounts.players + links.map(\.embarkID) + club + profiles.compactMap(\.embarkID))
+        var members = links.map(\.member)
+        var hashes: [String: String] = [:]
+        if let scope {
+            let directory = try await store.voicePeople(scope: scope)?.members ?? []
+            members = directory + members
+            for member in directory { hashes[member.id] = member.avatarHash }
+        }
+        if let pairing {
+            let replies = try await store.swiftBotInbox(scope: pairing.scope)?.replies ?? []
+            for (id, shared) in Self.sharedMembers(replies) {
+                members.append(shared.member)
+                if let hash = shared.avatarHash { hashes[id] = hash }
+            }
+            if let saved = try preferences().playerLinks, saved.channelURL == pairing.channelURL {
+                for shared in saved.players.values where hashes[shared.member.id] == nil {
+                    hashes[shared.member.id] = shared.avatarHash
+                }
+            }
+        }
+        if let verified = await verifiedPlayer(), hashes[verified.profile.member.id] == nil {
+            hashes[verified.profile.member.id] = verified.profile.avatarHash
+        }
+        guard try child || pairing == swiftBotPairing() else { return .init(source: nil) }
+        let source: VoicePeopleStatus.Source? = child ? .parent : pairing == nil ? nil : .swiftBot
+        var people = VoicePeopleStatus(source: source, members: VoicePeople(checkedAt: Date(), cleaning: members).members,
+                                       players: players, links: links)
+        if includeAvatars {
+            let ids = Set(profiles.compactMap { profile in
+                profile.discord?.id ?? links.first { $0.embarkID.caseInsensitiveCompare(profile.embarkID ?? "") == .orderedSame }?.member.id
+            }).union(links.map { $0.member.id })
+            let transport = self.transport
+            people.avatars = await withTaskGroup(of: (String, Data?).self) { group in
+                for id in ids.sorted().prefix(32) {
+                    let hash = hashes[id]
+                    group.addTask { (id, await Self.discordAvatar(userID: id, hash: hash, transport: transport)) }
+                }
+                var images: [String: Data] = [:]
+                for await (id, image) in group { images[id] = image }
+                return images
+            }
+        }
+        return people
+    }
+
+    func speakers(in recordings: Set<UUID>) async -> [UUID: [SpeakingPerson]] {
+        guard (try? await store.voiceSettings().enabled) == true, !recordings.isEmpty else { return [:] }
+        let people = (try? await voicePeople(includeAvatars: true)) ?? .init(source: nil)
+        return (try? await store.speakers(in: recordings, people: people)) ?? [:]
     }
 
     public func acceptSwiftBotScan(_ scan: SwiftBotReplyScan, key: String?, now: Date = Date()) async throws {
@@ -427,8 +484,19 @@ public actor DiscordPublisher {
             links = links.filter { $0.value.member.id != verified.profile.member.id }
             links[verified.id.lowercased()] = verified.profile
         }
+        let voices = try await store.voiceProfiles()
+        let scope = try await instances?.status().role == .child ? InstanceHub.peopleScope : pairing?.scope
+        let directory = try await store.voicePeople(scope: scope ?? "")?.members ?? []
+        let replies = try await store.swiftBotInbox(scope: pairing?.scope ?? "")?.replies ?? []
+        let sharedMembers = Self.sharedMembers(replies)
+        for voice in voices {
+            guard scope != nil, let id = voice.embarkID?.lowercased(), let member = voice.discord, links[id] == nil,
+                  !links.values.contains(where: { $0.member.id == member.id }) else { continue }
+            let hash = sharedMembers[member.id]?.avatarHash ?? directory.first { $0.id == member.id }?.avatarHash
+            links[id] = .init(member: member, avatarHash: hash, replyID: 0)
+        }
         guard !links.isEmpty else { return cards }
-        let roster = WatchRoster.lookupIDs(try finalsRoster().lookupIDs + [verified?.id].compactMap { $0 })
+        let roster = WatchRoster.lookupIDs(try finalsRoster().lookupIDs + [verified?.id].compactMap { $0 } + voices.compactMap(\.embarkID))
         let byHandle = Dictionary(grouping: roster, by: { WatchRoster.handle($0) ?? "" })
         let ids = cards.map { card -> String? in
             guard let card else { return nil }
@@ -458,14 +526,19 @@ public actor DiscordPublisher {
         let automaticID = verified?.id.lowercased()
         let currentAccount = automaticID.map { profiles[$0] != nil } == true ? await verifiedPlayer() : nil
         let current = try preferences().playerLinks
-        let samePairing = try swiftBotPairing() == pairing && current?.channelURL == pairing?.channelURL
+        let currentVoices = try await store.voiceProfiles()
+        let samePairing = try swiftBotPairing() == pairing
         return zip(cards, ids).map { card, id in
             guard var card, let id, let profile = profiles[id.lowercased()] else { return card }
             let key = id.lowercased()
             if key == automaticID {
                 guard currentAccount?.id.lowercased() == key, currentAccount?.profile == links[key] else { return card }
             } else {
-                guard samePairing, current?.players[key] == links[key] else { return card }
+                let voiceLink = scope != nil && currentVoices.contains {
+                    $0.embarkID?.lowercased() == key && $0.discord?.id == links[key]?.member.id
+                }
+                let savedLink = current?.channelURL == pairing?.channelURL && current?.players[key] == links[key]
+                guard samePairing, savedLink || (current?.players[key] == nil && voiceLink) else { return card }
             }
             card.embarkID = id
             card.discord = profile

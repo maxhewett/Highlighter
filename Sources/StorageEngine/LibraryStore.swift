@@ -617,7 +617,7 @@ public actor LibraryStore {
         }
     }
 
-    private func voiceProfiles() throws -> [VoiceProfile] {
+    public func voiceProfiles() throws -> [VoiceProfile] {
         try query("SELECT json FROM voices").map { try decoder.decode(VoiceProfile.self, from: $0) }.sorted { $0.number < $1.number }
     }
 
@@ -750,25 +750,41 @@ public actor LibraryStore {
         func same(_ profile: VoiceProfile, _ name: String) -> Bool { profile.name?.caseInsensitiveCompare(name) == .orderedSame }
         var name: String?
         var member: DiscordPlayerMember?
+        var embarkID: String?
         var changed = ids
         switch answer {
         case .name(let input):
             guard let typed = try VoiceProfile.validatedName(input) else { throw PlatformError.invalid("Type a name first.") }
             let person = others.first { same($0, typed) }
             name = person?.name ?? typed
-            member = person?.discord ?? profiles.first { ids.contains($0.id) && same($0, typed) }?.discord
+            let identity = person ?? profiles.first { ids.contains($0.id) && same($0, typed) }
+            member = identity?.discord
+            embarkID = identity?.embarkID
         case .discord(let tagged):
             guard let display = try VoiceProfile.validatedName(tagged.displayName) else { throw PlatformError.invalid("Type a name first.") }
             name = display
             member = tagged
+            embarkID = profiles.first { $0.discord?.id == tagged.id }?.embarkID
             // The same member under an older name, or the same name typed by hand, is the same person.
             changed.formUnion(others.filter { $0.discord?.id == tagged.id || $0.discord == nil && same($0, display) }.map(\.id))
+        case .player(let rawID, let tagged):
+            let id = try MatchSnapshot.validatedEmbarkID(rawID)
+            let linked = profiles.filter { $0.embarkID?.caseInsensitiveCompare(id) == .orderedSame }
+            member = tagged ?? linked.first?.discord
+            if let member, profiles.contains(where: {
+                $0.discord?.id == member.id && $0.embarkID != nil && $0.embarkID?.caseInsensitiveCompare(id) != .orderedSame
+            }) { throw PlatformError.invalid("This Discord account already belongs to another player.") }
+            name = member?.displayName ?? String(id.prefix(while: { $0 != "#" }))
+            embarkID = id
+            changed.formUnion(linked.map(\.id))
+            if let member { changed.formUnion(profiles.filter { $0.discord?.id == member.id }.map(\.id)) }
         case .sameAs(let id):
             guard let person = profiles.first(where: { $0.id == id }), person.name != nil, person.ignored != true else {
                 throw PlatformError.missing("That person is no longer on the list.")
             }
             name = person.name
             member = person.discord
+            embarkID = person.embarkID
         case .gameAnnouncer, .unknown: break
         }
         let before = profiles.filter { changed.contains($0.id) }
@@ -776,6 +792,7 @@ public actor LibraryStore {
             for var profile in before {
                 profile.name = name
                 profile.discord = member
+                profile.embarkID = embarkID
                 profile.ignored = answer == .gameAnnouncer ? true : nil
                 try saveVoiceProfile(profile)
             }
@@ -799,6 +816,21 @@ public actor LibraryStore {
     /// When each voice talks in one recording, for the names next to a clip.
     public func recordingVoices(_ recordingID: UUID) throws -> [RecordingVoice] {
         try voiceSightings().filter { $0.recordingID == recordingID }.map { RecordingVoice(voiceID: $0.voiceID, segments: $0.voice.segments) }
+    }
+
+    public func speakers(in recordings: Set<UUID>, people: VoicePeopleStatus) throws -> [UUID: [SpeakingPerson]] {
+        guard try voiceSettings().enabled else { return [:] }
+        let profiles = Dictionary(uniqueKeysWithValues: try voiceProfiles().map { ($0.id, $0) })
+        var result: [UUID: [SpeakingPerson]] = [:]
+        for sighting in try voiceSightings() where recordings.contains(sighting.recordingID) {
+            guard let profile = profiles[sighting.voiceID], profile.ignored != true, let name = profile.name else { continue }
+            let member = profile.discord ?? people.links.first {
+                $0.embarkID.caseInsensitiveCompare(profile.embarkID ?? "") == .orderedSame
+            }?.member
+            let speaker = SpeakingPerson(name: name, segments: sighting.voice.segments, avatar: member.flatMap { people.avatars[$0.id] })
+            result[sighting.recordingID, default: []].append(speaker)
+        }
+        return result
     }
 
     public func deleteVoice(_ id: UUID) throws {
@@ -1885,8 +1917,21 @@ public actor LibraryStore {
         }
     }
 
+    public func removeMontage(_ id: UUID) throws {
+        guard var job = try job(id), job.type == .dailyMontage, job.state == .completed, job.reelRemovedAt == nil else {
+            throw PlatformError.missing("The finished reel is unavailable.")
+        }
+        job.reelRemovedAt = Date()
+        try transaction {
+            try write("UPDATE jobs SET json=? WHERE id=?", [try json(job), id.uuidString])
+            try write("DELETE FROM clip_exports WHERE job_id=?", [id.uuidString])
+        }
+        changeContinuation.yield(())
+    }
+
     public func montage(_ id: UUID) throws -> MontageReport? {
-        try query("SELECT report FROM montages WHERE job_id=? AND report IS NOT NULL", [id.uuidString]).first.map {
+        guard try job(id)?.reelRemovedAt == nil else { return nil }
+        return try query("SELECT report FROM montages WHERE job_id=? AND report IS NOT NULL", [id.uuidString]).first.map {
             try decoder.decode(MontageReport.self, from: $0)
         }
     }

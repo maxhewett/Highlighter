@@ -95,6 +95,8 @@
 - [ ] H35 Validate laughter highlights on recordings with voice chat. The optional setting, on-device classifier and edit rules are in place. The limits were set on six confirmed laughs from four recordings. Other matches still need review, and missed laughs and false matches have not been measured.
 - [ ] H36 Validate frustrated moments on recordings with voice chat. The optional setting, on-device transcription and wording rules are in place. The rules were written against seven recordings, and the owner chose complaints and regret over bare swearing. Missed and false matches have not been measured. Announcer filtering is not implemented.
 - [x] H37a Integrate speaker detection and local voice profiles with the recording viewer, highlights, reviews and local montage footage.
+- [x] H37b Link voice profiles to full Embark IDs and Discord members in Library → People, reuse confirmed account links and show available avatars in the player and framed local footage.
+- [ ] H37c Validate speaker attribution with overlapping conversations and child footage. The frame currently shows one speaker at a time and gives weekly comments priority. Guest clips use their own instance’s voice profiles.
 - [ ] H37 Validate voice profiles. The optional setting, on-device helper, matching, naming in Library → People, names on clips, undo, Discord tags and deletion are in place. Discord tags need a SwiftBot version that sends members, and have only been tested with synthetic lists. The matching limit was set on seven recordings from one group whose voices the owner confirmed. Recognition in recordings outside that set has not been measured. The recording viewer, clip reviews and daily reels map local speech to the current playback position.
 - [ ] H34 Calibrate hit marker detection for protecting active combat between confirmed cues.
 
@@ -189,6 +191,7 @@
 - [x] U03l Connect verified personal finals.id API keys per recognized player for individual match and ranked result lookups.
 - [x] U01d Manage existing watch folders and standard clip locations from access-code-free LAN sessions.
 - [x] U01e Offer full WebUI settings on trusted routed private networks and apply network listener changes from the WebUI.
+- [x] U03m Show linked avatars and confirmed match results in recording playback. Preserve the match reference when cutting between cameras and use each player's own ranked outcome.
 - [ ] U04 Investigate synchronized multi-perspective edits.
 - [x] U04a Combine finished highlights from child instances for one parent’s scheduled or manual session delivery.
 - [x] U04b Align visible finals.id matches and round windows with the recording clock and first-person HUD activity.
@@ -196,6 +199,8 @@
 - [x] U04d Browse recent games with connected camera coverage and group corroborated plays using round clock and payout evidence.
 - [ ] U04e Calibrate round-start and scoreboard alignment across game modes with reviewed, synchronized recordings.
 - [x] U04f Align overlapping plays with a shared payout and consistent round clocks when one player's match history is missing. Use the second camera for distinct actions inside the fight.
+- [x] U04g Align reaction-only child angles with a local cashout steal using a unique shared balance increase and two stable team balances. Animate the incoming player on camera changes.
+- [ ] U04h Verify automatic cuts on more recordings with obscured scores, consecutive steals and different layouts. The current comparison covers up to six candidate windows and preserves manual comment edits.
 - [x] U05 Persist recent operational diagnostics and copy contextual logs from errors in the WebUI.
 - [x] U06 Show recent reels, highlights, coaching, saved Finals ID scores, job progress and Discord delivery status on Home. Keep primary destinations visible and group secondary tools.
 

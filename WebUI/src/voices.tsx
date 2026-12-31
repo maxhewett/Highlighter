@@ -6,7 +6,7 @@ import type { DiscordPlayerMember, VoiceAnswer, VoiceLibrary, VoicePeople, Voice
 import './voices.css';
 
 /** Everyone the owner has named. Several voices can be the same person. */
-export interface Person { key: string; name: string; label: string; discord?: DiscordPlayerMember; voices: VoiceSummary[] }
+export interface Person { key: string; name: string; label: string; discord?: DiscordPlayerMember; embarkID?: string; avatar?: string; voices: VoiceSummary[] }
 interface Notice { message: string; error?: boolean; undo?: boolean }
 export type SaveAnswer = (voices: VoiceSummary[], answer: VoiceAnswer, person?: Person) => void;
 
@@ -20,17 +20,22 @@ export const heardIn = (voices: VoiceSummary[]) => {
 };
 export const talkTime = (voice: VoiceSummary) => voice.appearances.reduce((total, item) => total + item.seconds, 0);
 
-export function groupPeople(voices: VoiceSummary[]): Person[] {
+export function groupPeople(voices: VoiceSummary[], directory?: VoicePeople): Person[] {
   const groups = new Map<string, VoiceSummary[]>();
   for (const voice of voices) {
     if (!voice.name || voice.ignored) continue;
-    const key = voice.discord?.id ?? voice.name.toLowerCase();
+    const link = directory?.links?.find(item => voice.embarkID
+      ? same(item.embarkID, voice.embarkID!) : item.member.id === voice.discord?.id);
+    const key = voice.embarkID?.toLowerCase() ?? link?.embarkID.toLowerCase() ?? voice.discord?.id ?? voice.name.toLowerCase();
     groups.set(key, [...groups.get(key) ?? [], voice]);
   }
   const people = [...groups].map(([key, members]) => {
     // The voice heard most comes first. It is the one that plays for this person.
     const sorted = members.sort((a, b) => talkTime(b) - talkTime(a) || a.number - b.number);
-    return {key, name: sorted[0].name!, discord: sorted[0].discord, voices: sorted};
+    const link = directory?.links?.find(item => item.embarkID.toLowerCase() === key);
+    const discord = sorted[0].discord ?? link?.member;
+    const avatar = discord && directory?.avatars?.[discord.id];
+    return {key, name: sorted[0].name!, discord, embarkID: sorted[0].embarkID ?? link?.embarkID, avatar, voices: sorted};
   });
   // Two Discord members can use the same display name.
   return people.map(person => ({...person, label: people.some(other => other !== person && same(other.name, person.name)) && person.discord
@@ -39,7 +44,7 @@ export function groupPeople(voices: VoiceSummary[]): Person[] {
 }
 
 /** The voice list with everything that changes it. `check` changes when a recording was checked for voices. */
-export function useVoices(check: string) {
+export function useVoices(check: string, includePlayers = false) {
   const [library, setLibrary] = useState<VoiceLibrary>();
   const [directory, setDirectory] = useState<VoicePeople>();
   const [busy, setBusy] = useState(false);
@@ -53,15 +58,15 @@ export function useVoices(check: string) {
   }, [check]);
   const enabled = library?.enabled;
   useEffect(() => {
-    if (!enabled) { setDirectory(undefined); return; }
+    if (!enabled && !includePlayers) { setDirectory(undefined); return; }
     const abort = new AbortController();
     // Names can still be typed by hand, so a problem here is not worth an error.
     const load = () => void request<VoicePeople>('voices/people', 'GET', undefined, abort.signal).then(setDirectory).catch(() => undefined);
     load();
     const timer = setInterval(load, 60_000);
     return () => { abort.abort(); clearInterval(timer); };
-  }, [enabled]);
-  const people = useMemo(() => groupPeople(library?.voices ?? []), [library]);
+  }, [enabled, includePlayers, library?.voices]);
+  const people = useMemo(() => groupPeople(library?.voices ?? [], directory), [library, directory]);
 
   async function change(action: () => Promise<VoiceLibrary | void>, message: (updated?: VoiceLibrary) => string, undo = false) {
     setBusy(true);
@@ -133,12 +138,12 @@ export function useSamples(fail: (message: string) => void) {
   return {playing, play, stop};
 }
 
-export function Face({name, game, small}: {name?: string; game?: boolean; small?: boolean}) {
+export function Face({name, game, small, avatar}: {name?: string; game?: boolean; small?: boolean; avatar?: string}) {
   return <span className={`voice-face${name || game ? '' : ' unknown'}${small ? ' small' : ''}`} aria-hidden="true">
-    {game ? <Megaphone size={20}/> : name ? Array.from(name.trim())[0]?.toUpperCase() : '?'}</span>;
+    {avatar ? <img alt="" src={`data:image/png;base64,${avatar}`}/> : game ? <Megaphone size={20}/> : name ? Array.from(name.trim())[0]?.toUpperCase() : '?'}</span>;
 }
 
-interface AnswerProps { people: Person[]; members: DiscordPlayerMember[]; busy: boolean; answer: SaveAnswer }
+interface AnswerProps { directory?: VoicePeople; people: Person[]; members: DiscordPlayerMember[]; busy: boolean; answer: SaveAnswer }
 
 const Chip = ({name, suffix, busy, pick}: {name: string; suffix?: string; busy: boolean; pick: () => void}) =>
   <button type="button" className="voice-chip" disabled={busy} onClick={pick}><Face name={name} small/><span>{name}{suffix && <small> {suffix}</small>}</span></button>;
@@ -211,7 +216,38 @@ export function VoicePanel({voices, person, parts, ...props}: AnswerProps & {voi
       <button type="button" className="text-button" onClick={() => setRenaming(true)}>Change name</button>
     </div>
   </>;
-  return <div className="voice-panel">{content}</div>;
+  return <div className="voice-panel">{content}
+    {!wrong && !renaming && !!props.directory?.players?.length &&
+      <LinkPlayer key={person?.key} person={person} directory={props.directory} busy={props.busy}
+        save={input => props.answer(voices, input, person)}/>}
+  </div>;
+}
+
+function LinkPlayer({person, directory, busy, save}: {
+  person?: Person; directory: VoicePeople; busy: boolean; save: (input: VoiceAnswer) => void;
+}) {
+  const [player, setPlayer] = useState(person?.embarkID ?? '');
+  const [member, setMember] = useState(person?.discord?.id ?? '');
+  const linked = directory.links?.find(item => same(item.embarkID, player));
+  const selected = linked?.member.id ?? member;
+  const changed = player !== person?.embarkID || selected !== (person?.discord?.id ?? '');
+  return <form className="voice-link" onSubmit={event => {
+    event.preventDefault();
+    if (player) save({embarkID:player, discordUserID:selected || undefined});
+  }}>
+    <label>Finals ID<select value={player} onChange={event => setPlayer(event.target.value)}>
+      <option value="">Choose player</option>
+      {directory.players.map(id => <option key={id} value={id}>{id}</option>)}
+    </select></label>
+    <label>Discord<select value={selected} disabled={!!linked} onChange={event => setMember(event.target.value)}>
+      <option value="">No Discord account</option>
+      {directory.members.map(item => <option key={item.id} value={item.id}
+        disabled={directory.links?.some(link => link.member.id === item.id && !same(link.embarkID, player))}>
+        {item.displayName}{item.username ? ` · @${item.username}` : ` · ${item.id}`}
+      </option>)}
+    </select></label>
+    <button className="primary-button" disabled={busy || !player || !changed}>Link person</button>
+  </form>;
 }
 
 /** Says what the last change did, with a way back. Errors stay until they are dismissed. */

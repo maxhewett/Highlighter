@@ -808,6 +808,48 @@ extension FrameAnalyzer {
         return false
     }
 
+    /// Read just the existing scoreboard crop. A pending payout can sit next to a
+    /// balance, so only the first amount on each team row is useful for alignment.
+    public static func scoreboardSamples(source: URL, times: [Double], gameplayViewport: CGRect? = nil)
+        async throws -> [(time: Double, balances: Set<Int>)] {
+        guard let region = TheFinalsHUDTracker.profile.regions.first(where: { $0.id == TheFinalsHUDTracker.scoreboard })
+        else { return [] }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 2560, height: 1440)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+        var result: [(time: Double, balances: Set<Int>)] = []
+        for time in times.prefix(12) {
+            try Task.checkCancellation()
+            guard time.isFinite, time >= 0,
+                  let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)) else { continue }
+            var image = frame.image
+            if let viewport = gameplayViewport {
+                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                let rect = viewport.applying(CGAffineTransform(scaleX: bounds.width, y: bounds.height))
+                guard let gameplay = image.cropping(to: rect.integral.intersection(bounds)) else { continue }
+                image = gameplay
+            }
+            guard let crop = bannerCrop(image, region: region) else { continue }
+            try VNImageRequestHandler(cgImage: crop).perform([request])
+            let values = (request.results ?? []).compactMap { observation -> Int? in
+                guard let best = observation.topCandidates(1).first, best.confidence >= 0.65,
+                      let match = best.string.range(of: #"\$\s*(?:[0-9]{1,3}(?:[.,;][0-9]{3})+|[0-9]{1,7})(?![0-9.,;])"#,
+                                                    options: .regularExpression),
+                      let value = Int(best.string[match].filter(\.isASCII).filter(\.isNumber)),
+                      (1...2_000_000).contains(value) else { return nil }
+                return value
+            }
+            if values.count >= 3 { result.append((frame.actualTime.seconds, Set(values))) }
+        }
+        return result
+    }
+
     /// Read the clock beside selected action cues. Weak or inconsistent readings leave it empty.
     public static func roundClocks(source: URL, cues: [HUDCue], within range: ScanRange) async throws -> [UUID: Int] {
         guard !cues.isEmpty else { return [:] }

@@ -40,11 +40,14 @@ export interface NetworkAccessOptions { enabled:boolean; port:number; address?:s
 export interface NetworkAccessStatus { settings:NetworkAccessOptions; urls:string[]; httpsAvailable:boolean; problem?:string; applying?:boolean; passkeyURL?:string }
 export interface ArenyzeSettings { keySource:'none'|'environment'|'settings'; canSaveKey:boolean; lookupAvailable:boolean }
 export interface FinalsPlayerKeysSettings { canSaveKey:boolean; players:{embarkID:string; configured:boolean; savedPlayer:boolean}[] }
-export interface VoicePeople { source?:'swiftBot'|'parent'; members:DiscordPlayerMember[] }
+export interface VoicePeople {
+  source?:'swiftBot'|'parent'; members:DiscordPlayerMember[]; players:string[];
+  links:DiscordPlayerLinks['links']; avatars:Record<string,string>;
+}
 export interface RecordingVoice { voiceID:string; segments:ScanRange[] }
 /** Who some voices are. Exactly one of these is sent. */
-export type VoiceAnswer = {name:string} | {discordUserID:string} | {sameAs:string} | {gameAnnouncer:true} | {unknown:true};
-export interface VoiceSummary { id:string; number:number; name?:string; discord?:DiscordPlayerMember; ignored:boolean; appearances:{recordingID:string; seconds:number}[]; samples:number }
+export type VoiceAnswer = {embarkID:string; discordUserID?:string} | {name:string} | {discordUserID:string} | {sameAs:string} | {gameAnnouncer:true} | {unknown:true};
+export interface VoiceSummary { id:string; number:number; name?:string; embarkID?:string; discord?:DiscordPlayerMember; ignored:boolean; appearances:{recordingID:string; seconds:number}[]; samples:number }
 export interface VoiceLibrary {
  enabled:boolean; available:boolean; detail?:string; modelInstalled:boolean; voices:VoiceSummary[];
  checkedRecordings:string[]; uncheckedRecordings:number; canUndo:boolean;
@@ -57,7 +60,7 @@ export interface PlayScopeRound {
  averageFPS?:number; lowFPS?:number; pcLatencyMS?:number; lostPackets?:number; embarkID?:string; finalsMatchID?:string;
 }
 export interface RecordingMatchSpan {
- id:string; mode?:string; embarkID:string; range:ScanRange; rounds:{id:string; startedAt:string; endedAt:string}[];
+ id:string; mode?:string; embarkID:string; matchRank?:ReelMatchRank; rankedScoreDelta?:number; range:ScanRange; rounds:{id:string; startedAt:string; endedAt:string}[];
 }
 export type FinalsContextState = 'needsPlayer'|'needsKey'|'profileOnly'|'ambiguousMatch'|'matched'|'unavailable';
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }
@@ -100,7 +103,7 @@ export const jobPreviewURL = (job:Job) => job.state === 'running' && job.reelPro
 export interface RankedPlayerSnapshot { hudName:string; embarkID:string; score:number; league?:string; capturedAt?:string; source?:MatchSource; clubRoster?:boolean }
 export interface ReelIdentity { headline:string; mode:string; date:string }
 export interface ReelPlayStats { firstAction:number; eliminations:number; assists?:number; teamWipes:number; teamCashGain?:number; roundSecondsRemaining?:number }
-export interface ReelMatchRank { embarkID:string; scoreAtStart?:number; delta?:number; leagueAtStart?:string }
+export interface ReelMatchRank { matchID?:string; embarkID:string; scoreAtStart?:number; delta?:number; leagueAtStart?:string }
 export const signedRankScore = (score: number) => `${score > 0 ? '+' : ''}${score.toLocaleString('en-NZ')} RS`;
 export type ReelCaption = Pick<HUDCue, 'kind' | 'perspective' | 'player' | 'cashGain'> & {
  timestamp:number; rankedPlayer?:RankedPlayerSnapshot; play?:ReelPlayStats; story?:{title:string};

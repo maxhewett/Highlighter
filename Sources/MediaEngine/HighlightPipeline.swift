@@ -230,6 +230,9 @@ public struct HighlightPipeline: Sendable {
             }
             segment.arena = ReelArena.at(segment.caption?.timestamp ?? cut.activity?.first?.time ?? (cut.start + cut.end) / 2,
                                          in: timeline, linked: linkedMatch, fallbackMode: mode)
+            if segment.caption?.matchRank != nil {
+                segment.arena = ReelArena(map: segment.arena?.map, mode: "Ranked")
+            }
             return segment
         }
         let identity = segments.isEmpty ? nil : ReelIdentity(recording: identifiedRecording, cues: cues, segments: segments)
@@ -257,10 +260,11 @@ public struct HighlightPipeline: Sendable {
                         message: "Couldn’t load linked player profiles. The highlight can still render."), repeatAfter: 60)
                 }
             }
+            let speakers = presentation == .framed ? await discord?.speakers(in: [recording.id])[recording.id] ?? [] : []
             let local = try outputs.beginRender(job.id)
             rendered = try await MontageExporter.renderHighlight(source: source, segments: segments, identity: identity,
                 destination: local, theme: theme, presentation: presentation, frameStyle: frameStyle,
-                thumbnail: presentation == .framed ? theme.recordingThumbnail(recording.id) : nil, playerCards: cards) { fraction in
+                thumbnail: presentation == .framed ? theme.recordingThumbnail(recording.id) : nil, playerCards: cards, speakers: speakers) { fraction in
                     try? await store.setReelProgress(job.id, phase: .rendering, fraction: fraction)
                 }
             _ = try await validateSource(recording)
@@ -379,7 +383,7 @@ public struct HighlightPipeline: Sendable {
                 let starting = context.bracket?.startScore(for: embarkID)
                 if starting != nil || match.rankedScoreDelta != nil {
                     context.matchRank = ReelMatchRank(embarkID: embarkID, scoreAtStart: starting, delta: match.rankedScoreDelta,
-                                                      leagueAtStart: context.bracket?.startLeague(for: embarkID))
+                                                      leagueAtStart: context.bracket?.startLeague(for: embarkID), matchID: match.providerMatchID)
                 }
             }
         } catch {

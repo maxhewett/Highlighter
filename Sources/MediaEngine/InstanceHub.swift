@@ -554,6 +554,7 @@ public actor InstanceHub {
         var decorated = timeline
         var profiles: [String: RankedPlayerLookup] = [:]
         var checked: Set<String> = []
+        var bracketLookups = 0
         for index in decorated.indices {
             if Task.isCancelled { break }
             let span = decorated[index]
@@ -565,9 +566,17 @@ public actor InstanceHub {
             }
             guard let profile = profiles[player] else { continue }
             decorated[index].rankedProfile = profile.snapshot()
-            decorated[index].rankedScoreDelta = history.first(where: { match in
+            guard let match = history.first(where: { match in
                 match.source == .finalsID && match.isRanked && match.providerMatchID == span.id && match.embarkID.lowercased() == player
-            })?.rankedScoreDelta
+            }) else { continue }
+            decorated[index].rankedScoreDelta = match.rankedScoreDelta
+            if bracketLookups < 6, match.rankBracketAvailable == true {
+                bracketLookups += 1
+                if let bracket = try? await finalsLookup.bracket(for: match), let score = bracket.startScore(for: span.embarkID) {
+                    decorated[index].matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: score,
+                        delta: match.rankedScoreDelta, leagueAtStart: bracket.startLeague(for: span.embarkID), matchID: span.id)
+                }
+            }
         }
         return decorated
     }
@@ -583,8 +592,15 @@ public actor InstanceHub {
             try Task.checkCancellation()
             let player = id.lowercased()
             let indices = cards.indices.filter { cards[$0]?.confirmedEmbarkID?.lowercased() == player }
-            let ranked = indices.filter { clips[$0].arena?.isRanked == true &&
-                (cards[$0]?.matchRank?.leagueAtStart == nil || cards[$0]?.matchRank?.delta == nil) }
+            let ranked = indices.filter { index in
+                let clip = clips[index]
+                let verified = clip.matchReferences.count == 1 && history.contains {
+                    $0.isRanked && $0.providerMatchID == clip.matchReferences.first
+                }
+                return (clip.arena?.isRanked == true || verified || cards[index]?.matchRank != nil) &&
+                    (cards[index]?.matchRank?.scoreAtStart == nil || cards[index]?.matchRank?.leagueAtStart == nil ||
+                     cards[index]?.matchRank?.delta == nil || cards[index]?.matchRank?.matchID == nil)
+            }
             let needsProfile = indices.contains { cards[$0]?.rank == nil }
             guard needsProfile || !ranked.isEmpty else { continue }
             let profile = try? await finalsLookup?.ranked(for: id)
@@ -621,7 +637,7 @@ public actor InstanceHub {
                 try Task.checkCancellation()
                 let old = cards[index]?.matchRank
                 let saved = Self.rankMatch(for: clips[index], in: matches)
-                let anchors = Set((clips[index].angleCues ?? []).map(\.matchID))
+                let anchors = clips[index].matchReferences
                 guard let matchID = saved?.providerMatchID ?? (anchors.count == 1 ? anchors.first : nil) else { continue }
                 let needsResult = old?.delta == nil && saved?.rankedScoreDelta == nil
                 let needsBracket = old?.leagueAtStart == nil && saved?.rankBracketAvailable != true
@@ -635,12 +651,12 @@ public actor InstanceHub {
                 }
                 let bracket = brackets[matchID]
                 let bracketScore = bracket?.startScore(for: id)
-                let score = old?.scoreAtStart ?? bracketScore
+                let score = bracketScore ?? old?.scoreAtStart
                 let change = match.rankedScoreDelta ?? saved?.rankedScoreDelta ?? old?.delta
                 let providerLeague = bracketScore == score ? bracket?.startLeague(for: id) : nil
-                let league = old?.leagueAtStart ?? FinalsRankCrest(league: providerLeague, score: score)?.label
+                let league = providerLeague ?? (old?.scoreAtStart == score ? old?.leagueAtStart : nil) ?? FinalsRankCrest(league: nil, score: score)?.label
                 if score != nil || change != nil {
-                    cards[index]?.matchRank = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: change, leagueAtStart: league)
+                    cards[index]?.matchRank = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: change, leagueAtStart: league, matchID: matchID)
                 }
             }
         }
@@ -651,7 +667,7 @@ public actor InstanceHub {
             var checked: Set<String> = []
             for index in clips.indices {
                 try Task.checkCancellation()
-                guard clips[index].arena?.isRanked == true, let card = cards[index],
+                guard let card = cards[index], clips[index].arena?.isRanked == true || card.matchRank != nil || !clips[index].matchReferences.isEmpty,
                       let id = card.confirmedEmbarkID, visiblePlayers.contains(id.lowercased()),
                       card.matchRank?.scoreAtStart == nil else { continue }
                 let candidates = Self.sharedRankMatches(for: clips[index], player: id, history: history)
@@ -668,7 +684,7 @@ public actor InstanceHub {
                     }
                     guard let bracket = brackets[key], let score = bracket.startScore(for: id) else { continue }
                     starting[matchID] = ReelMatchRank(embarkID: id, scoreAtStart: score, delta: card.matchRank?.delta,
-                        leagueAtStart: bracket.startLeague(for: id) ?? FinalsRankCrest(league: nil, score: score)?.label)
+                        leagueAtStart: bracket.startLeague(for: id) ?? FinalsRankCrest(league: nil, score: score)?.label, matchID: matchID)
                 }
                 if starting.count == 1 { cards[index]?.matchRank = starting.values.first }
             }
@@ -683,7 +699,7 @@ public actor InstanceHub {
     }
 
     private static func rankMatchCandidates(for clip: MontageClip, in matches: [MatchSnapshot]) -> [MatchSnapshot] {
-        let anchors = Set((clip.angleCues ?? []).map(\.matchID))
+        let anchors = clip.matchReferences
         guard anchors.count <= 1 else { return [] }
         let time = rankCaptureTime(for: clip)
         return matches.filter { match in
@@ -704,7 +720,7 @@ public actor InstanceHub {
         rankMatchCandidates(for: clip, in: history).filter { match in
             guard match.isRanked, match.rankBracketAvailable == true,
                   match.embarkID.caseInsensitiveCompare(player) != .orderedSame else { return false }
-            if !(clip.angleCues ?? []).isEmpty { return true }
+            if !clip.matchReferences.isEmpty { return true }
             guard let map = clip.arena?.map, let time = rankCaptureTime(for: clip) else { return false }
             let activeMaps = Set((match.rounds ?? []).filter {
                 $0.startedAt <= time && time < $0.endedAt
@@ -860,7 +876,8 @@ public actor InstanceHub {
                   rank.scoreAtStart.map({ (0...999_999_999).contains($0) }) ?? true,
                   rank.delta.map({ (-999_999_999...999_999_999).contains($0) }) ?? true else { return nil }
             return ReelMatchRank(embarkID: rank.embarkID, scoreAtStart: rank.scoreAtStart, delta: rank.delta,
-                                 leagueAtStart: FinalsRankCrest(league: rank.leagueAtStart, score: nil)?.label)
+                                 leagueAtStart: FinalsRankCrest(league: rank.leagueAtStart, score: nil)?.label,
+                                 matchID: rank.matchID.flatMap { try? MatchSnapshot.validatedFinalsMatchID($0) })
         }
         let loadout = card.loadout.flatMap { item in
             item.weapon.map { $0.utf8.count <= 32 && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) } ?? true
@@ -902,7 +919,7 @@ public actor InstanceHub {
             let projected = (play.angleObservations ?? []).prefix(16).compactMap { observation in
                 observation.displayTime.flatMap { observation.angle(in: timeline, displayTime: $0) }
             }
-            let angles = validAngleCues((play.angleCues ?? projected).prefix(8), within: .init(start: play.start, end: play.end))
+            let angles = validAngleCues((play.angleCues?.isEmpty == false ? play.angleCues ?? [] : projected).prefix(8), within: .init(start: play.start, end: play.end))
             let verified = (play.angleObservations ?? []).first.flatMap {
                 ReelArena.at($0.time, in: timeline)
             }
@@ -911,6 +928,10 @@ public actor InstanceHub {
                                activity: events, child: media, playerCard: card, angleCues: angles,
                                capturedAt: play.capturedAt,
                                arena: ReelArena(map: verified?.map ?? play.arena?.map, mode: verified?.mode ?? play.arena?.mode))
+            if let observation = play.angleObservations?.first {
+                let spans = timeline.filter { $0.range.start <= observation.time && observation.time < $0.range.end }
+                if spans.count == 1 { clip.matchID = spans.first?.id }
+            }
             if let clock, let observations = play.angleObservations, !observations.isEmpty {
                 clip.timing = MontageTiming(clock: clock, observations: Array(observations.prefix(16)))
             }

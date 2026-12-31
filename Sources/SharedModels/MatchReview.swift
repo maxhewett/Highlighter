@@ -85,8 +85,10 @@ public struct ReelMatchRank: Codable, Sendable, Equatable {
     public let scoreAtStart: Int?
     public let delta: Int?
     public let leagueAtStart: String?
+    public let matchID: String?
 
-    public init(embarkID: String, scoreAtStart: Int?, delta: Int?, leagueAtStart: String? = nil) {
+    public init(embarkID: String, scoreAtStart: Int?, delta: Int?, leagueAtStart: String? = nil, matchID: String? = nil) {
+        self.matchID = matchID
         self.embarkID = embarkID
         self.scoreAtStart = scoreAtStart
         self.delta = delta
@@ -293,6 +295,7 @@ public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
     public let range: ScanRange
     public let rounds: [FinalsRoundWindow]
     public var rankedScoreDelta: Int?
+    public var matchRank: ReelMatchRank?
     public var rankedProfile: RankedPlayerSnapshot?
 
     public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow],
@@ -468,6 +471,7 @@ public struct GameLibrary: Codable, Sendable {
         public struct Player: Codable, Sendable {
             public let embarkID: String
             public let rank: RankedPlayerSnapshot?
+            public let matchRank: ReelMatchRank?
             public let loadouts: [DetectedLoadout]?
         }
         public struct Perspective: Codable, Sendable {
@@ -563,11 +567,14 @@ public struct GameLibrary: Codable, Sendable {
                 perspectives.append(.init(recordingID: recording.recordingID, title: recording.title, childID: child?.id,
                     childName: child?.name, embarkID: player, range: range, evidence: evidence, thumbnail: recording.thumbnail))
             }
-            let players = Dictionary(grouping: rows.map(\.embarkID), by: { $0.lowercased() }).values.compactMap { entries -> Game.Player? in
-                guard let player = entries.first else { return nil }
+            let players = Dictionary(grouping: rows, by: { $0.embarkID.lowercased() }).values.compactMap { entries -> Game.Player? in
+                guard let player = entries.first?.embarkID else { return nil }
                 let rank = ranks.filter { $0.embarkID.caseInsensitiveCompare(player) == .orderedSame }
                     .max(by: { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) })
-                return Game.Player(embarkID: player, rank: rank,
+                let result = entries.first { $0.isRanked && $0.rankedScoreDelta != nil }
+                let matchRank = result.map { ReelMatchRank(embarkID: player, scoreAtStart: nil, delta: $0.rankedScoreDelta,
+                                                          matchID: $0.providerMatchID) }
+                return Game.Player(embarkID: player, rank: rank, matchRank: matchRank,
                     loadouts: loadouts[player.lowercased()].map(DetectedLoadout.distinct))
             }.sorted { $0.embarkID.localizedCaseInsensitiveCompare($1.embarkID) == .orderedAscending }
             let maps = Set(rows.flatMap { row in [row.map].compactMap { $0 } + (row.rounds ?? []).compactMap(\.map) })

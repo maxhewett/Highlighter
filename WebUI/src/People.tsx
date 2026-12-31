@@ -56,11 +56,11 @@ export function People({recordings, jobs}: {recordings: Recording[]; jobs: Job[]
     }}>
       <button type="button" className="voice-tap" data-voices={heard.map(voice => voice.id).join(' ')} data-talking={talking} aria-expanded={open === key}
         aria-label={`${talking ? 'Stop' : 'Play'} ${title}. ${about}`} onClick={() => { hear(heard.find(voice => voice.id === playing) ?? heard[0]); setOpen(key); }}>
-        <Face name={person?.name} game={heard[0].ignored}/>
-        <span className="voice-title"><strong>{title}</strong><small>{talking ? 'Playing' : about}</small></span>
+        <Face avatar={person?.avatar} name={person?.name} game={heard[0].ignored}/>
+        <span className="voice-title"><strong>{title}</strong><small>{talking ? 'Playing' : about}{person?.embarkID && ` · ${person.embarkID}`}</small></span>
         {talking ? <Pause size={20} aria-hidden="true"/> : <Play size={20} aria-hidden="true"/>}
       </button>
-      {open === key && <VoicePanel voices={heard} person={person} people={people} members={voices.directory?.members ?? []} busy={voices.busy} answer={answer}
+      {open === key && <VoicePanel directory={voices.directory} voices={heard} person={person} people={people} members={voices.directory?.members ?? []} busy={voices.busy} answer={answer}
         parts={heard.map(voice => ({voice, detail: detail(voice), playing: playing === voice.id, play: () => hear(voice)}))}/>}
     </li>;
   };

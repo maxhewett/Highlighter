@@ -385,7 +385,10 @@ public struct DiscordPlayerMember: Codable, Equatable, Sendable, Identifiable {
     public let displayName: String
     public let username: String?
 
-    public init(id: String, displayName: String, username: String?) {
+    public let avatarHash: String?
+
+    public init(id: String, displayName: String, username: String?, avatarHash: String? = nil) {
+        self.avatarHash = avatarHash
         self.id = id
         self.displayName = displayName
         self.username = username
@@ -393,7 +396,7 @@ public struct DiscordPlayerMember: Codable, Equatable, Sendable, Identifiable {
 }
 
 public struct DiscordPlayerLinks: Codable, Sendable {
-    public struct Link: Codable, Sendable {
+    public struct Link: Codable, Sendable, Equatable {
         public let embarkID: String
         public let member: DiscordPlayerMember
 

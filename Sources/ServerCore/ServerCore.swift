@@ -111,11 +111,12 @@ private struct CoachingNoteRequest: Content { let text: String }
 private struct ClipReviewRequest: Content { let rating: Int; let comment: String? }
 private struct VoiceScanRequest: Content { let recordingID: UUID?; let expectedVoices: Int? }
 private struct VoiceScanResult: Content { let queued: Int }
-/// Who the given voices are. Exactly one of the other fields says so.
+/// A player can be linked with a Discord member in the same answer.
 private struct VoiceAnswerRequest: Content {
     let voiceIDs: Set<UUID>
     let name: String?
     let discordUserID: String?
+    let embarkID: String?
     let sameAs: UUID?
     let gameAnnouncer: Bool?
     let unknown: Bool?
@@ -657,11 +658,26 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             if let voiceID = input.sameAs { answers.append(.sameAs(voiceID)) }
             if input.gameAnnouncer == true { answers.append(.gameAnnouncer) }
             if input.unknown == true { answers.append(.unknown) }
-            if let userID = input.discordUserID {
-                guard let member = try await discord?.voicePeople().members.first(where: { $0.id == userID }) else {
+            if input.discordUserID != nil || input.embarkID != nil {
+                guard let people = try await discord?.voicePeople() else { throw PlatformError.invalid("People are unavailable.") }
+                let member = people.members.first { $0.id == input.discordUserID }
+                if input.discordUserID != nil && member == nil {
                     throw PlatformError.invalid("That Discord member is no longer on the list. Choose again or type a name.")
                 }
-                answers.append(.discord(member))
+                if let id = input.embarkID {
+                    guard let player = people.players.first(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) else {
+                        throw PlatformError.invalid("Select a player from your roster or club.")
+                    }
+                    let link = people.links.first { $0.embarkID.caseInsensitiveCompare(player) == .orderedSame }
+                    guard member == nil || link == nil || member?.id == link?.member.id,
+                          !people.links.contains(where: { $0.member.id == member?.id && $0.embarkID.caseInsensitiveCompare(player) != .orderedSame })
+                    else { throw PlatformError.invalid("These accounts belong to different people.") }
+                    answers.append(.player(embarkID: player, member: member ?? link?.member))
+                } else if let member {
+                    if let link = people.links.first(where: { $0.member.id == member.id }) {
+                        answers.append(.player(embarkID: link.embarkID, member: member))
+                    } else { answers.append(.discord(member)) }
+                }
             }
             guard answers.count == 1 else { throw PlatformError.invalid("Say who the voice is in one way.") }
             try await store.answerVoices(input.voiceIDs, answers[0])
@@ -673,7 +689,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     }
     voices.get("people") { req async throws -> Response in
         try requireManagementAccess(req)
-        return try await privateJSON(discord?.voicePeople() ?? VoicePeopleStatus(source: nil))
+        return try await privateJSON(discord?.voicePeople(includeAvatars: true) ?? VoicePeopleStatus(source: nil))
     }
     voices.post("undo") { req async throws -> Response in
         try requireManagementAccess(req)
@@ -1780,6 +1796,14 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
             return try await store.enqueueMontage(revised, rebuilding: true)
         }
         catch PlatformError.invalid(let reason) { throw Abort(.badRequest, reason: reason) }
+    }
+    api.delete("montages", ":id") { req async throws -> HTTPStatus in
+        try requireManagementAccess(req)
+        do {
+            try await outputs.removeManagedMontage(id(req))
+            return .noContent
+        } catch PlatformError.missing(let reason) { throw Abort(.notFound, reason: reason) }
+        catch PlatformError.invalid(let reason) { throw Abort(.conflict, reason: reason) }
     }
     api.get("montages", ":id") { req async throws -> MontageReport in
         guard let report = try await store.montage(id(req)) else { throw Abort(.notFound) }

@@ -38,12 +38,13 @@ public struct MontageInput: Sendable {
     public let arena: ReelArena?
     public let thumbnail: Data?
     public let comments: [MontageComment]?
+    public let speakers: [SpeakingPerson]
 
     public init(source: URL, range: ScanRange, caption: ReelCaption? = nil, activity: [ReelActivityCue]? = nil,
                 streak: ReelStreak? = nil, playerCard: MontagePlayerCard? = nil,
                 alternateAngle: Bool = false, sourceFramed: Bool = false, cameraCut: Bool = false,
                 arena: ReelArena? = nil, thumbnail: Data? = nil, sourceGraphicsVersion: Int? = nil,
-                comments: [MontageComment]? = nil) {
+                comments: [MontageComment]? = nil, speakers: [SpeakingPerson] = []) {
         self.source = source
         self.range = range
         self.caption = caption
@@ -57,6 +58,7 @@ public struct MontageInput: Sendable {
         self.arena = arena
         self.thumbnail = thumbnail
         self.comments = comments
+        self.speakers = speakers
     }
 }
 
@@ -163,6 +165,7 @@ public enum MontageExporter {
         let arena: ReelArena?
         let thumbnail: Data?
         let comments: [MontageComment]?
+        let speakers: [SpeakingPerson]
         var end: CMTime { start + length }
 
         func editTime(_ source: Double) -> Double {
@@ -183,14 +186,14 @@ public enum MontageExporter {
     public static func renderHighlight(source: URL, segments: [ReelSegment], identity: ReelIdentity, destination: URL,
                                        theme: ReelTheme = .init(), presentation: ReelPresentation = .framed, frameStyle: ReelFrameStyle? = nil,
                                        thumbnail: Data? = nil,
-                                       playerCards: [MontagePlayerCard?]? = nil,
+                                       playerCards: [MontagePlayerCard?]? = nil, speakers: [SpeakingPerson] = [],
                                        progress: (@Sendable (Double) async -> Void)? = nil) async throws -> ReelArtifact {
         let inputs = segments.enumerated().map { index, segment in
             let projected = playerCards.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             let player = presentation == .framed ? projected ?? MontagePlayerCard(caption: segment.caption) : nil
             return MontageInput(source: source, range: ScanRange(start: segment.start, end: segment.end),
                                 caption: segment.caption, activity: segment.activity ?? [], streak: segment.streak,
-                                playerCard: player, arena: segment.arena, thumbnail: thumbnail)
+                                playerCard: player, arena: segment.arena, thumbnail: thumbnail, speakers: speakers)
         }
         let track = try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first
         let nominalRate = try await track?.load(.nominalFrameRate) ?? 0
@@ -367,7 +370,7 @@ public enum MontageExporter {
                                 transform: fit(source, in: viewport, sourceFrameVersion: frameVersion),
                                 caption: input.caption, activity: input.activity, sourceStart: ranges[index].start.seconds,
                                 streak: streak, playerCard: input.playerCard, alternateAngle: input.alternateAngle,
-                                cameraCut: input.cameraCut, arena: input.arena, thumbnail: input.thumbnail, comments: input.comments))
+                                cameraCut: input.cameraCut, arena: input.arena, thumbnail: input.thumbnail, comments: input.comments, speakers: input.speakers))
         }
 
         let videoComposition = AVMutableVideoComposition()
@@ -713,6 +716,27 @@ public enum MontageExporter {
                                            begin: first, duration: last - first, framed: framed, theme: theme,
                                            switching: changedPlayer, spectating: piece.caption?.perspective == .spectator,
                                            ranked: piece.arena?.isRanked == true, type: type, style: style)
+            }
+            if framed, let style, piece.comments?.isEmpty != false {
+                var occupiedUntil = first
+                let speech = piece.speakers.flatMap { speaker in
+                    speaker.segments.compactMap { segment -> (SpeakingPerson, ScanRange)? in
+                        let start = max(first, piece.editTime(max(piece.sourceStart, segment.start)))
+                        let end = min(last, piece.editTime(segment.end))
+                        return end - start >= 0.25 ? (speaker, .init(start: start, end: end)) : nil
+                    }
+                }.sorted { $0.1.start < $1.1.start }
+                for (speaker, segment) in speech {
+                    let start = max(occupiedUntil, segment.start)
+                    guard segment.end - start >= 0.25 else { continue }
+                    ReelGraphics.addSpeaker(speaker, to: parent, canvas: size, begin: start,
+                                            duration: segment.end - start, style: style, type: type)
+                    occupiedUntil = segment.end
+                }
+            }
+            if piece.cameraCut, framed, let style {
+                ReelGraphics.addCameraSwitch(piece.playerCard?.name, to: parent, canvas: size, begin: first,
+                                             duration: last - first, style: style, type: type)
             }
             if framed {
                 let panelEnd = index + 1 < pieces.count ? (pieces[index + 1].start + pieces[index + 1].fadeIn).seconds : last

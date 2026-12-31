@@ -587,6 +587,16 @@ import JobEngine
     let clips = [clip(local, mode: "Ranked"), clip(local, mode: "Cashout"), clip(remote, mode: "Ranked", child: child),
                  clip(remoteSnapshot, mode: "Cashout", child: child), clip(sameName, mode: "Ranked", child: child),
                  clip(local, mode: "Ranked")]
+    var original = clip(local, mode: "Cashout")
+    original.matchID = "settled-fixture"
+    let incoming = MontageClip(recordingID: UUID(), sourceFingerprint: "child", sourceReelID: UUID(),
+        recordingTitle: "Fixture", start: 1, end: 8, child: child, playerCard: local, cameraCut: true,
+        arena: .init(map: nil, mode: "Cashout"))
+    let shots = DailyMontagePipeline.carryMatchThroughCuts([original, incoming, clips[1]])
+    #expect(shots[1].matchID == "settled-fixture" && shots[2].matchID == nil)
+    let linked = try await hub.cardsWithRankContext(shots, window: DateInterval(start: start, end: end))
+    #expect(linked[0]?.matchRank?.delta == -460 && linked[1]?.matchRank?.scoreAtStart == 19_500)
+    #expect(linked[2]?.matchRank == nil)
     let cards = try await hub.cardsWithRankContext(clips, window: DateInterval(start: start, end: end))
     #expect(cards[0]?.rank?.score == 19_040)
     #expect(cards[0]?.matchRank?.scoreAtStart == 19_500 && cards[0]?.matchRank?.delta == -460)

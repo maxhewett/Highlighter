@@ -200,7 +200,7 @@ export function RecordingViewer({recording, highlightHref, analysisKey, close, t
           event.currentTarget.currentTime = startAt;
       }}
       poster={recording.thumbnail ? thumbURL(recording.id) : undefined}/>
-    {voiceCheck && <Talking recordingID={recording.id} check={voiceCheck} video={player}
+    {voiceCheck && <Talking recording={recording} recordingID={recording.id} check={voiceCheck} video={player}
       jump={time => { if (player.current) player.current.currentTime = time; }}/>}
     {markerError && <p className="compatibility" role="status">Event markers could not be loaded.</p>}
     <PlaybackDetails actions={<>

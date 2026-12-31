@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { editedDuration, request } from './api';
-import type { RecordingVoice, ReelStreak, ScanRange, VoiceSummary } from './api';
+import { editedDuration, request, signedRankScore } from './api';
+import { PlayerRankMark } from './LoadoutStrip';
+import type { Recording, RecordingMatchSpan, RecordingVoice, ReelStreak, ScanRange, VoiceSummary } from './api';
 import { Face, useVoices, VoiceNotice, VoicePanel } from './voices';
 import type { Person, SaveAnswer } from './voices';
 
@@ -28,10 +29,19 @@ function spokenLines(segments: ScanRange[], clips?: Clip[]) {
 }
 
 /** Who talks in a clip. It cannot say who laughed. `clips` is missing while the original recording plays. */
-export function Talking({recordingID, check, clips, video, jump}: {
-  recordingID?: string; check: string; clips?: Clip[]; video: RefObject<HTMLVideoElement | null>; jump: (second: number) => void;
+export function Talking({recordingID, recording, check, clips, video, jump}: {
+  recordingID?: string; recording?: Recording; check: string; clips?: Clip[]; video: RefObject<HTMLVideoElement | null>; jump: (second: number) => void;
 }) {
-  const voices = useVoices(check);
+  const voices = useVoices(check, !!recording);
+  const [matches, setMatches] = useState<RecordingMatchSpan[]>([]);
+  useEffect(() => {
+    setMatches([]);
+    if (!recording || recording.game !== 'the-finals') return;
+    const controller = new AbortController();
+    void request<RecordingMatchSpan[]>(`recordings/${recording.id}/match/timeline`, 'POST', {}, controller.signal)
+      .then(setMatches).catch(() => undefined);
+    return () => controller.abort();
+  }, [recording?.id, recording?.game]);
   const {library, people} = voices;
   const [heard, setHeard] = useState<(RecordingVoice & {recordingID: string})[]>([]);
   const [problem, setProblem] = useState(false);
@@ -58,7 +68,7 @@ export function Talking({recordingID, check, clips, video, jump}: {
   }, [ids, check, known]);
   useEffect(() => {
     const player = video.current;
-    if (!player || !heard.length) return;
+    if (!player || (!heard.length && !recording)) return;
     line.current = undefined;
     const sync = () => {
       // A tapped voice plays its own line and then stops.
@@ -110,7 +120,17 @@ export function Talking({recordingID, check, clips, video, jump}: {
   const talkers = [...people.flatMap(person => talker(`person-${person.key}`, person.voices, person)),
     ...library.voices.filter(voice => !voice.name && !voice.ignored).flatMap(voice => talker(voice.id, [voice]))]
     .sort((a, b) => a.lines[0].start - b.lines[0].start);
-  if (!talkers.length && !voices.notice) return null;
+  const active = matches.filter(match => time >= match.range.start && time < match.range.end);
+  const match = active.length === 1 ? active[0] : undefined;
+  const player = match?.embarkID ?? recording?.player;
+  const links = voices.directory?.links?.filter(link => player && (player.includes('#')
+    ? link.embarkID.toLowerCase() === player.toLowerCase()
+    : link.embarkID.split('#')[0].toLowerCase() === player.toLowerCase())) ?? [];
+  const link = links.length === 1 ? links[0] : undefined;
+  const rank = match?.matchRank;
+  const delta = rank?.delta ?? match?.rankedScoreDelta;
+  const showPlayer = !!player && (!!link || !!match);
+  if (!talkers.length && !voices.notice && !showPlayer) return null;
 
   const speaking = (lines: ScanRange[]) => lines.some(item => time >= item.start && time < item.end);
   /** Plays the next line, starting again after the last one. Tapping someone who is playing stops the video. */
@@ -128,7 +148,17 @@ export function Talking({recordingID, check, clips, video, jump}: {
     void voices.answer(changed, input, renamed).then(saved => { if (saved) setOpen(undefined); else answered.current = undefined; });
   };
 
-  return <section className="talking" ref={root} aria-labelledby="talking-heading">
+  return <section className="talking" ref={root} aria-label="Players and voices">
+    {showPlayer && <div className="recording-player">
+      <Face name={player} avatar={link && voices.directory?.avatars?.[link.member.id]} small/>
+      <strong>{player?.split('#')[0]}</strong>
+      {match?.mode && <small>{match.mode}</small>}
+      {rank?.scoreAtStart !== undefined && <>
+        <PlayerRankMark league={rank.leagueAtStart} score={rank.scoreAtStart}/>
+        <span>{rank.scoreAtStart.toLocaleString('en-NZ')} RS at start</span>
+      </>}
+      {delta !== undefined && <strong data-change={Math.sign(delta)}>{signedRankScore(delta)}</strong>}
+    </div>}
     {talkers.length > 0 && <><h3 id="talking-heading">Talking</h3>
     <ul>{talkers.flatMap(({key, person, voices: here, lines}) => {
       const now = speaking(lines), playing = now && !paused;
@@ -140,12 +170,12 @@ export function Talking({recordingID, check, clips, video, jump}: {
       const items = [<li key={key} onKeyDown={close}>
         <button type="button" className="voice-tap" data-voices={here.map(voice => voice.id).join(' ')} data-talking={now} aria-expanded={open === key}
           aria-label={`${playing ? 'Stop' : 'Play'} ${person?.name ?? 'unknown voice'}. Talks at ${clock(lines[0].start)}`} onClick={() => { hear(lines); setOpen(key); }}>
-          <Face name={person?.name}/>
-          <span className="voice-title"><strong>{person?.name ?? 'Who’s this?'}</strong><small>Talks at {clock(lines[0].start)}</small></span>
+          <Face avatar={person?.avatar} name={person?.name}/>
+          <span className="voice-title"><strong>{person?.name ?? 'Who’s this?'}</strong><small>Talks at {clock(lines[0].start)}{person?.embarkID && ` · ${person.embarkID}`}</small></span>
         </button>
       </li>];
       if (open === key) items.push(<li key={`${key}-panel`} className="talking-panel" onKeyDown={close}>
-        <VoicePanel voices={here} person={person} people={people} members={voices.directory?.members ?? []} busy={voices.busy} answer={answer}
+        <VoicePanel directory={voices.directory} voices={here} person={person} people={people} members={voices.directory?.members ?? []} busy={voices.busy} answer={answer}
           parts={here.map(voice => {
             const own = spokenLines(segments.get(voice.id)!);
             return {voice, detail: own.length ? `Talks at ${clock(own[0].start)}` : 'Not in this clip', playing: speaking(own) && !paused, play: () => { if (own.length) hear(own); }};

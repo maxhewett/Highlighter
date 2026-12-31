@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CalendarDays, Clapperboard, LoaderCircle, Play, RefreshCw, Search } from 'lucide-react';
-import { duration, loadoutLabel, request, thumbURL } from './api';
+import { duration, loadoutLabel, request, thumbURL, signedRankScore } from './api';
 import type { DetectedLoadout } from './api';
 import { arenaImage } from './arenaImages';
 import { EmbarkCredit, LoadoutStrip, PlayerRankMark } from './LoadoutStrip';
@@ -21,7 +21,7 @@ type Game = {
   endedAt: string;
   maps: string[];
   mode?: string;
-  players: {embarkID: string; rank?: {score: number; league?: string; capturedAt?: string}; loadouts?: DetectedLoadout[]}[];
+  players: {embarkID: string; matchRank?: {delta?: number}; rank?: {score: number; league?: string; capturedAt?: string}; loadouts?: DetectedLoadout[]}[];
   perspectives: GamePerspective[];
 };
 type GameLibrary = {games: Game[]; warnings: string[]; lookupAvailable: boolean};
@@ -75,7 +75,9 @@ function GameCard({game}: {game: Game}) {
           <span className="game-player-identity">
             {player.rank && <PlayerRankMark league={player.rank.league} score={player.rank.score}/>}
             <strong>{player.embarkID.split('#')[0]}</strong>
-            {player.rank && <small>{player.rank.league ?? player.rank.score.toLocaleString() + ' RS'}</small>}
+            {player.matchRank?.delta !== undefined
+              ? <strong data-change={Math.sign(player.matchRank.delta)}>{signedRankScore(player.matchRank.delta)}</strong>
+              : player.rank && <small>{player.rank.league ?? player.rank.score.toLocaleString() + ' RS'}</small>}
           </span>
           {player.loadouts && <LoadoutStrip loadouts={player.loadouts}/>}
         </li>)}

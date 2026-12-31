@@ -11,7 +11,7 @@ import { DiscordReelButton } from './Publishing';
 import { CopyLogs } from './Diagnostics';
 import { DiscordMessage, useReplyInbox } from './SwiftBotReplies';
 import { PlayerRankMark } from './LoadoutStrip';
-import { bytes, duration, featuredReels, montageURL, recordingTitle, request } from './api';
+import { bytes, duration, featuredReels, montageURL, recordingTitle, request, signedRankScore } from './api';
 import type { DailyMontageRequest, DiscordSchedule, DiscordStatus, Job, MontageComment, MontagePlayerCard, MontageReport, Recording, ReelCadence } from './api';
 import './daily-reels.css';
 
@@ -311,9 +311,12 @@ function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips'];
     if (!player || !Number.isFinite(starts[index])) return;
     const name = handle(player.name);
     const ids = idsByHandle.get(name);
-    const key = embarkID(player)?.toLowerCase() ?? (ids?.size === 1 ? [...ids][0] : name);
+    const identity = embarkID(player)?.toLowerCase() ?? (ids?.size === 1 ? [...ids][0] : name);
+    const rank = player.matchRank;
+    const key = identity + '/' + (rank?.matchID ?? (rank ? [rank.scoreAtStart, rank.delta].join('/') : 'profile'));
     const existing = cast.get(key);
-    if (!existing || (!embarkID(existing.player) && embarkID(player))) {
+    if (!existing || (!embarkID(existing.player) && embarkID(player)) ||
+        (existing.player.matchRank?.scoreAtStart === undefined && rank?.scoreAtStart !== undefined)) {
       cast.set(key, {player, time: existing?.time ?? starts[index]});
     }
   });
@@ -324,7 +327,7 @@ function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips'];
       const id = embarkID(player);
       const score = player.matchRank?.scoreAtStart ?? player.rank?.score;
       const league = player.matchRank?.leagueAtStart ?? (player.rank?.score === score ? player.rank?.league : undefined);
-      const ranked = score !== undefined || Boolean(league);
+      const ranked = score !== undefined || Boolean(league) || player.matchRank?.delta !== undefined;
       const profile = player.discord;
       return <li key={key}>
         <button type="button" onClick={() => jump(time)} aria-label={`Jump to ${player.name} at ${duration(time)}`}>
@@ -338,8 +341,12 @@ function ReelCast({clips, starts, jump}: {clips: MontageReport['plan']['clips'];
           </span>
           {ranked && <span className="reels-cast-rank" title={league}>
             <PlayerRankMark league={league} score={score}/>
-            {score !== undefined ? <span>{score.toLocaleString('en-NZ')} <small>RS</small></span>
-              : <span>{league}</span>}
+            <span>{score !== undefined ? <>{score.toLocaleString('en-NZ')} <small>{player.matchRank?.scoreAtStart !== undefined ? 'RS at start' : 'RS · profile'}</small></>
+              : league}
+              {player.matchRank?.delta !== undefined && <small className="reel-rank-change" data-change={Math.sign(player.matchRank.delta)}>
+                {signedRankScore(player.matchRank.delta)}
+              </small>}
+            </span>
           </span>}
           <ChevronRight className="reels-cast-arrow" size={16} aria-hidden="true"/>
         </button>

@@ -145,7 +145,7 @@ public struct DailyMontageRequest: Codable, Sendable, Equatable {
         let kind = cadence ?? (isCalendarWeek ? .weekly : nil)
         return Self.automatic(day: day, throughDay: throughDay, timeZone: timeZone, dateBasis: dateBasis,
             cadence: kind, title: title, players: players, fromTime: fromTime, throughTime: throughTime,
-            includeChildren: includeChildren)
+            includeChildren: includeChildren, length: maxSeconds)
     }
 
     public func validated() throws -> (request: DailyMontageRequest, window: DateInterval) {
@@ -316,6 +316,11 @@ public struct MontageClip: Codable, Sendable, Equatable {
     public var playerCard: MontagePlayerCard?
     public var angleCues: [MontageAngleCue]?
     public var timing: MontageTiming?
+    /// Match evidence survives trimming away the HUD event that established it.
+    public var matchID: String?
+    public var matchReferences: Set<String> {
+        Set((angleCues ?? []).map(\.matchID) + [matchID, playerCard?.matchRank?.matchID].compactMap { $0 })
+    }
     public var alternateAngle: Bool?
     /// This shot continues the preceding shot on the same game timeline.
     public let cameraCut: Bool?
@@ -401,10 +406,13 @@ public struct MontagePlayerCard: Codable, Sendable, Equatable {
         var card = self
         card.embarkID = span.embarkID
         card.rank = rank ?? span.rankedProfile
-        if matchRank?.delta == nil, let delta = span.rankedScoreDelta, (-999_999_999...999_999_999).contains(delta) {
-            card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: matchRank?.scoreAtStart, delta: delta,
-                                           leagueAtStart: matchRank?.leagueAtStart)
-        }
+        let previous = matchRank?.matchID == nil || matchRank?.matchID == span.id ? matchRank : nil
+        let score = span.matchRank?.scoreAtStart ?? previous?.scoreAtStart
+        let delta = span.rankedScoreDelta ?? previous?.delta
+        if score != nil || delta != nil {
+            card.matchRank = ReelMatchRank(embarkID: span.embarkID, scoreAtStart: score, delta: delta,
+                leagueAtStart: span.matchRank?.leagueAtStart ?? previous?.leagueAtStart, matchID: span.id)
+        } else { card.matchRank = nil }
         return card
     }
 

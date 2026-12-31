@@ -1429,6 +1429,80 @@ enum ReelGraphics {
         }
     }
 
+    /// A hard cut keeps the game clock moving. The new camera takes over the
+    /// player rail briefly, leaving the entire gameplay viewport visible.
+    static func addSpeaker(_ person: SpeakingPerson, to parent: CALayer, canvas: CGSize,
+                           begin: Double, duration: Double, style: ReelFrameStyle, type: Typography) {
+        let slot = FrameLayout(style).reply
+        let unit = canvas.width / 1920
+        let width = min(405, slot.width)
+        let plate = frameBox(CGRect(x: slot.maxX - width, y: slot.midY - 42, width: width, height: 84),
+                             in: parent, unit: unit, fill: arenaBase.copy(alpha: 0.94))
+        plate.cornerRadius = 42 * unit
+        plate.opacity = 0
+        let fade = min(0.2, 0.12 / duration)
+        plate.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1],
+                            begin: begin, duration: duration), forKey: "speech")
+        plate.add(animation("transform.translation.x", values: [28 * unit, 0], keys: [0, 1],
+                            begin: begin, duration: min(0.18, duration)), forKey: "entry")
+        let portrait = addDiscordAvatar(person.avatar, to: plate, x: 10, y: 10, size: 64, unit: unit)
+        let left: CGFloat = portrait ? 88 : 24
+        let title = frameBox(CGRect(x: left, y: 9, width: width - left - 74, height: 66), in: plate, unit: unit)
+        title.contents = textImage(person.name, pointSize: 48 * unit, size: title.bounds.size,
+                                   color: arenaInk, typeface: type.italic)
+        for i in 0..<4 {
+            let bar = frameBox(CGRect(x: width - 60 + CGFloat(i) * 10, y: 23, width: 6, height: 38),
+                               in: plate, unit: unit, fill: accent)
+            let pulse = [0.3, 0.72, 1.0, 0.54]
+            bar.add(animation("transform.scale.y", values: [pulse[i], pulse[(i + 2) % 4], pulse[i]],
+                              keys: [0, 0.5, 1], begin: begin, duration: min(0.46, duration)), forKey: "voice")
+        }
+    }
+
+    static func addCameraSwitch(_ name: String?, to parent: CALayer, canvas: CGSize, begin: Double,
+                                duration: Double, style: ReelFrameStyle, type: Typography) {
+        let span = min(1.45, duration)
+        guard span > 0 else { return }
+        let layout = FrameLayout(style)
+        let unit = canvas.width / 1920
+        let compact = style == .scorebar
+        let height: CGFloat = compact ? 96 : 148
+        let width = layout.player.width + (compact ? 12 : 44)
+        let x = layout.player.minX - (compact ? 6 : 22)
+        let box = CGRect(x: x, y: layout.player.maxY - height, width: width, height: height)
+        let plate = frameBox(box, in: parent, unit: unit, fill: accent)
+        plate.opacity = 0
+        plate.masksToBounds = true
+        let side: CGFloat = style == .replayDesk ? -1 : 1
+        let slide = compact ? "transform.translation.y" : "transform.translation.x"
+        let distance = compact ? -height : side * width
+        plate.add(animation(slide, values: [distance * unit, 0, 0, 0.24 * distance * unit],
+                            keys: [0, 0.15, 0.82, 1], begin: begin, duration: span), forKey: "entry")
+        plate.add(animation("opacity", values: [0, 1, 1, 0], keys: [0, 0.08, 0.82, 1],
+                            begin: begin, duration: span), forKey: "visibility")
+        let ink = CGColor(gray: 1, alpha: 1)
+        let shade = CGColor(gray: 0, alpha: 0.22)
+        arenaSlash(in: plate, frame: CGRect(x: (width - 78) * unit, y: 0, width: 116 * unit, height: height * unit),
+                   lean: 42 * unit, tint: shade)
+        for i in 0..<3 {
+            let stripe = frameBox(CGRect(x: 20 + CGFloat(i) * 13, y: height - 31, width: 8, height: 16),
+                                  in: plate, unit: unit, fill: ink)
+            stripe.setAffineTransform(CGAffineTransform(a: 1, b: 0, c: 0.35, d: 1, tx: 0, ty: 0))
+            stripe.add(animation("opacity", values: [0, 1, 1], keys: [0, 0.15, 1],
+                                 begin: begin + Double(i) * 0.045, duration: span * 0.7), forKey: "signal")
+        }
+        addText("CAMERA SWITCH", to: plate, x: 66, y: height - 35, width: width - 90, height: 24,
+                size: 20, unit: unit, color: ink, typeface: type.upright)
+        let title = frameBox(CGRect(x: 17, y: 9, width: width - 36, height: height - 45), in: plate, unit: unit)
+        title.contents = textImage(name ?? "Alternate angle", pointSize: (compact ? 52 : 88) * unit,
+                                   size: title.bounds.size, color: ink, typeface: type.italic)
+        title.add(animation("transform.scale", values: [0.76, 1.04, 1, 1], keys: [0, 0.14, 0.25, 1],
+                            begin: begin, duration: span), forKey: "name")
+        let rule = frameBox(CGRect(x: 0, y: 0, width: width, height: 6), in: plate, unit: unit, fill: ink)
+        rule.add(animation("transform.translation.x", values: [-width * unit, 0], keys: [0, 1],
+                           begin: begin, duration: span * 0.3), forKey: "underline")
+    }
+
     private static func frameMask(_ canvas: CGSize, style: ReelFrameStyle?) -> CAShapeLayer {
         let mask = CAShapeLayer()
         mask.frame = CGRect(origin: .zero, size: canvas)

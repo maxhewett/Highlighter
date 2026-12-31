@@ -476,6 +476,23 @@ private struct VoiceFixture {
         try await app.testing().test(.PATCH, "/api/v1/voices", headers: page,
             body: ByteBuffer(string: #"{"voiceIDs":["\#(voiceID)"],"discordUserID":"123456789012345699"}"#), afterResponse: { #expect($0.status == .badRequest) })
 
+        _ = try await publisher.updateFinalsRoster(players: ["Player#1234"], clubURL: nil)
+        try await app.testing().test(.PATCH, "/api/v1/voices", headers: page,
+            body: ByteBuffer(string: #"{"voiceIDs":["\#(voiceID)"],"embarkID":"Player#1234","discordUserID":"123456789012345602"}"#),
+            afterResponse: { #expect($0.status == .ok) })
+        let linked = try await people()
+        #expect(linked.links.first?.member == ben)
+        #expect(try await fixture.library().voices.first?.embarkID == "Player#1234")
+        let recording = fixture.recordings[0].id
+        let speakers = try await store.speakers(in: [recording], people: linked)
+        #expect(speakers[recording]?.first?.name == "Ben B")
+        #expect(speakers[recording]?.first?.segments == [ScanRange(start: 0, end: 40)])
+        let card = MontagePlayerCard(name: "Player", embarkID: "Player#1234")
+        #expect(try await publisher.cardsWithPlayerProfiles([card]).first??.discord?.displayName == "Ben B")
+        try await store.undoVoiceAnswer()
+        #expect(try await fixture.library().voices.first?.embarkID == nil)
+        _ = try await publisher.updateFinalsRoster(players: [], clubURL: nil)
+
         // Unpairing removes the list. The tag the owner chose stays.
         try await publisher.revokeSwiftBotKey()
         #expect(try await people() == VoicePeopleStatus(source: nil))

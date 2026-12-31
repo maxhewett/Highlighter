@@ -413,6 +413,68 @@ public enum DailyMontagePlanner {
         return edited
     }
 
+    /// A reaction-only export may show the same steal without a readable banner.
+    /// Require the same balance change and two other team balances on both sides
+    /// of it. Repeated or ambiguous changes cannot establish a cut.
+    public static func stealOffset(primary: [(time: Double, balances: Set<Int>)],
+                                   alternate: [(time: Double, balances: Set<Int>)], gain: Int) -> Double? {
+        guard (1...1_000_000).contains(gain) else { return nil }
+        func changes(_ samples: [(time: Double, balances: Set<Int>)]) -> [(time: Double, from: Int, stable: Set<Int>)] {
+            var changes: [(time: Double, from: Int, stable: Set<Int>)] = []
+            for (index, next) in samples.enumerated() {
+                // The steal banner can hide a balance in one frame. Use the closest
+                // readable pair, and count a sustained increase only once.
+                for previous in samples[..<index].reversed() {
+                    guard next.time - previous.time <= 1.25 else { break }
+                    let stable = previous.balances.intersection(next.balances)
+                    let lost = previous.balances.subtracting(next.balances).filter {
+                        (1...2_000_000).contains($0) && next.balances.contains($0 + gain) && !previous.balances.contains($0 + gain)
+                    }
+                    guard next.time > previous.time, stable.count >= 2, lost.count == 1, let balance = lost.first else { continue }
+                    let time = (previous.time + next.time) / 2
+                    if let last = changes.last, last.from == balance, time - last.time <= 1.25 { break }
+                    changes.append((time, balance, stable))
+                    break
+                }
+            }
+            return changes
+        }
+        let first = changes(primary), second = changes(alternate)
+        guard first.count == 1, second.count == 1, first[0].from == second[0].from,
+              first[0].stable.intersection(second[0].stable).count >= 2 else { return nil }
+        return second[0].time - first[0].time
+    }
+
+    /// Keep the steal and the kill in view. Hand off to the teammate for the
+    /// reaction or result, then return only if the main shot has more action.
+    public static func joinSteal(_ clips: [MontageClip], primary: Int, alternate: Int, offset: Double) -> [MontageClip] {
+        guard clips.indices.contains(primary), clips.indices.contains(alternate), primary != alternate,
+              offset.isFinite else { return clips }
+        let play = clips[primary], response = clips[alternate]
+        guard play.cameraCut != true, response.cameraCut != true,
+              play.streak?.fastForwards.isEmpty != false, response.streak?.fastForwards.isEmpty != false,
+              let last = play.activity?.map(\.time).max(),
+              response.activity?.allSatisfy({ $0.kind == .reaction }) == true,
+              min(play.end, response.end - offset) - max(play.start, response.start - offset) >= 2 else { return clips }
+        let start = max(last + 1.15, response.start - offset, play.caption?.story?.requiredWindow?.end ?? play.start)
+        let end = min(play.end, response.end - offset)
+        guard start < play.end, end - start >= 2 else { return clips }
+        let arena = play.arena ?? response.arena
+        var shots = [
+            shot(play, keeping: .init(start: play.start, end: start)),
+            shot(response, keeping: .init(start: max(response.start, start + offset), end: min(response.end, end + offset)),
+                 cameraCut: true, alternate: true, arena: arena)
+        ]
+        if play.end - end >= 1.5 {
+            shots.append(shot(play, keeping: .init(start: end, end: play.end), cameraCut: true))
+        }
+        var result = clips
+        result[primary] = shots[0]
+        result.remove(at: alternate)
+        result.insert(contentsOf: shots.dropFirst(), at: primary + (alternate < primary ? 0 : 1))
+        return result
+    }
+
     private static func duration(of clips: [MontageClip]) -> Double {
         clips.reduce(0) { $0 + $1.duration }
     }
@@ -615,7 +677,7 @@ public enum DailyMontagePlanner {
                                                    visibleSource: range)
             }
         }
-        return MontageClip(recordingID: source.recordingID, sourceFingerprint: source.sourceFingerprint,
+        var result = MontageClip(recordingID: source.recordingID, sourceFingerprint: source.sourceFingerprint,
             sourceReelID: source.sourceReelID, recordingTitle: source.recordingTitle, start: range.start, end: range.end,
             caption: caption, activity: activity, streak: source.streak?.within(range), child: source.child,
             playerCard: source.playerCard,
@@ -623,6 +685,8 @@ public enum DailyMontagePlanner {
             alternateAngle: alternate, childRecording: source.childRecording,
             capturedAt: source.capturedAt?.addingTimeInterval(range.start - source.start), cameraCut: cameraCut,
             arena: arena ?? source.arena, comments: source.comments?.filter { $0.time >= range.start && $0.time < range.end })
+        if source.matchReferences.count == 1 { result.matchID = source.matchReferences.first }
+        return result
     }
 
     private static func sharedEvent(_ first: MontageClip, _ second: MontageClip) -> (MontageAngleCue, MontageAngleCue)? {

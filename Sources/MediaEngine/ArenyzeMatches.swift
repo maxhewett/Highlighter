@@ -528,7 +528,7 @@ public actor ArenyzeMatches {
         return valid
     }
 
-    private func clubRank(for name: String) async throws -> RankedPlayerLookup? {
+    private func visibleClubRoster() async throws -> FinalsClubRoster? {
         guard let key = try key(.personal) else { return nil }
         // This endpoint exposes only the canonical roster scores visible to the personal key.
         // A roster score is a snapshot and carries no match result.
@@ -549,7 +549,19 @@ public actor ArenyzeMatches {
             }
             clubRoster = (clock.now, roster)
         }
-        guard let roster else { return nil }
+        return roster
+    }
+
+    func clubPlayerIDs() async throws -> [String] {
+        let members = try await visibleClubRoster()?.members ?? []
+        return WatchRoster.lookupIDs(members.compactMap { member in
+            (try? MatchSnapshot.validatedEmbarkID(member.username ?? "")) ??
+                (try? MatchSnapshot.validatedEmbarkID(member.displayName))
+        })
+    }
+
+    private func clubRank(for name: String) async throws -> RankedPlayerLookup? {
+        guard let roster = try await visibleClubRoster() else { return nil }
         let matching = roster.members.filter { member in
             let identity = try? MatchSnapshot.validatedEmbarkID(member.username ?? member.displayName)
             return identity?.caseInsensitiveCompare(name) == .orderedSame

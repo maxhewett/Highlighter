@@ -242,6 +242,36 @@ import ClipEngine
     #expect(abs(single.clips.reduce(0) { $0 + $1.duration } - local.duration) < 0.001)
 }
 
+@Test func voiceOnlyAngleOfAThousandDollarStealJoinsTheOriginalFight() throws {
+    let before: Set<Int> = [17568, 36500, 30550, 16673]
+    let after: Set<Int> = [18568, 36500, 30550, 16673]
+    let main = [(time: 243.5, balances: before), (time: 244.5, balances: after)]
+    let other = [(time: 26.0, balances: before), (time: 26.5, balances: after)]
+    let offset = try #require(DailyMontagePlanner.stealOffset(primary: main, alternate: other, gain: 1000))
+    let flicker: [(time: Double, balances: Set<Int>)] = [
+        (243.5, before), (244, [30550, 18000, 16673]), (244.5, after)
+    ]
+    let obscured: [(time: Double, balances: Set<Int>)] = [(26, before), (26.5, [18568, 30550, 16673])]
+    #expect(DailyMontagePlanner.stealOffset(primary: flicker, alternate: obscured, gain: 1000) == offset)
+    #expect(DailyMontagePlanner.stealOffset(primary: main, alternate: other, gain: 500) == nil)
+    #expect(DailyMontagePlanner.stealOffset(primary: main, alternate: [
+        (time: 26, balances: [17568, 36500, 49000]), (time: 26.5, balances: [18568, 36500, 49000])
+    ], gain: 1000) == nil)
+    let a = UUID(), b = UUID()
+    let fight = MontageClip(recordingID: a, sourceFingerprint: "a", sourceReelID: a, recordingTitle: "Fixture",
+        start: 232, end: 254.6, activity: [.init(time: 244, kind: .cashoutSteal),
+        .init(time: 245.75, kind: .reaction), .init(time: 245.86, kind: .elimination)])
+    let response = MontageClip(recordingID: b, sourceFingerprint: "b", sourceReelID: b, recordingTitle: "Fixture",
+        start: 21.4, end: 35.9, activity: [.init(time: 28.4, kind: .reaction), .init(time: 31.9, kind: .reaction)])
+    let result = DailyMontagePlanner.joinSteal([fight, response], primary: 0, alternate: 1, offset: offset)
+    #expect(result.map(\.recordingID) == [a, b])
+    #expect(result.dropFirst().allSatisfy { $0.cameraCut == true })
+    #expect(result.flatMap { $0.activity ?? [] }.map(\.kind) == [.cashoutSteal, .reaction, .elimination, .reaction])
+    #expect(abs(result[0].end + offset - result[1].start) < 0.001)
+    #expect(abs(result[1].end - response.end) < 0.001)
+    #expect(abs(result.reduce(0) { $0 + $1.duration } - fight.duration) < 1)
+}
+
 @Test func dailyReelSwitchesToTheFinisherBeforeTheSharedElimination() {
     let instant = Date(timeIntervalSince1970: 100)
     let request = DailyMontageRequest(day: "2026-12-13", timeZone: "Pacific/Auckland", dateBasis: .recorded,
@@ -1192,6 +1222,9 @@ func mkvCompatibilityFallbackPreservesSyntheticSource() async throws {
 }
 
 @Test func montageDayUsesLocalCalendarAcrossDaylightSaving() throws {
+    let overnight = DailyMontageRequest.automatic(day: "2026-12-30", throughDay: "2026-12-31",
+        timeZone: "Pacific/Auckland", cadence: .daily, fromTime: "20:00", throughTime: "04:00", length: 150)
+    #expect(overnight.refreshingEdit() == overnight)
     let input = DailyMontageRequest(day: "2026-09-27", timeZone: "Pacific/Auckland", dateBasis: .recorded,
                                     transition: .cut, transitionSeconds: 0.5, title: "  Game  day  ", maxSeconds: 45)
     let (request, window) = try input.validated()

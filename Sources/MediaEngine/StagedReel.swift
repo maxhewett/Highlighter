@@ -238,6 +238,21 @@ public struct ClipOutputs: Sendable {
         PlatformError.media("\(action) at \(path.path). \(String(cString: strerror(code))) (errno \(code))")
     }
 
+    public func removeManagedMontage(_ id: UUID) async throws {
+        guard let report = try await store.montage(id), let clip = try await store.publishedClip(id) else {
+            throw PlatformError.missing("The finished reel is unavailable.")
+        }
+        let url = try registeredURL(clip, jobID: id)
+        guard url.deletingLastPathComponent().path == managed.path,
+              try Self.signature(url).size == report.artifact.fileSize,
+              try MediaFingerprint.sha256(url) == clip.fingerprint else {
+            throw PlatformError.invalid("Only unchanged reels in Highlighter’s own exports folder can be deleted.")
+        }
+        try FileManager.default.removeItem(at: url)
+        try await store.removeMontage(id)
+        if let image = poster(jobID: id, montage: true) { try? FileManager.default.removeItem(at: image) }
+    }
+
     public func locate(jobID: UUID, size: Int64) async throws -> (url: URL, modified: Double) {
         let registered = try await store.publishedClip(jobID)
         let file: URL
