@@ -220,7 +220,7 @@ export function MatchReviewPanel({ recording, playerHints, savedPlayers }: {reco
           <h4>{matchSpans.length} {matchSpans.length === 1 ? 'match' : 'matches'} aligned with this recording</h4>
           <ul>{matchSpans.map(span => <li key={span.id}>
             <div><strong>{span.mode ?? 'THE FINALS'} · {duration(span.range.start)} to {duration(span.range.end)}</strong>
-              <small>{span.embarkID}{span.rounds.length > 0 ? ' · ' + span.rounds.length + ' recorded rounds' : ''}</small></div>
+              <small>{span.embarkID}{span.playScopePC && ` · PlayScope · ${span.playScopePC}`}{span.rounds.length > 0 ? ' · ' + span.rounds.length + ' recorded rounds' : ''}</small></div>
           </li>)}</ul>
         </div> : <p>Analyze the recording first. Match times and readable first-person events are needed to align the footage.</p>)}
         {candidates && <div className="match-candidates">

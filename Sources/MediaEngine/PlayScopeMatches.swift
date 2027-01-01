@@ -24,6 +24,17 @@ public actor PlayScopeMatches {
             }
         }
 
+        struct RoundTiming: Decodable {
+            let version: Int
+            let id: String
+            let match: String
+            let start: Double
+            let end: Double
+            let overlap: Double
+            let mode: String?
+        }
+
+        let round_timing: RoundTiming?
         let id: ID
         let start: Double
         let end: Double
@@ -52,6 +63,19 @@ public actor PlayScopeMatches {
                                   averageFPS: fps.flatMap(Self.metric), lowFPS: low.flatMap(Self.metric),
                                   pcLatencyMS: latency.flatMap(Self.metric), lostPackets: lost.flatMap { $0 >= 0 ? $0 : nil },
                                   embarkID: matchID == nil ? nil : embarkID, finalsMatchID: matchID)
+        }
+
+        func verifiedRound() -> (match: String, window: FinalsRoundWindow, mode: String?, pc: String)? {
+            guard let timing = round_timing, timing.version == 1, (0.8...1).contains(timing.overlap),
+                  timing.start > 0, timing.end > timing.start, timing.end - timing.start <= 86_400,
+                  start > 0, end > start, end - start <= 86_400,
+                  min(end, timing.end) - max(start, timing.start) >= 0.8 * min(end - start, timing.end - timing.start),
+                  match == nil || match == timing.match,
+                  let pc = Self.label(pc), let id = try? MatchSnapshot.validatedFinalsMatchID(timing.id),
+                  let match = try? MatchSnapshot.validatedFinalsMatchID(timing.match) else { return nil }
+            let window = FinalsRoundWindow(id: id, startedAt: Date(timeIntervalSince1970: timing.start),
+                endedAt: Date(timeIntervalSince1970: timing.end), map: Self.label(map))
+            return (match, window, Self.label(timing.mode), pc)
         }
 
         private static func label(_ text: String?, maximumBytes: Int = 96) -> String? {
@@ -86,11 +110,7 @@ public actor PlayScopeMatches {
     }
 
     public func candidates(dashboard: URL, recording: RecordingMatchClock) async throws -> [PlayScopeCandidate] {
-        let elapsed = Date().timeIntervalSince(recording.timestamp) + recording.duration
-        guard elapsed.isFinite, recording.duration > 0 else { return [] }
-        let days = max(1, ceil(elapsed / 86_400) + 1)
-        let result = try await fetch(dashboard, days: days, refresh: false)
-        guard result.on else { throw LookupError.finalsDisconnected }
+        guard let result = try await dashboardForRecording(dashboard, recording) else { return [] }
         let matches = result.rounds.compactMap { row -> PlayScopeCandidate? in
             guard let round = row.snapshot(dashboard: dashboard, embarkID: result.embarkID),
                   let timing = recording.compare(startedAt: round.startedAt, endedAt: round.endedAt),
@@ -105,6 +125,52 @@ public actor PlayScopeMatches {
         if matches.isEmpty, result.syncing { throw LookupError.syncing }
         if matches.isEmpty, result.error != nil { throw LookupError.syncFailed }
         return Array(matches.prefix(8))
+    }
+
+    private func dashboardForRecording(_ url: URL, _ recording: RecordingMatchClock) async throws -> Dashboard? {
+        let elapsed = Date().timeIntervalSince(recording.timestamp) + recording.duration
+        guard elapsed.isFinite, recording.duration > 0 else { return nil }
+        let days = max(1, ceil(elapsed / 86_400) + 1)
+        let result = try await fetch(url, days: days, refresh: false)
+        guard result.on else { throw LookupError.finalsDisconnected }
+        return result
+    }
+
+    /// Only accept a single placement of the video. A PC session is evidence for
+    /// the round, never the start of the video. Keep disjoint rounds in one match.
+    func alignedRounds(dashboard: URL, recording: RecordingMatchClock, player: String?,
+                       activity: [RecordingMatchTimeline.Observation]) async throws -> [RecordingMatchSpan] {
+        guard let data = try await dashboardForRecording(dashboard, recording), !data.syncing, data.error == nil,
+              let id = data.embarkID, let handle = WatchRoster.handle(id),
+              player == nil || player?.caseInsensitiveCompare(id) == .orderedSame else { return [] }
+        let times = activity.filter { WatchRoster.handle($0.player) == handle }.map(\.time)
+        guard !times.isEmpty else { return [] }
+        let rounds = data.rounds.compactMap { $0.verifiedRound() }
+        func spans(from origin: Date) -> [RecordingMatchSpan] {
+            let eligible = rounds.filter { row in
+                let start = max(0, row.window.startedAt.timeIntervalSince(origin))
+                let end = min(recording.duration, row.window.endedAt.timeIntervalSince(origin))
+                let shorter = min(recording.duration, row.window.endedAt.timeIntervalSince(row.window.startedAt))
+                return end - start >= max(2, shorter * 0.8) && times.contains { start <= $0 && $0 < end }
+            }.sorted { $0.window.startedAt < $1.window.startedAt }
+            for (first, second) in zip(eligible, eligible.dropFirst()) where first.window.endedAt > second.window.startedAt {
+                return []
+            }
+            return Dictionary(grouping: eligible, by: \.match).compactMap { match, rows in
+                guard let first = rows.first, let last = rows.last,
+                      rows.allSatisfy({ $0.pc == first.pc && $0.mode == first.mode }) else { return nil }
+                let start = max(0, first.window.startedAt.timeIntervalSince(origin))
+                let end = min(recording.duration, last.window.endedAt.timeIntervalSince(origin))
+                var span = RecordingMatchSpan(id: match, mode: first.mode, embarkID: id, captureStart: origin,
+                    range: .init(start: start, end: end), rounds: rows.map(\.window))
+                span.playScopePC = first.pc
+                return span
+            }.sorted { $0.range.start < $1.range.start }
+        }
+        let forward = spans(from: recording.timestamp)
+        let backward = spans(from: recording.timestamp.addingTimeInterval(-recording.duration))
+        guard forward.isEmpty || backward.isEmpty else { return [] }
+        return forward + backward
     }
 
     private func fetch(_ dashboard: URL, days: Double, refresh: Bool) async throws -> Dashboard {

@@ -53,14 +53,14 @@ export interface VoiceLibrary {
  checkedRecordings:string[]; uncheckedRecordings:number; canUndo:boolean;
 }
 export interface FinalsContextSettings { automatic:boolean }
-export interface PlayScopeSettings { dashboardURL?:string }
+export interface PlayScopeSettings { dashboardURL?:string; automatic?:boolean }
 export interface PlayScopeConnection { finalsConnected:boolean; embarkID?:string; syncing:boolean; syncFailed:boolean }
 export interface PlayScopeRound {
  id:string; url:string; startedAt:string; endedAt:string; pc:string; map?:string; mode?:string; roundNumber?:number;
  averageFPS?:number; lowFPS?:number; pcLatencyMS?:number; lostPackets?:number; embarkID?:string; finalsMatchID?:string;
 }
 export interface RecordingMatchSpan {
- id:string; mode?:string; embarkID:string; matchRank?:ReelMatchRank; rankedScoreDelta?:number; range:ScanRange; rounds:{id:string; startedAt:string; endedAt:string}[];
+ id:string; mode?:string; embarkID:string; playScopePC?:string; matchRank?:ReelMatchRank; rankedScoreDelta?:number; range:ScanRange; rounds:{id:string; startedAt:string; endedAt:string}[];
 }
 export type FinalsContextState = 'needsPlayer'|'needsKey'|'profileOnly'|'ambiguousMatch'|'matched'|'unavailable';
 export interface FinalsRoster { players:string[]; clubURL?:string; lookupIDs:string[] }

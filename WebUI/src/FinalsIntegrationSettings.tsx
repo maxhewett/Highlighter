@@ -31,6 +31,7 @@ export function FinalsIntegrationSettings({canManage}: {canManage: boolean}) {
 function PlayScopeIntegrationSettings() {
   const route = 'settings/playscope';
   const [saved, setSaved] = useState<PlayScopeSettings>();
+  const [automatic, setAutomatic] = useState(true);
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{message: string; error?: boolean}>();
@@ -40,6 +41,7 @@ function PlayScopeIntegrationSettings() {
     request<PlayScopeSettings>(route, 'GET', undefined, abort.signal).then(settings => {
       setSaved(settings);
       setAddress(settings.dashboardURL ?? '');
+      setAutomatic(settings.automatic ?? !settings.dashboardURL);
     }).catch(reason => { if (!abort.signal.aborted) setFeedback({message: String(reason), error: true}); });
     return () => abort.abort();
   }, []);
@@ -57,9 +59,10 @@ function PlayScopeIntegrationSettings() {
           : 'PlayScope connected' + player + '. Open Match stats on a recording to find rounds.';
         setFeedback({message, error: connection.syncFailed});
       } else {
-        const settings = await request<PlayScopeSettings>(route, 'PUT', {dashboardURL: action === 'save' ? address.trim() : null});
+        const settings = await request<PlayScopeSettings>(route, 'PUT', {dashboardURL: action === 'save' ? address.trim() : null, automatic});
         setSaved(settings);
         setAddress(settings.dashboardURL ?? '');
+        setAutomatic(settings.automatic ?? !settings.dashboardURL);
         setFeedback({message: action === 'save' ? 'PlayScope dashboard saved.' : 'PlayScope disconnected.'});
       }
     } catch (reason) {
@@ -71,7 +74,7 @@ function PlayScopeIntegrationSettings() {
 
   return <>
     <h3>PlayScope</h3>
-    <p>Find matching rounds and see PC performance in a recording’s Match stats.</p>
+    <p>Match recording times to Finals ID rounds and view PC performance in Match stats.</p>
     {saved && <form className="clip-destination-form" onSubmit={event => {
       event.preventDefault(); void change('save');
     }}>
@@ -80,9 +83,12 @@ function PlayScopeIntegrationSettings() {
           setAddress(event.target.value);
           setFeedback(undefined);
         }}/></label>
+      <label><input type="checkbox" checked={automatic} disabled={busy} onChange={event => setAutomatic(event.target.checked)}/>
+        Match rounds automatically for games and reels</label>
+      <small>Requires PlayScope round timing and a matching player in the footage. Review uncertain matches in Match stats.</small>
       <div className="settings-actions">
         <button className="primary-button" type="submit"
-          disabled={busy || !address.trim() || address.trim() === saved.dashboardURL}>Save dashboard</button>
+          disabled={busy || !address.trim() || (address.trim() === saved.dashboardURL && automatic === !!saved.automatic)}>Save dashboard</button>
         {saved.dashboardURL && <>
           <button className="secondary-button" type="button" disabled={busy || address.trim() !== saved.dashboardURL}
             onClick={() => void change('check')}>Check connection</button>

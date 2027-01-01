@@ -45,6 +45,7 @@ public actor InstanceHub {
     private let privateStorage: Bool
     private let fetch: ArenyzeMatches.Transport
     private let finalsLookup: ArenyzeMatches?
+    private let playScope: PlayScopeMatches
     private var saved: Preferences?
     private var revision = 0
     private var publishing = 0
@@ -57,6 +58,7 @@ public actor InstanceHub {
     private var gameRanks: [String: RankedPlayerSnapshot] = [:]
 
     public init(store: LibraryStore, storage: URL, webRoot: URL, finalsLookup: ArenyzeMatches? = nil,
+                playScope: PlayScopeMatches = PlayScopeMatches(),
                 fetch: @escaping ArenyzeMatches.Transport = { try await ArenyzeMatches.fetch($0, maximumBytes: 2 * 1024 * 1024) }) {
         self.store = store
         self.storage = storage.resolvingSymlinksInPath().standardizedFileURL
@@ -65,6 +67,7 @@ public actor InstanceHub {
         privateStorage = storagePath != publicPath && !storagePath.hasPrefix(publicPath == "/" ? "/" : publicPath + "/")
         self.fetch = fetch
         self.finalsLookup = finalsLookup
+        self.playScope = playScope
     }
 
     public func status() throws -> InstanceStatus { try preferences().status }
@@ -224,8 +227,7 @@ public actor InstanceHub {
             let cues = try await store.recordingMatchCues(recording)
             let linked = try await store.recordingMatch(recording.id)
             let names = observedPlayers(cues)
-            let spans = RecordingMatchTimeline.infer(clock: RecordingMatchClock(recording: recording), matches: matches,
-                cues: cues, confirmedMatchID: linked?.providerMatchID)
+            let spans = await alignedTimeline(recording: recording, cues: cues, matches: matches, linked: linked)
             let configured = WatchRoster.handle(recording.player).map { names.isEmpty || names.contains($0) } == true
                 ? [recording.player] : []
             samples.append(GameRecordingSample(recording: recording, playerNames: configured + names.sorted(),
@@ -544,8 +546,47 @@ public actor InstanceHub {
             guard let id = $0.providerMatchID else { return false }
             return seen.insert($0.embarkID.lowercased() + "/" + id).inserted
         }
-        let timeline = RecordingMatchTimeline.infer(clock: clock, matches: candidates, cues: cues, confirmedMatchID: readyLink?.providerMatchID)
+        let timeline = await alignedTimeline(recording: recording, cues: cues, matches: candidates, linked: linked, player: identity)
         return await withRankOutcomes(timeline, history: candidates)
+    }
+
+    private func alignedTimeline(recording: Recording, cues: [HUDCue], matches: [MatchSnapshot],
+                                 linked: MatchSnapshot?, player: String? = nil) async -> [RecordingMatchSpan] {
+        let clock = RecordingMatchClock(recording: recording)
+        let activity = RecordingMatchTimeline.observations(in: cues)
+        let inferred = RecordingMatchTimeline.infer(clock: clock, matches: matches, activity: activity,
+                                                     confirmedMatchID: linked?.providerMatchID)
+        guard !activity.isEmpty, linked == nil, let settings = try? await store.playScopeSettings(),
+              settings.automatic == true, let url = settings.dashboardURL else { return inferred }
+        let identity = player ?? WatchRoster.lookupIDs([recording.player]).first
+        let aligned: [RecordingMatchSpan]
+        do {
+            aligned = try await playScope.alignedRounds(dashboard: url, recording: clock, player: identity, activity: activity)
+        } catch {
+            if !Task.isCancelled {
+                try? await store.appendDiagnostic(.init(area: .processing, level: .warning, reference: recording.id.uuidString,
+                    message: "PlayScope round lookup failed. Check the dashboard connection in Integrations."), repeatAfter: 300)
+            }
+            return inferred
+        }
+        guard !aligned.isEmpty, (try? await store.playScopeSettings()) == settings else { return inferred }
+        if inferred.isEmpty { return aligned }
+        // Keep the full match and its stats when both sources agree. A conflicting
+        // capture edge or player cannot override existing match evidence.
+        return inferred.map { span in
+            guard let other = aligned.first(where: {
+                $0.id == span.id && $0.embarkID.caseInsensitiveCompare(span.embarkID) == .orderedSame &&
+                    $0.captureStart == span.captureStart
+            }) else { return span }
+            var merged = span
+            merged.playScopePC = other.playScopePC
+            if span.rounds.isEmpty {
+                merged = RecordingMatchSpan(id: span.id, mode: span.mode ?? other.mode, embarkID: span.embarkID,
+                    captureStart: span.captureStart, range: span.range, rounds: other.rounds, map: span.map)
+                merged.playScopePC = other.playScopePC
+            }
+            return merged
+        }
     }
 
     private func withRankOutcomes(_ timeline: [RecordingMatchSpan], history: [MatchSnapshot]) async -> [RecordingMatchSpan] {

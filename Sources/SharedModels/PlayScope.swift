@@ -1,9 +1,14 @@
 import Foundation
 
-public struct PlayScopeSettings: Codable, Sendable {
+public struct PlayScopeSettings: Codable, Sendable, Equatable {
     public let dashboardURL: URL?
 
-    public init(dashboardURL: URL? = nil) { self.dashboardURL = dashboardURL }
+    public let automatic: Bool?
+
+    public init(dashboardURL: URL? = nil, automatic: Bool? = nil) {
+        self.dashboardURL = dashboardURL
+        self.automatic = automatic
+    }
 
     public func validated() throws -> Self {
         guard let dashboardURL else { return self }
@@ -20,7 +25,7 @@ public struct PlayScopeSettings: Codable, Sendable {
         origin.host = host.lowercased()
         origin.path = ""
         guard let url = origin.url else { throw PlatformError.invalid("Enter a valid PlayScope dashboard address.") }
-        return Self(dashboardURL: url)
+        return Self(dashboardURL: url, automatic: automatic)
     }
 }
 

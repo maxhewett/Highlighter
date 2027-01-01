@@ -477,7 +477,7 @@ public func configure(_ app: Application, configuration c: ServerConfiguration, 
     try c.validate()
     let storage = URL(fileURLWithPath: c.storagePath), webRoot = URL(fileURLWithPath: c.webRoot)
     let outputs = sharedOutputs ?? ClipOutputs(store: store, storage: storage, webRoot: webRoot)
-    let instances = sharedInstances ?? InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup)
+    let instances = sharedInstances ?? InstanceHub(store: store, storage: storage, webRoot: webRoot, finalsLookup: finalsLookup, playScope: playScopeLookup)
     ContentConfiguration.global.use(encoder: JSONCoding.encoder(), for: .json)
     ContentConfiguration.global.use(decoder: JSONCoding.decoder(), for: .json)
     app.http.server.configuration.hostname = phone.map { $0.settings.address == "auto" ? "0.0.0.0" : $0.settings.address } ?? c.host

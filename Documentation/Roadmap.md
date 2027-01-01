@@ -185,6 +185,8 @@
 - [x] U03f Save and check an owner-managed finals.id API key and use the documented match and rank endpoints.
 - [x] U03g Optionally enrich highlights with a confirmed finals.id match delta, profile or bracket rank score, and evidence of a higher-RS opponent.
 - [x] U03h Suggest PlayScope rounds by capture-time overlap and link one round’s PC performance and exact finals.id match to a recording.
+- [x] U03h1 Use PlayScope round timing and first-person activity to align games and reels, including recordings covering multiple matches. Keep manual review for uncertain placements.
+- [ ] U03h2 Validate alignment with paired Radeon recordings from two PCs. PlayScope supplies round and PC session times, not source video timestamps.
 - [x] U03i Find finals.id matches near older recording dates and allow lookup using the configured key’s account.
 - [x] U03j Use a separate finals.id Team key for consented teammate match and ranked data.
 - [x] U03k Read visible individual ranks from the personal key's club roster and recover historical starting ranks from verified shared brackets.

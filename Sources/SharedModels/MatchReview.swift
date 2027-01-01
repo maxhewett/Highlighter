@@ -297,6 +297,7 @@ public struct RecordingMatchSpan: Codable, Sendable, Equatable, Identifiable {
     public var rankedScoreDelta: Int?
     public var matchRank: ReelMatchRank?
     public var rankedProfile: RankedPlayerSnapshot?
+    public var playScopePC: String?
 
     public init(id: String, mode: String?, embarkID: String, captureStart: Date, range: ScanRange, rounds: [FinalsRoundWindow],
                 map: String? = nil, rankedScoreDelta: Int? = nil) {
@@ -322,14 +323,17 @@ public enum RecordingMatchTimeline {
         }
     }
 
-    public static func infer(clock: RecordingMatchClock, matches: [MatchSnapshot], cues: [HUDCue],
-                             confirmedMatchID: String?) -> [RecordingMatchSpan] {
-        let activity = cues.compactMap { cue -> Observation? in
+    public static func observations(in cues: [HUDCue]) -> [Observation] {
+        cues.compactMap { cue -> Observation? in
             guard cue.perspective == .firstPerson, cue.suitableForReel, cue.kind == .elimination || cue.kind == .assist,
                   let player = cue.player else { return nil }
             return .init(time: cue.firstSeen, player: player)
         }
-        return infer(clock: clock, matches: matches, activity: activity, confirmedMatchID: confirmedMatchID)
+    }
+
+    public static func infer(clock: RecordingMatchClock, matches: [MatchSnapshot], cues: [HUDCue],
+                             confirmedMatchID: String?) -> [RecordingMatchSpan] {
+        infer(clock: clock, matches: matches, activity: observations(in: cues), confirmedMatchID: confirmedMatchID)
     }
 
     public static func infer(clock: RecordingMatchClock, matches: [MatchSnapshot], activity: [Observation],
@@ -475,7 +479,7 @@ public struct GameLibrary: Codable, Sendable {
             public let loadouts: [DetectedLoadout]?
         }
         public struct Perspective: Codable, Sendable {
-            public enum Evidence: String, Codable, Sendable { case confirmed, hudActivity, timeOverlap }
+            public enum Evidence: String, Codable, Sendable { case confirmed, hudActivity, playScope, timeOverlap }
             public let recordingID: UUID
             public let title: String
             public let childID: UUID?
@@ -501,7 +505,21 @@ public struct GameLibrary: Codable, Sendable {
     public static func assemble(local: SharedGameLibrary, children: [(InstanceChild, SharedGameLibrary)],
                                 warnings: [String]) -> Self {
         let libraries = [local] + children.map(\.1)
-        let matches = libraries.flatMap(\.matches).filter { $0.source == .finalsID && $0.providerMatchID != nil }
+        let samples = local.recordings.map { ($0, Optional<InstanceChild>.none) } +
+            children.flatMap { child, library in library.recordings.map { ($0, Optional(child)) } }
+        var matches = libraries.flatMap(\.matches).filter { $0.source == .finalsID && $0.providerMatchID != nil }
+        // A PlayScope pairing carries actual Finals ID round boundaries. Use them
+        // for the game list only, without writing partial history over a full match.
+        let known = Set(matches.map { $0.embarkID.lowercased() + "/" + ($0.providerMatchID ?? "") })
+        for (sample, _) in samples {
+            for span in sample.perspectives where span.playScopePC != nil {
+                guard !known.contains(span.embarkID.lowercased() + "/" + span.id),
+                      let start = span.rounds.map(\.startedAt).min(), let end = span.rounds.map(\.endedAt).max(),
+                      start < end else { continue }
+                matches.append(MatchSnapshot(source: .finalsID, embarkID: span.embarkID, mode: span.mode,
+                    startedAt: start, endedAt: end, providerMatchID: span.id, rounds: span.rounds))
+            }
+        }
         var byRound: [String: Set<String>] = [:]
         for match in matches {
             guard let id = match.providerMatchID else { continue }
@@ -519,8 +537,6 @@ public struct GameLibrary: Codable, Sendable {
             for other in related where other != canonical { aliases[other] = canonical }
         }
         let groups = Dictionary(grouping: matches) { canonicalID($0.providerMatchID ?? "") }
-        let samples = local.recordings.map { ($0, Optional<InstanceChild>.none) } +
-            children.flatMap { child, library in library.recordings.map { ($0, Optional(child)) } }
         let ranks = libraries.flatMap { $0.ranks ?? [] } + samples.flatMap { $0.0.ranks }
         var games: [Game] = []
         for (id, rows) in groups {
@@ -546,7 +562,8 @@ public struct GameLibrary: Codable, Sendable {
                 let evidence: Game.Perspective.Evidence
                 if let span = matchingSpans.first {
                     range = span.range
-                    evidence = recording.confirmedMatchID == span.id ? .confirmed : .hudActivity
+                    if recording.confirmedMatchID == span.id { evidence = .confirmed }
+                    else { evidence = span.playScopePC == nil ? .hudActivity : .playScope }
                 } else {
                     let minimum = player == nil ? min(recording.clock.duration, end.timeIntervalSince(start)) * 0.7
                         : min(25, end.timeIntervalSince(start) * 0.8)

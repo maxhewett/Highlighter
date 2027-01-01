@@ -9,6 +9,66 @@ import ServerCore
 import SharedModels
 import StorageEngine
 
+@Test func playScopeAlignsSeveralGamesWithoutOverwritingManualLinks() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStore(path: root.appendingPathComponent("library.sqlite").path)
+    let dashboard = try #require(URL(string: "http://playscope.fixture:3060"))
+    let epoch = 1_800_000_000
+    let answer = PlayScopeMatches { request in
+        let url = try #require(request.url)
+        #expect(url.path == "/api/finals" && request.value(forHTTPHeaderField: "Authorization") == nil)
+        // Synthetic PC intervals differ from the provider's round boundaries.
+        let payload = """
+        {"on":true,"player":"Fixture#0042","syncing":false,"rounds":[
+        {"id":"pc-1","pc":"Test PC","start":\(epoch + 5),"end":\(epoch + 95),"map":"Kyoto",
+         "round_timing":{"version":1,"id":"r1","match":"m1","start":\(epoch),"end":\(epoch + 100),"overlap":1,"mode":"Ranked"}},
+        {"id":"pc-2","pc":"Test PC","start":\(epoch + 120),"end":\(epoch + 220),"map":"Bernal",
+         "round_timing":{"version":1,"id":"r2","match":"m2","start":\(epoch + 120),"end":\(epoch + 220),"overlap":1,"mode":"QuickCash"}}
+        ]}
+        """
+        return (Data(payload.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+    }
+    let hub = InstanceHub(store: store, storage: root, webRoot: root.appendingPathComponent("web"), playScope: answer)
+    var recording = Recording(path: root.appendingPathComponent("fixture.mp4").path,
+                              folder: WatchedFolder(id: "fixture", path: root.path), fingerprint: "fixture", fileSize: 1,
+                              modified: Double(epoch + 220))
+    recording.state = .ready
+    recording.metadata = MediaMetadata(duration: 220, width: 1280, height: 720, frameRate: 30, codec: "synthetic")
+    try await store.insert(recording)
+    func cue(_ time: Double, _ player: String) -> HUDCue {
+        var cue = HUDCue(kind: .elimination, timestamp: time, evidence: "fixture", ocrConfidence: 1,
+                         perspective: .firstPerson, player: player)
+        cue.samples = 2
+        return cue
+    }
+    let cues = [cue(40, "Fixture"), cue(170, "Fixture")]
+    _ = try await store.updatePlayScopeSettings(.init(dashboardURL: dashboard, automatic: false))
+    #expect(try await hub.matchTimeline(recording: recording, cues: cues).isEmpty)
+    _ = try await store.updatePlayScopeSettings(.init(dashboardURL: dashboard, automatic: true))
+    let spans = try await hub.matchTimeline(recording: recording, cues: cues)
+    #expect(spans.map(\.id) == ["m1", "m2"])
+    #expect(spans.map(\.range) == [.init(start: 0, end: 100), .init(start: 120, end: 220)])
+    #expect(spans.first?.rounds.first?.id == "r1" && spans.first?.playScopePC == "Test PC")
+    let sample = GameRecordingSample(recording: recording, playerNames: ["Fixture"], perspectives: spans,
+                                     confirmedMatchID: nil, ranks: [])
+    let library = GameLibrary.assemble(local: .init(matches: [], recordings: [sample]), children: [], warnings: [])
+    #expect(library.games.map(\.id) == ["m2", "m1"])
+    #expect(library.games.last?.perspectives.first?.evidence == .playScope)
+    #expect(library.games.last?.maps == ["Kyoto"])
+    #expect(library.games.last?.players.first?.matchRank == nil)
+    #expect(try await hub.matchTimeline(recording: recording, cues: [cue(40, "Other")]).isEmpty)
+    #expect(try await hub.matchTimeline(recording: recording, cues: cues, player: "Fixture#1111").isEmpty)
+    var ambiguous = recording
+    ambiguous.sourceModified = Double(epoch + 110)
+    ambiguous.metadata = MediaMetadata(duration: 100, width: 1280, height: 720, frameRate: 30, codec: "synthetic")
+    #expect(try await hub.matchTimeline(recording: ambiguous, cues: [cue(40, "Fixture")]).isEmpty)
+    #expect(try await store.recordingPlayScopeRound(recording.id) == nil)
+    _ = try await store.linkMatch(.init(embarkID: "Fixture#0042", map: "Manual"), to: recording.id)
+    #expect(try await hub.matchTimeline(recording: recording, cues: cues).isEmpty)
+}
+
 @Test func playScopeRoundAndExactFinalsMatchCanBeLinkedFromARoutedAddress() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

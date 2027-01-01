@@ -12,7 +12,7 @@ type GamePerspective = {
   childName?: string;
   embarkID?: string;
   range: {start: number; end: number};
-  evidence: 'confirmed' | 'hudActivity' | 'timeOverlap';
+  evidence: 'confirmed' | 'hudActivity' | 'playScope' | 'timeOverlap';
   thumbnail: boolean;
 };
 type Game = {
@@ -30,7 +30,7 @@ const matchTime = new Intl.DateTimeFormat(undefined, {
   weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
 });
 const calendarDay = new Intl.DateTimeFormat('en-CA', {year: 'numeric', month: '2-digit', day: '2-digit'});
-const confidence = {confirmed: 'Confirmed match', hudActivity: 'HUD and match timing agree', timeOverlap: 'Recording time overlaps'};
+const confidence = {confirmed: 'Confirmed match', hudActivity: 'HUD and match timing agree', playScope: 'PlayScope and HUD agree', timeOverlap: 'Recording time overlaps'};
 
 function perspectiveHref(view: GamePerspective) {
   const params = new URLSearchParams({view: 'recordings', recording: view.recordingID, at: view.range.start.toFixed(2)});
