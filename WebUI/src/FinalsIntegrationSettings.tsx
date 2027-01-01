@@ -83,7 +83,7 @@ function PlayScopeIntegrationSettings() {
           setAddress(event.target.value);
           setFeedback(undefined);
         }}/></label>
-      <label><input type="checkbox" checked={automatic} disabled={busy} onChange={event => setAutomatic(event.target.checked)}/>
+      <label className="playscope-automatic"><input type="checkbox" checked={automatic} disabled={busy} onChange={event => setAutomatic(event.target.checked)}/>
         Match rounds automatically for games and reels</label>
       <small>Requires PlayScope round timing and a matching player in the footage. Review uncertain matches in Match stats.</small>
       <div className="settings-actions">

@@ -299,6 +299,14 @@ body:has(.viewer[open]) { overflow: hidden; }
 }
 
 .clip-destination-form, .clip-destination-form label { display: grid; gap: 8px; }
+.clip-destination-form .playscope-automatic {
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  min-height: 44px;
+  gap: 10px;
+  cursor: pointer;
+}
+.playscope-automatic input { width: 20px; height: 20px; margin: 0; accent-color: var(--colors-accent); }
 .clip-destination-form :is(select, textarea, input:not([type=checkbox])) {
   width: 100%;
   min-width: 0;
@@ -344,7 +352,7 @@ body:has(.viewer[open]) { overflow: hidden; }
   border-radius: 10px;
 }
 .game-cover {
-  position: relative; isolation: isolate; aspect-ratio: 16 / 8.8; min-height: 140px;
+  position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 8.8; min-height: 140px;
   background: radial-gradient(ellipse at top right, #46242e, transparent 75%), var(--colors-surface);
 }
 .game-cover::after {
