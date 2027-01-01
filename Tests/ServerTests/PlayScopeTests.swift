@@ -21,7 +21,7 @@ import StorageEngine
         #expect(url.path == "/api/finals" && request.value(forHTTPHeaderField: "Authorization") == nil)
         // Synthetic PC intervals differ from the provider's round boundaries.
         let payload = """
-        {"on":true,"player":"Fixture#0042","syncing":false,"rounds":[
+        {"on":true,"player":"Fixture#0042","syncing":false,"error":"","rounds":[
         {"id":"pc-1","pc":"Test PC","start":\(epoch + 5),"end":\(epoch + 95),"map":"Kyoto",
          "round_timing":{"version":1,"id":"r1","match":"m1","start":\(epoch),"end":\(epoch + 100),"overlap":1,"mode":"Ranked"}},
         {"id":"pc-2","pc":"Test PC","start":\(epoch + 120),"end":\(epoch + 220),"map":"Bernal",
@@ -30,6 +30,7 @@ import StorageEngine
         """
         return (Data(payload.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
     }
+    #expect(try await answer.check(dashboard: dashboard).syncFailed == false)
     let hub = InstanceHub(store: store, storage: root, webRoot: root.appendingPathComponent("web"), playScope: answer)
     var recording = Recording(path: root.appendingPathComponent("fixture.mp4").path,
                               folder: WatchedFolder(id: "fixture", path: root.path), fingerprint: "fixture", fileSize: 1,

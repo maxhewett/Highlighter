@@ -11,6 +11,7 @@ public actor PlayScopeMatches {
         let error: String?
         let rounds: [Row]
 
+        var hasSyncError: Bool { error?.isEmpty == false }
         var embarkID: String? { player.flatMap { try? MatchSnapshot.validatedEmbarkID($0) } }
     }
 
@@ -106,7 +107,7 @@ public actor PlayScopeMatches {
     public func check(dashboard: URL) async throws -> PlayScopeConnection {
         let result = try await fetch(dashboard, days: 1, refresh: true)
         return PlayScopeConnection(finalsConnected: result.on, embarkID: result.embarkID,
-                                   syncing: result.syncing, syncFailed: result.error != nil)
+                                   syncing: result.syncing, syncFailed: result.hasSyncError)
     }
 
     public func candidates(dashboard: URL, recording: RecordingMatchClock) async throws -> [PlayScopeCandidate] {
@@ -123,7 +124,7 @@ public actor PlayScopeMatches {
             return $0.round.id < $1.round.id
         }
         if matches.isEmpty, result.syncing { throw LookupError.syncing }
-        if matches.isEmpty, result.error != nil { throw LookupError.syncFailed }
+        if matches.isEmpty, result.hasSyncError { throw LookupError.syncFailed }
         return Array(matches.prefix(8))
     }
 
@@ -140,7 +141,7 @@ public actor PlayScopeMatches {
     /// the round, never the start of the video. Keep disjoint rounds in one match.
     func alignedRounds(dashboard: URL, recording: RecordingMatchClock, player: String?,
                        activity: [RecordingMatchTimeline.Observation]) async throws -> [RecordingMatchSpan] {
-        guard let data = try await dashboardForRecording(dashboard, recording), !data.syncing, data.error == nil,
+        guard let data = try await dashboardForRecording(dashboard, recording), !data.syncing, !data.hasSyncError,
               let id = data.embarkID, let handle = WatchRoster.handle(id),
               player == nil || player?.caseInsensitiveCompare(id) == .orderedSame else { return [] }
         let times = activity.filter { WatchRoster.handle($0.player) == handle }.map(\.time)
@@ -186,7 +187,7 @@ public actor PlayScopeMatches {
         if response.statusCode == 401 || response.statusCode == 403 { throw LookupError.accessDenied }
         guard response.statusCode == 200 else { throw LookupError.unavailable }
         let result = try JSONDecoder().decode(Dashboard.self, from: body)
-        cached = result.on && !result.syncing && result.error == nil
+        cached = result.on && !result.syncing && !result.hasSyncError
             ? Cached(url: url, storedAt: clock.now, dashboard: result) : nil
         return result
     }
